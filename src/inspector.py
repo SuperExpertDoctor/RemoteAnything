@@ -9,7 +9,6 @@ from PySide6.QtWidgets import (
     QComboBox,
     QFrame,
     QHeaderView,
-    QInputDialog,
     QLineEdit,
     QMessageBox,
     QSpinBox,
@@ -19,7 +18,7 @@ from PySide6.QtWidgets import (
 
 from curves import number
 from host_charts import HostCharts
-from visual import BLUE, GRAY, INK, TEAL, badge, button, frame, label, layout, line
+from visual import BLUE, GRAY, INK, TEAL, button, frame, label, layout
 
 
 def alert(w, title, lines, node=None):
@@ -29,6 +28,9 @@ def alert(w, title, lines, node=None):
     if len(lines) > 10:
         text += f"\n另有 {len(lines) - 10} 条"
     w.log("提醒", text, node)
+    if w.tray and not w.isVisible():
+        w.tray.showMessage(title, "\n".join(lines[:5]))
+        return
     if w.notice is None:
         box = QMessageBox(
             QMessageBox.Information, "RemoteAnything · 监视提醒", "", QMessageBox.Ok, w
@@ -62,79 +64,15 @@ def refresh_host(w, n):
         )
 
 
-def change_rules(w, n, remove=None):
-    rules = n.server.watches
-    if remove is not None:
-        if not w.ask("删除此条进程监视规则？正在运行的进程不受影响。"):
-            return
-        rules.pop(remove)
-    else:
-        if len(rules) >= 16:
-            QMessageBox.information(w, "监视规则", "每台服务器最多 16 条规则。")
-            return
-        mode, ok = QInputDialog.getItem(
-            w,
-            "添加进程监视",
-            "匹配当前 SSH 用户的进程",
-            ["进程名或脚本名", "工作目录及子目录"],
-            0,
-            False,
-        )
-        if not ok:
-            return
-        cwd = mode.startswith("工作")
-        value, ok = QInputDialog.getText(
-            w,
-            "添加进程监视",
-            "远端工作目录，例如 ~/projects/model"
-            if cwd
-            else "名称包含，例如 train.py 或 python",
-        )
-        value = value.strip()
-        if not ok or not value:
-            return
-        if len(value) > 256 or (cwd and not value.startswith(("/", "~/"))):
-            QMessageBox.warning(
-                w, "检查规则", "规则最多 256 字符，工作目录以 / 或 ~/ 开头。"
-            )
-            return
-        rule = ["cwd" if cwd else "name", value]
-        if rule in rules:
-            return
-        rules.append(rule)
-    n.host.tracked.clear()
-    if n.conn:
-        n.conn.rules = tuple(rules)
-        n.conn.refresh.set()
-    w.save()
-
-
-def watch_panel(w, n, card):
-    line(card)
-    r = frame(card)
-    label(r, "进程存活监视", 15, INK, 650)
-    label(r, "当前用户  ·  连续两次确认退出后提醒", 12, GRAY, 400, 1)
-    button(r, "添加监视", lambda: change_rules(w, n), "link", "add")
-    for i, (mode, pattern) in enumerate(n.server.watches):
-        r = frame(card)
-        badge(r, "目录" if mode == "cwd" else "名称", 2)
-        label(r, pattern, 13, INK, 600, 1)
-        button(r, "移除", lambda i=i: change_rules(w, n, i), "link")
-        w.watch_fields[n, i] = label(card, "", 13, GRAY, wrap=True)
-    refresh_watch(w, n)
-
-
 def refresh_watch(w, n):
-    for i in range(len(n.server.watches)):
-        cell = w.watch_fields.get((n, i))
-        if cell is not None:
-            cell.setText(
-                "离线 · 暂停监视"
-                if not n.active
-                else "采集暂停"
-                if n.host.updated is None
-                else n.host.detail(i)
-            )
+    if (
+        n in w.watch_fields
+        and w.screens.currentWidget() is w.root
+        and w.page == 2
+        and not w.isMinimized()
+        and w.isVisible()
+    ):
+        w.watch_fields[n].refresh()
 
 
 class RadarView(QFrame):

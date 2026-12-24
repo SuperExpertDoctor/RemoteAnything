@@ -8,7 +8,8 @@ from pathlib import PurePosixPath
 
 import paramiko
 
-from monitor import PROCESS_SCRIPT, Sampler, existing_port
+from monitor import PROCESS_SCRIPT, Sampler, DISCOVER, run_json
+from boards.port_allocator import bind, switch
 from remote import start_command
 from session import (
     Config,
@@ -38,6 +39,8 @@ class Board:
     mode: str = "launch"
     conda: str | None = None
     auto_name: bool = False
+    last_local: int = 0
+    last_remote: int = 0
 
     def __post_init__(self):
         if self.mode == "launch" and (self.auto_name or self.name in ("", "默认实验")):
@@ -288,6 +291,7 @@ class Task:
         self.transport, self.cfg, self.emit = transport, cfg, emit
         self.stop, self.done = threading.Event(), threading.Event()
         self.started = False
+        self.rebind = None
         self.pending = b""
 
     def output(self, ch, final=False):
@@ -317,8 +321,20 @@ class Task:
         try:
             cfg.validate()
             if cfg.mode == "forward" and not cfg.remote:
-                cfg = replace(cfg, remote=existing_port(self.transport))
-            tunnel = Tunnel(self.transport, cfg)
+                options = run_json(self.transport, DISCOVER)
+                if len(options) > 1:
+                    event = threading.Event()
+                    self.emit("choose", (options, event))
+                    while not event.wait(0.15):
+                        if self.stop.is_set():
+                            return
+                    if not event.choice:
+                        return
+                    target = event.choice
+                else:
+                    target = options[0] if options else cfg.last_remote or 6006
+                cfg = replace(cfg, remote=target)
+            tunnel = bind(Tunnel, self.transport, cfg)
             self.cfg = cfg = replace(cfg, local=tunnel.server_address[1])
             if cfg.mode == "launch":
                 process = self.transport.open_session(timeout=10)
@@ -354,6 +370,14 @@ class Task:
                     )
                 if tunnel.denied.is_set():
                     raise RuntimeError("服务器拒绝 SSH 端口转发。")
+                if ready and self.rebind is not None:
+                    candidate, self.rebind = self.rebind, None
+                    try:
+                        tunnel = switch(self, tunnel, candidate, Tunnel)
+                        cfg = self.cfg
+                        self.emit("ready", cfg.url)
+                    except Exception as exc:
+                        self.emit("rebind_failed", str(exc))
                 if now >= probe and (self.started or not process):
                     if tunnel.ready():
                         misses = 0

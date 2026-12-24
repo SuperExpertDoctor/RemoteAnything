@@ -4,8 +4,8 @@
 
 <p align="center">
   <a href="https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest"><img alt="最新版本" src="https://img.shields.io/github/v/release/SuperExpertDoctor/RemoteAnything?label=Release&amp;color=0C907F"></a>
-  <a href="https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-windows-x86_64.zip"><img alt="下载 Windows x64 快速启动版" src="https://img.shields.io/badge/Windows-x64%20%C2%B7%20ZIP-3163C6"></a>
-  <a href="https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-linux-x86_64.tar.gz"><img alt="下载 Linux x86_64 快速启动版" src="https://img.shields.io/badge/Linux-x86__64%20%C2%B7%20tar.gz-465CA0"></a>
+  <a href="https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-Portable-x64.zip"><img alt="下载 Windows x64 快速启动版" src="https://img.shields.io/badge/Windows-x64%20%C2%B7%20ZIP-3163C6"></a>
+  <a href="https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-Portable-x64.tar.gz"><img alt="下载 Linux x86_64 快速启动版" src="https://img.shields.io/badge/Linux-x86__64%20%C2%B7%20tar.gz-465CA0"></a>
 </p>
 
 <p align="center">
@@ -19,7 +19,14 @@
   <a href="https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest">全部下载</a>
 </p>
 
-**推荐快速启动版。** 解压一次，保留可执行文件旁的 `_runtime` 目录。将应用放在可写目录，升级时先退出应用，使用同一版本的可执行文件和运行库，保留原有 `archive` 和 `logs`。单文件便携版仍可在发行页下载，每次启动时会先解包。
+| 系统 | 安装包 | 便携版 |
+| --- | --- | --- |
+| Windows x64 | [安装程序](https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-Setup-x64.exe) | [ZIP](https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-Portable-x64.zip) · [单文件 EXE](https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything.exe) |
+| Linux x86_64 | [DEB](https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-amd64.deb) | [tar.gz](https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-Portable-x64.tar.gz) · [AppImage](https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-x86_64.AppImage) · [单文件程序](https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-linux-x86_64) |
+
+Windows 安装版在当前用户下安装，数据位于 %LOCALAPPDATA%\RemoteAnything。DEB 和 AppImage 默认使用 $XDG_DATA_HOME/RemoteAnything，未设置时使用 ~/.local/share/RemoteAnything。AppImage 需要执行权限。便携压缩包和单文件程序在程序旁保存数据。
+
+**便携压缩包。** 解压一次，保留可执行文件旁的 `_runtime` 目录。将应用放在可写目录，升级时先退出应用，使用同一版本的可执行文件和运行库，保留原有 `archive` 和 `logs`。单文件便携版仍可在发行页下载，每次启动时会先解包。
 
 ![资源监视面板演示数据](src/screenshots/resource.png)
 
@@ -50,7 +57,7 @@
 点击标签栏最左侧的 **服务器管理** 图标。上半区从左向右按 **服务器 → IP 或主机名 → 用户 → Port** 展开，下半区列出所有连接和在线状态。拖动中间的分隔线可以调整上下区域的高度。
 
 - 勾选 IP 或用户可以选中其下的所有端口。也可以直接在树或下方明细表里逐个勾选端口。点击 **连接所选**，按提示提供各自的凭据。取消某个凭据提示只跳过该连接。
-- 每个 SSH 连接对应一个标签页。拖动标签可以排序。切换标签保留各自的面板、曲线时间范围、终端和传输任务。底栏显示当前连接的 IP、用户、端口与状态。点击标签上的 **×** 仅收起工作区，SSH、任务和终端继续运行。双击服务器管理页中的 IP 可再次打开工作区。**连接明细 → 操作** 每行只有一个开关按钮，离线时点击 **连接**，成功后原位变为 **断开**。连接失败或断开后自动恢复为 **连接**。
+- 每个 SSH 连接对应一个标签页。拖动标签可以排序。切换标签保留各自的面板、曲线时间范围、终端和传输任务。悬停标签可查看连接信息。点击标签上的 **×** 仅收起工作区，SSH、任务和终端继续运行。双击服务器管理页中的 IP 可再次打开工作区。**连接明细 → 操作** 每行只有一个开关按钮，离线时点击 **连接**，成功后原位变为 **断开**。连接失败或断开后自动恢复为 **连接**。
 - 点击 **全部监视** 可以汇总查看多台服务器的资源、TensorBoard、进程和 GPU 资源雷达。
 
 ### 连接与重连
@@ -68,15 +75,19 @@ SSH 意外断线时自动重连。SSH 会话每 15 秒保活，程序每 0.25 �
 | 资源监视 | 查看 CPU 利用率、系统内存、各 GPU 利用率和显存，以及 SSH 探测耗时、服务器收发速率曲线、各挂载盘的已用和可用空间柱状图。按时间范围浏览，使用 PCHIP 保形三次插值绘制曲线，悬停查看采样值。 |
 | TensorBoard | 每台服务器可添加多个日志目录，分别指定 Conda 环境和远端路径。就绪后点击 **在本地浏览器打开**，通过当前 SSH 隧道访问。保持服务器连接和任务运行。应用不再轮询 Run 和 Tag。 |
 | 进程监视 | 每台服务器按 PID 展示 NVIDIA 驱动报告的进程。GPU 使用列显示卡号，例如 `1/2` 对应显存 `444 MiB/462 MiB`。内存使用列为进程的常驻内存（RSS），多卡进程只显示一次。无法获取的值用「—」标识。 |
+| 任务管理 | 在「端口管理」中检测或释放本地和远端 TCP 端口。在「进程管理」中按名称、PID 或目录筛选当前远端用户的进程，可选中后加入监视或确认结束。 |
 | 终端 | 左侧显示远端目录，右侧是交互式 Bash。执行 `cd` 后，下次显示提示符时同步目录。进入嵌套 Shell 或自定义提示符时同步可能暂停。 |
-| 文件传输助手 | 左侧本机、右侧服务器。选择文件或目录后上传或下载，支持多选、进度和取消。遇到同名目标会停止，已完成的文件保留。仅传输普通文件及目录，不复制符号链接或设备。 |
+| 文件传输助手 | 选中文件或目录，点击中间的 → 上传或 ← 下载，再点击「开始传输」。支持暂停、继续、取消，以及文件数、进度、速率和剩余时间显示。遇到重名可覆盖目标文件、跳过或取消，源文件保持原样。 |
 | GPU 资源雷达 | 按型号、最低可用显存和占用状态筛选，双击查看服务器。可配置空闲阈值并开启通知。 |
 
 ![进程监视面板演示数据](src/screenshots/process.png)
 
+传输时先写临时文件，传完再提交。远端覆盖需要 SFTP 服务器支持原子替换。暂停仅在当前连接内生效，取消后保留之前传完的文件。只传输普通文件及目录，跳过符号链接与设备。
+
 ## 监视规则与告警
 
-- **进程监视** 显示最近采样时间，表格在每次采样后刷新。GPU 编号和显存用量不代表 GPU 利用率。点击 **添加监视**，按当前 SSH 用户的进程名、脚本名片段或工作目录及子目录匹配，后者以进程当前工作目录为准。活动判断结合 Linux 进程状态、CPU 时间和读写计数变化，低活动不代表程序异常。
+- **进程监视** 显示最近采样时间，表格在每次采样后刷新。GPU 编号和显存用量不代表 GPU 利用率。点击 **添加监视**，按当前 SSH 用户的 PID、进程名、脚本名片段或工作目录及子目录匹配，后者以进程当前工作目录为准。活动判断结合 Linux 进程状态、CPU 时间和读写计数变化，低活动不代表程序异常。
+- 双击 GPU 进程表的一行可按 PID 添加监视。下方的 GPU 显存与 CPU 内存（RSS）曲线默认留空。选择监视对象后可切换时间范围和显示的进程。多卡进程的显存按进程汇总。每台服务器最多保留 64 条进程历史序列，采样总数有上限。
 - 规则在首次匹配到进程后生效，通过 PID 和启动时间跟踪。连续两次完整采样确认原进程退出后弹窗。终端断线、采集不完整和进程离开匹配目录都不会单独触发退出告警。重新连接后从新样本开始监视，断线期间的退出可能无法检测。每台最多 16 条规则，匹配超过 256 项时请缩小范围。
 - **GPU 资源雷达** 默认将利用率不高于 5% 且已用显存不超过 1 GiB 的 GPU 判定为空闲。开启通知后，对所有在线服务器应用型号、可用显存及空闲阈值，连续两次符合才提醒，持续空闲不会反复通知。只在程序运行期间监视。
 - 网速为服务器所有非回环网卡的合计收发速率，包含虚拟网卡流量。首个采样和计数器重置时显示空值。接收、发送曲线分别按所选时间范围自动调整单位。可拖动中间的分隔线。网速反映服务器的整体活动，包含其他程序的流量。
@@ -95,7 +106,9 @@ SSH 登录成功后，在侧栏选择 **TensorBoard**，再点击 **添加日志
 
 服务器需要 Bash、Python 3、允许 TCP 转发的 SSH 服务，以及安装了 TensorBoard 的 Conda 环境。可手动填写远端 Conda 程序路径，例如 `~/miniconda3/bin/conda`。资源及进程采集使用 Linux 的 `/proc`，NVIDIA 指标需要 `nvidia-smi`，文件访问需要 SFTP 子系统。
 
-- **启动新实例** 时填写环境名和日志目录，如 `train` 和 `~/runs/exp01`。远端和本地端口可以分别留空，启动时自动分配。TensorBoard 及本地转发均监听回环地址。
+- **启动新实例** 时填写环境名和日志目录，如 `train` 和 `~/runs/exp01`。新建或编辑任务时，远端、本地端口可分别勾选自动选择，也可以手动填写 1 到 65535 的端口。自动模式优先复用上次可用端口，固定端口冲突会提示。TensorBoard 及本地转发均监听回环地址。
+- **端口检测** 表格仅端口号可编辑。点击右下角的 **开始检测**，查看 PID、进程名和工作目录。权限不足时可能无法显示完整信息。双击有效目录可跳转到文件传输助手。运行中更改本地映射会先测试新隧道，更改托管实例的远端端口需要确认重启。
+- **释放端口** 会停止对应任务或结束占用端口的进程，可能丢失未保存的数据。请核对主机、PID 和目录。仅对自己有权管理的进程操作。
 - **仅转发** 用于已有实例。远端端口留空时尝试读取当前用户的 TensorBoard 实例信息。找到多个时请指定端口，未发现时尝试 6006。
 - 启动成功后，点击 **连接教程** 查看本次实际端口、本地地址及手动连接命令。不要在已有隧道运行时重复占用相同端口。停止仅转发任务不会关闭原有实例。
 
@@ -106,7 +119,8 @@ SSH 登录成功后，在侧栏选择 **TensorBoard**，再点击 **添加日志
 - Windows 使用当前用户的 [DPAPI](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata) 保护凭据，密文位于 `archive/profiles/credentials`。Linux 使用桌面 [Secret Service](https://secretstorage.readthedocs.io/en/latest/) 密钥环，需安装并解锁兼容的服务。凭据库不可用时会提示手动登录，不会改用明文保存。
 - 在 **设置 → 存档管理** 点击 **忘记凭据** 可保留服务器配置，删除存档会同时移除对应凭据。当前在线会话仍可继续使用，断开后需重新输入。能使用当前已解锁系统账户的人也可能通过软件登录这些服务器，共用账户时建议选择临时连接。
 - 在 **设置 → 日志管理** 中选择服务器连接，单独指定容量。每个主机、用户名、SSH 端口组合共用一个文件，汇总 SSH、TensorBoard、告警、终端和文件传输事件，不记录终端输入或输出正文。默认每个文件 1024 KiB，可设为 64 至 4096 KiB。按时间顺序向文件末尾追加，达到上限时移除最早的完整记录。旧版混合日志保留在“应用事件与旧版日志”中。手动保存的快照和远端 TensorBoard 事件文件不参与清理。
-- 关闭主窗口时可选择 **最小化** 或 **直接退出**，也可以勾选 **记住我的选择**。最小化会继续监视。可在 **设置 → 偏好设置** 更改关闭方式，或使用 **设置 → 退出 RemoteAnything** 直接退出。退出会断开 SSH 连接。
+- 在 **设置 → 偏好设置 → 关闭主窗口时** 选择最小化到系统托盘、最小化到任务栏、直接退出或每次询问。选择托盘后，SSH、监视、端口转发和文件传输在后台继续。单击托盘图标恢复窗口，右键可打开主界面、查看在线数量、打开设置或退出程序。Windows 可能把图标放入通知区域的折叠菜单。系统托盘不可用时回退到任务栏。
+- 打包版本支持 **开机自动启动并最小化到系统托盘**，默认关闭。启用后随当前用户登录启动。移动便携版前请先关闭此选项，在新位置重新启用。
 - **视图** 菜单可切换面板、主题和恢复默认布局。拖动登录页左右两栏、工作区侧栏或服务器管理页上下两区之间的分隔线调整布局。资源图、终端和文件传输的左右面板也可拖动。**帮助** 菜单提供操作说明和版本信息。
 
 ### 长时间运行
@@ -141,6 +155,8 @@ python src/app.py
 python -c "import sys, unittest; sys.path.insert(0,'src'); unittest.main(module=None, argv=['tests','discover','-s','tests'])"
 python -m pip install pyinstaller==6.22.3
 python src/build.py
+# 同时生成安装包。Windows 需要 Inno Setup 6，Linux 需要 dpkg-deb 和 squashfs-tools。
+python src/build.py --installers
 ```
 
 界面使用 [Qt for Python](https://www.qt.io/qt-for-python) 和 Qt WebEngine，SSH 使用 [Paramiko](https://www.paramiko.org/)，打包使用 [PyInstaller](https://pyinstaller.org/)。终端使用本地 [xterm.js](https://github.com/xtermjs/xterm.js) 和 Fit 插件，许可文本见 [xterm-LICENSE](src/assets/xterm-LICENSE) 和 [fit-LICENSE](src/assets/fit-LICENSE)。

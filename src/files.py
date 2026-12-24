@@ -3,7 +3,6 @@
 import os
 import posixpath
 import queue
-import re
 import stat
 import threading
 import time
@@ -25,6 +24,7 @@ from PySide6.QtWidgets import (
     QTreeWidgetItem,
 )
 
+from transfer.transfer_worker import copy_batch, limited, safe_name
 from session import background
 from visual import BLUE, GRAY, INK, button, frame, icon, label, layout
 
@@ -45,36 +45,6 @@ def sftp(transport):
     except Exception:
         channel.close()
         raise
-
-
-def safe_name(name):
-    if (
-        not name
-        or name in (".", "..")
-        or any(c in name for c in "/\\\0:\r\n")
-        or (
-            os.name == "nt"
-            and (
-                os.path.isreserved(name)
-                if hasattr(os.path, "isreserved")
-                else name.endswith((" ", "."))
-            )
-        )
-    ):
-        raise ValueError("文件名在本机不可用。")
-    if os.name == "nt" and (
-        re.match(r"^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\.|$)", name, re.I)
-        or any(c in name for c in '<>"|?*')
-    ):
-        raise ValueError("不支持此 Windows 文件名。")
-    return name
-
-
-def limited(items):
-    for index, item in enumerate(items):
-        if index >= 20000:
-            raise ValueError("目录超过两万项，请在地址栏输入子目录或用终端操作。")
-        yield item
 
 
 def children(client, path):
@@ -99,93 +69,6 @@ def children(client, path):
     return path, sorted(
         items, key=lambda x: (not stat.S_ISDIR(x[1] or 0), x[0].casefold())
     )
-
-
-def copy_batch(client, upload, source, destination, names, stop, report):
-    """Create only new files and directories. An existing destination is never opened for writing."""
-    src, dst = (None, client) if upload else (client, None)
-    sj, dj = (
-        (os.path.join, posixpath.join) if upload else (posixpath.join, os.path.join)
-    )
-    plan = []
-    total = 0
-
-    def check():
-        if stop.is_set():
-            raise InterruptedError("已取消，已完成的文件会保留。")
-
-    def visit(s, d, name):
-        nonlocal total
-        check()
-        if len(plan) >= 50000:
-            raise ValueError("单次最多传输五万项，请分批选择。")
-        safe_name(name)
-        a = sj(s, name)
-        b = dj(d, name)
-        attr = src.lstat(a) if src else os.lstat(a)
-        if not src and getattr(os.path, "isjunction", lambda x: False)(a):
-            raise ValueError("不支持传输目录联接。")
-        if stat.S_ISDIR(attr.st_mode):
-            plan.append((a, b, None))
-            if src:
-                for child in [
-                    it.filename for it in limited(src.listdir_iter(a, read_aheads=12))
-                ]:
-                    visit(a, b, child)
-            else:
-                with os.scandir(a) as children_iter:
-                    for child in children_iter:
-                        visit(a, b, child.name)
-        elif stat.S_ISREG(attr.st_mode):
-            plan.append((a, b, attr.st_size))
-            total += attr.st_size
-        else:
-            raise ValueError("仅支持普通文件和目录，不能复制链接或设备。")
-
-    for name in names:
-        visit(source, destination, name)
-    done = 0
-    last = 0
-    for a, b, size in plan:
-        check()
-        if size is None:
-            (dst.mkdir if dst else os.mkdir)(b)
-            continue
-        inp = src.open(a, "rb") if src else open(a, "rb")
-        with inp:
-            try:
-                out = dst.open(b, "wx") if dst else open(b, "xb")
-            except OSError as exc:
-                raise OSError(f"无法新建 {b}，请检查重名或写入权限。") from exc
-            try:
-                with out:
-                    if dst:
-                        out.set_pipelined(True)
-                    if src and size:
-                        inp.prefetch(size, max_concurrent_requests=24)
-                    remaining = size
-                    while remaining:
-                        check()
-                        chunk = inp.read(min(256 * 1024, remaining))
-                        if not chunk:
-                            raise IOError("源文件在传输时变短。")
-                        out.write(chunk)
-                        remaining -= len(chunk)
-                        done += len(chunk)
-                        if time.monotonic() - last > 0.15:
-                            report(done, total, os.path.basename(a))
-                            last = time.monotonic()
-                actual = dst.stat(b).st_size if dst else os.path.getsize(b)
-                if actual != size:
-                    raise IOError("目标文件长度不符")
-            except Exception:
-                try:
-                    (dst.remove if dst else os.remove)(b)
-                except OSError:
-                    pass
-                raise
-    report(done, total, "完成")
-    return len([p for p in plan if p[-1] is not None])
 
 
 class Pane(QFrame):
@@ -382,101 +265,229 @@ class Pane(QFrame):
 class Transfer(QFrame):
     def __init__(self, transport):
         super().__init__()
+        from PySide6.QtWidgets import QWidget
+
         self.transport = transport
         self.report = lambda text: None
         self.local = Pane(None)
         self.remote = Pane(transport)
-        box = layout(self, True, gap=12)
-        split = QSplitter()
-        split.setHandleWidth(12)
-        split.addWidget(self.local)
-        split.addWidget(self.remote)
-        split.setSizes([500, 500])
-        box.addWidget(split, 1)
-        bottom = frame(box, "card", True, 14, 10)
-        row = frame(bottom)
-        self.send = button(
-            row, "上传到远端", lambda: self.start(True), "primary", "right"
-        )
-        self.receive = button(row, "下载到本地", lambda: self.start(False), "", "left")
-        row.addStretch()
-        self.cancel = button(row, "取消传输", lambda: self.abort.set(), "stop")
-        self.cancel.setEnabled(False)
-        self.status = label(
-            bottom,
-            "选择文件或文件夹后传输。已有同名文件不会被覆盖。",
-            13,
-            GRAY,
-            wrap=True,
-        )
-        self.progress = QProgressBar()
-        self.progress.setRange(0, 100)
-        self.progress.setTextVisible(False)
-        self.progress.setFixedHeight(7)
-        bottom.addWidget(self.progress)
-        self.messages = queue.Queue(maxsize=8)
-        self.abort = threading.Event()
         self.busy = False
+        self.upload = None
+        self.failed = False
+        self.messages = queue.Queue(maxsize=10)
+        self.abort = threading.Event()
+        self.paused = threading.Event()
+        box = layout(self, True, gap=10)
+        split = QSplitter()
+        split.setChildrenCollapsible(False)
+        split.setHandleWidth(8)
+        mid = QWidget()
+        mid.setFixedWidth(48)
+        col = layout(mid, True, gap=14)
+        col.addStretch()
+        self.send = button(
+            col, "", lambda: self.choose(True), "icon", "right", "上传至远端", BLUE
+        )
+        self.receive = button(
+            col, "", lambda: self.choose(False), "icon", "left", "下载到本地", BLUE
+        )
+        for arrow in (self.send, self.receive):
+            arrow.setAccessibleName(arrow.toolTip())
+            arrow.setCheckable(True)
+            arrow.setFixedSize(46, 42)
+            arrow.setStyleSheet(
+                "QPushButton:checked {background:#3759DB;border-color:#3759DB;}"
+            )
+        col.addStretch()
+        for pane in (self.local, mid, self.remote):
+            split.addWidget(pane)
+        split.setSizes([500, 48, 500])
+        box.addWidget(split, 1)
+        bottom = frame(box, "card", True, 14, 8)
+        row = frame(bottom)
+        self.direction = label(row, "选择文件和传输方向", 13, INK, 600, 1, True)
+        self.start_btn = button(row, "开始传输", self.start, "primary", "play")
+        self.pause_btn = button(row, "暂停传输", self.pause)
+        self.current = label(bottom, "等待传输", 12, GRAY, wrap=True)
+        self.progress = QProgressBar()
+        self.progress.setRange(0, 1000)
+        self.progress.setTextVisible(False)
+        self.progress.setFixedHeight(8)
+        self.progress.setValue(0)
+        bottom.addWidget(self.progress)
+        self.status = label(bottom, "0 / 0 个文件   ·   0 B/s", 12, GRAY, wrap=True)
+        self.stats = None
+        for pane in (self.local, self.remote):
+            pane.tree.itemSelectionChanged.connect(self.controls)
+            pane.directoryChanged.connect(self.controls)
+        self.controls()
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.poll)
         self.timer.start(120)
 
-    def start(self, upload):
+    def choose(self, upload):
+        self.upload = upload
+        self.failed = False
+        self.direction.setText(
+            "本地电脑  →  远端服务器" if upload else "远端服务器  →  本地电脑"
+        )
+        for arrow, selected, glyph in [
+            (self.send, upload, "right"),
+            (self.receive, not upload, "left"),
+        ]:
+            arrow.setChecked(selected)
+            arrow.setIcon(icon(glyph, "white" if selected else BLUE, 21))
+        self.controls()
+
+    def controls(self, *args):
+        for item in (self.send, self.receive, self.local, self.remote):
+            item.setEnabled(not self.busy)
+        src = self.local if self.upload else self.remote
+        self.start_btn.setEnabled(
+            not self.busy
+            and self.upload is not None
+            and bool(src.tree.selectedItems())
+            and all(p.path and p.tree.isEnabled() for p in (self.local, self.remote))
+        )
+        self.start_btn.setText("重新传输" if self.failed else "开始传输")
+        self.pause_btn.setEnabled(self.busy)
+        self.pause_btn.setText("继续传输" if self.paused.is_set() else "暂停传输")
+
+    def pause(self):
         if self.busy:
+            if self.paused.is_set():
+                self.paused.clear()
+            else:
+                self.paused.set()
+            self.controls()
+            self.display()
+
+    def start(self):
+        if self.busy or not self.start_btn.isEnabled():
             return
-        src, dst = (self.local, self.remote) if upload else (self.remote, self.local)
-        names = [item.text(0) for item in src.tree.selectedItems()]
-        if not names or not dst.tree.isEnabled() or not dst.path:
-            self.status.setText("请在来源面板选择文件，并确认目标目录已打开。")
-            return
-        self.report(("上传" if upload else "下载") + f" {len(names)} 项")
+        src, dst = (
+            (self.local, self.remote) if self.upload else (self.remote, self.local)
+        )
+        names = [i.text(0) for i in src.tree.selectedItems()]
         self.busy = True
-        self.abort.clear()
-        self.send.setEnabled(False)
-        self.receive.setEnabled(False)
-        self.cancel.setEnabled(True)
-        self.status.setText(f"正在准备 {len(names)} 项 → {dst.path}")
+        self.failed = False
+        self.stats = None
+        self.controls()
+        self.report(self.direction.text() + f"  {len(names)} 项")
+        self.current.setText(f"正在准备 {len(names)} 项")
+        self.status.setText("正在计算文件大小…")
         self.progress.setValue(0)
-        background(self.transfer, upload, src.path, dst.path, names)
+        background(self.transfer, self.upload, src.path, dst.path, names)
+
+    def resolve(self, *info):
+        response = queue.Queue(1)
+        self.messages.put(("conflict", info, response))
+        while not self.abort.is_set():
+            try:
+                return response.get(timeout=0.2)
+            except queue.Empty:
+                pass
+        return "cancel", False
+
+    def conflict(self, source, target, a, b):
+        from PySide6.QtWidgets import QCheckBox
+
+        box = QMessageBox(self)
+        box.setWindowTitle("文件已存在")
+        box.setTextFormat(Qt.PlainText)
+        box.setText(f"目标文件已存在，是否覆盖？\n{target}")
+
+        def describe(attr):
+            return f"{fmt_size(attr.st_size)}   ·   " + time.strftime(
+                "%Y-%m-%d %H:%M:%S", time.localtime(attr.st_mtime or 0)
+            )
+
+        box.setInformativeText(f"源文件      {describe(a)}\n目标文件   {describe(b)}")
+        all_files = QCheckBox("对后续所有同名文件执行相同操作")
+        box.setCheckBox(all_files)
+        actions = {}
+        for title, choice in [
+            ("覆盖", "overwrite"),
+            ("保留两者", "both"),
+            ("跳过", "skip"),
+            ("取消传输", "cancel"),
+        ]:
+            actions[
+                box.addButton(
+                    title,
+                    QMessageBox.RejectRole
+                    if choice == "cancel"
+                    else QMessageBox.ActionRole,
+                )
+            ] = choice
+        box.setDefaultButton(next(k for k, v in actions.items() if v == "skip"))
+        box.exec()
+        result = actions.get(box.clickedButton(), "cancel"), all_files.isChecked()
+        box.deleteLater()
+        return result
 
     def transfer(self, upload, src, dst, names):
+        def report(*values):
+            if self.messages.qsize() < 7 or values[2][0] == "完成":
+                self.messages.put(("stats", values, None))
+
         try:
-            with sftp(self.transport) as client:
+            with sftp(self.transport) as c:
                 n = copy_batch(
-                    client,
+                    c,
                     upload,
                     src,
                     dst,
                     names,
                     self.abort,
-                    lambda *x: (
-                        self.messages.put_nowait(x)
-                        if self.messages.qsize() < 7
-                        else None
-                    ),
+                    report,
+                    pause=self.paused,
+                    resolve=self.resolve,
                 )
-            self.messages.put((True, f"已传输 {n} 个文件  ·  {dst}"))
+            self.messages.put(("done", f"已传输 {n} 个文件", None))
         except Exception as exc:
-            self.messages.put((False, str(exc) or "传输中断"))
+            self.messages.put(("error", str(exc)[:340] or "传输失败", None))
+
+    def display(self):
+        if not self.stats:
+            self.status.setText("已暂停" if self.paused.is_set() else "正在准备…")
+            return
+        done, total, (name, count, number, skip, speed, written) = self.stats
+        pct = done / total if total else 1
+        self.progress.setValue(round(1000 * pct))
+        self.current.setText(name)
+        if self.paused.is_set():
+            speed = 0
+            eta = "已暂停"
+        else:
+            eta = f"剩余约 {int((total - done) / speed)} 秒" if speed else "完成"
+        self.status.setText(
+            f"{pct:.1%}    ·    {count} / {number} 个文件    ·    跳过 {skip}    ·    {fmt_size(written)} / {fmt_size(total)}    ·    {fmt_size(speed)}/s    ·    {eta}"
+        )
 
     def poll(self):
-        while not self.messages.empty():
-            m = self.messages.get()
-            if len(m) == 3:
-                self.progress.setValue(round(100 * m[0] / m[1]) if m[1] else 100)
-                self.status.setText(f"{m[2]}    {fmt_size(m[0])} / {fmt_size(m[1])}")
+        while not self.messages.empty() and not self.abort.is_set():
+            kind, value, reply = self.messages.get_nowait()
+            if kind == "stats":
+                self.stats = value
+                self.display()
+            elif kind == "conflict":
+                reply.put(self.conflict(*value))
             else:
                 self.busy = False
-                self.send.setEnabled(True)
-                self.receive.setEnabled(True)
-                self.cancel.setEnabled(False)
-                self.status.setText(m[1][:340])
-                self.report(m[1][:340])
-                self.local.refresh()
-                self.remote.refresh()
+                self.failed = kind == "error"
+                self.paused.clear()
+                self.current.setText(value)
+                self.report(value)
+                if self.failed:
+                    self.status.setText("传输已停止，已完成的文件会保留")
+                else:
+                    (self.remote if self.upload else self.local).refresh()
+                self.controls()
 
     def stop(self):
         self.abort.set()
+        self.paused.clear()
         self.local.stop()
         self.remote.stop()
         self.timer.stop()

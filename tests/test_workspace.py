@@ -358,7 +358,7 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(w.page, 2)
         switch(a)
         self.assertEqual((w.page, w.seconds), (1, 900))
-        self.assertIn("22", w.status.port.text())
+        self.assertIn(a.server.display, w.tabs.tabToolTip(w.tabs.index(a)))
         w.open_nodes([b, a])
         self.assertEqual(w.tabs.count(), 2)
         w.tabs.close_tab(w.tabs.index(b))
@@ -470,7 +470,10 @@ class WorkspaceTests(unittest.TestCase):
         self.assertGreater(buttons.x(), bar.actionGeometry(bar.actions()[-1]).right())
         self.assertEqual(buttons.geometry().right(), w.width() - 1)
         self.assertEqual(
-            [b.accessibleName() for b in (bar.minimize, bar.maximize, bar.close_button)],
+            [
+                b.accessibleName()
+                for b in (bar.minimize, bar.maximize, bar.close_button)
+            ],
             ["最小化", "最大化", "关闭"],
         )
         QTest.mouseClick(bar.maximize, Qt.LeftButton)
@@ -724,7 +727,7 @@ class WorkspaceTests(unittest.TestCase):
         self.assertNotEqual(w.entry_split.sizes()[0], left)
         self.assertTrue(w.preferences.contains("split/login"))
 
-    def test_live_pid_stats_without_charts(self):
+    def test_live_pid_stats_and_empty_watch_charts(self):
         from visual import Plot
 
         w = self.w
@@ -763,7 +766,10 @@ class WorkspaceTests(unittest.TestCase):
         self.assertIs(w.process_tables[a], table)
         self.assertEqual(table.items[13].text(3), "444 MiB/900 MiB")
         self.assertEqual(table.items[13].text(4), "1152 MiB")
-        self.assertFalse(any(p.isVisible() for p in w.findChildren(Plot)))
+        self.app.processEvents()
+        graphs = [p for p in w.findChildren(Plot) if p.isVisible()]
+        self.assertEqual(len(graphs), 2)
+        self.assertTrue(all(p.traces == [] for p in graphs))
 
     def test_browser_and_no_record_or_disconnect_controls(self):
         from PySide6.QtWidgets import QLabel, QPushButton

@@ -28,6 +28,10 @@ class Config:
     env: str = "base"
     logdir: str = "~/runs"
     conda: str = ""
+    last_local: int = 0
+    last_remote: int = 0
+    reserved_local: tuple = ()
+    reserved_remote: tuple = ()
     remote: int = 6006
     local: int = 16006
     interval: int = 3

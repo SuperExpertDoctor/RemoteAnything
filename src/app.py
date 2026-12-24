@@ -35,8 +35,11 @@ from dashboard import (
     switch_theme,
     theme,
 )
+from desktop import Tray, data_root
 from dialogs import BoardEditor, PasteKeyDialog, ServerEditor
 from files import Transfer
+from tasks.task_panel import task_panel, port_dialog
+from tasks.process_history import ProcessHistory
 from fleet import Connection, load_profiles, save_profiles
 from inspector import alert, refresh_host, refresh_watch, show_radar
 from log_dialog import LogDialog
@@ -47,7 +50,7 @@ from preferences import choose_close, settings, setup_menus, split_layout
 from records import record_list
 from session import background
 from session_log import History, Journals, load_limit, server_log_key
-from tabs import EndpointBar, SessionTabs
+from tabs import SessionTabs
 from telemetry import Host, Radar
 from vault import Stored, Vault, VaultError, binding
 from visual import (
@@ -69,11 +72,7 @@ from visual import (
     line,
 )
 
-HOME = (
-    Path(sys.executable).parent
-    if getattr(sys, "frozen", False)
-    else Path(__file__).resolve().parent.parent
-)
+HOME = data_root()
 DATA = HOME / "archive" / "profiles"
 LEGACY = Path(os.environ.get("LOCALAPPDATA", Path.home() / ".config")) / "TensorDesk"
 
@@ -101,6 +100,8 @@ class Job:
     def __init__(self, board):
         self.board = board
         self.instructions = ""
+        self.restart = False
+        self.changing = None
         self.worker = None
         self.state = "已停止"
         self.error = ""
@@ -112,6 +113,9 @@ RETRY_DELAYS = (3, 6, 12, 24, 48)
 class Node:
     def __init__(self, server):
         self.server = server
+        self.task_page = 0
+        self.port_values = ['', '']
+        self.history = ProcessHistory()
         self.archived = True
         self.jobs = [Job(b) for b in server.boards]
         self.conn = None
@@ -144,6 +148,7 @@ class Node:
 class Window(QMainWindow):
     def __init__(self, data=DATA, legacy=LEGACY):
         super().__init__()
+        self.tray = None
         self.setWindowTitle("RemoteAnything  ·  SSH 工作区")
         self.setWindowIcon(QIcon(str(Path(__file__).with_name("app.ico"))))
         screen = QApplication.primaryScreen().availableGeometry()
@@ -190,7 +195,7 @@ class Window(QMainWindow):
         self.filter = None
         self.seconds = 60
         self.views = {}
-        self.scrolls = [0] * 7
+        self.scrolls = [0] * 8
         self.nodes = []
         self.host_fields = {}
         self.watch_fields = {}
@@ -229,7 +234,6 @@ class Window(QMainWindow):
         outer = layout(central, True, gap=0)
         self.tabs = SessionTabs(self, outer)
         outer.addWidget(self.screens, 1)
-        self.status = EndpointBar(outer)
         self.screens.addWidget(root)
         row = layout(root, gap=0)
         left = frame(row, "sidebar", True, (12, 16, 12, 12), 4)
@@ -461,8 +465,9 @@ class Window(QMainWindow):
         if self.closing:
             return
         self.dirty = False
+        if self.tray:
+            self.tray.refresh()
         self.tabs.sync()
-        self.status.sync(self)
         if self.screens.currentWidget() is not self.gateway:
             self.gateway.sync_states()
         if self.screens.currentWidget() is not self.root:
@@ -479,7 +484,7 @@ class Window(QMainWindow):
         self.views = {}
         for box in (self.nav, self.top, self.overview, self.stack):
             clear(box)
-        for i, (caption, glyph) in enumerate(PAGES):
+        for i, (caption, glyph) in PAGES.items():
             button(
                 self.nav,
                 "   " + caption,
@@ -487,20 +492,7 @@ class Window(QMainWindow):
                 "selected" if self.page == i else "nav",
                 glyph,
             )
-        button(
-            self.nav,
-            "   GPU 资源雷达",
-            lambda: self.view(6),
-            "selected" if self.page == 6 else "nav",
-            "radar",
-        )
-        title = (
-            PAGES[self.page][0]
-            if self.page < 5
-            else "存档中心"
-            if self.page == 5
-            else "GPU 资源雷达"
-        )
+        title = "存档中心" if self.page == 5 else PAGES[self.page][0]
         label(self.top, title, 23, INK, 700)
         self.top.addStretch()
         nodes = self.visible()
@@ -518,10 +510,15 @@ class Window(QMainWindow):
             return
         if self.page == 1:
             if any(n.active for n in nodes):
+                button(
+                    self.top, "端口检测", lambda: self.inspect_ports(nodes), "", "tasks"
+                )
                 if any(n.jobs and n.active for n in nodes):
                     button(self.top, "全部启动", self.start_all, "", "play")
                 button(self.top, "添加日志目录", self.add_task, "primary", "add")
             self.hint.setText("任务就绪后，点击「在本地浏览器打开」查看 TensorBoard。")
+        elif self.page == 7:
+            self.hint.setText("释放端口可能会结束对应进程。请先核对服务器、PID 和工作目录。")
         elif self.page == 2:
             button(self.top, "立即采集", self.refresh, "", "refresh").setEnabled(
                 any(n.active for n in nodes)
@@ -575,6 +572,8 @@ class Window(QMainWindow):
                 13,
                 GRAY,
             )
+        elif self.page == 7:
+            label(self.overview, "端口与进程管理", 13, GRAY)
         elif self.page == 1:
             jobs = [j for n in nodes for j in n.jobs]
             label(
@@ -651,9 +650,13 @@ class Window(QMainWindow):
             button(header, "保存配置", lambda: self.store_profile(n), "link", "save")
         if n.error:
             label(card, n.error, 13, RED, wrap=True)
-        if self.page in (0, 2):
+        if self.page == 0:
             monitoring(self, n, card)
         if self.page == 2:
+            monitoring(self, n, card)
+            return
+        if self.page == 7:
+            task_panel(self, n, card)
             return
         if self.page == 1:
             if not n.active:
@@ -796,7 +799,11 @@ class Window(QMainWindow):
         for n in self.nodes:
             if n.retry_at and time.monotonic() >= n.retry_at and not n.conn:
                 self.connect_node(n)
-        if self.screens.currentWidget() is not self.root or self.isMinimized():
+        if (
+            self.screens.currentWidget() is not self.root
+            or self.isMinimized()
+            or not self.isVisible()
+        ):
             return
         if self.page == 6 and self.radar_view:
             self.radar_view.update_data()
@@ -906,6 +913,9 @@ class Window(QMainWindow):
     def board_menu(self, n, j, btn):
         menu = QMenu(self)
         edit = menu.addAction("编辑任务")
+        modify = menu.addAction("修改端口")
+        modify.setEnabled(not j.worker or (j.state == "运行中" and not j.changing))
+        inspect = menu.addAction("端口检测")
         copy = menu.addAction("复制本地地址")
         copy.setEnabled(j.state == "运行中")
         logs = menu.addAction("会话日志")
@@ -913,7 +923,12 @@ class Window(QMainWindow):
         for a in [edit, remove]:
             a.setEnabled(not j.worker and j not in n.waiting)
         result = menu.exec(btn.mapToGlobal(btn.rect().bottomLeft()))
-        if result == edit and not j.worker:
+        if result == inspect:
+            cfg = j.worker.cfg if j.worker else j.board
+            port_dialog(self, self, n, cfg.remote, cfg.local)
+        elif result == modify and n.active:
+            self.edit_task(n, j, True)
+        elif result == edit and not j.worker:
             self.edit_task(n, j)
         elif result == copy and j.worker:
             QApplication.clipboard().setText(j.worker.cfg.url)
@@ -929,6 +944,21 @@ class Window(QMainWindow):
             n.jobs.remove(j)
             self.save()
         menu.deleteLater()
+
+    def inspect_ports(self, nodes):
+        nodes = [n for n in nodes if n.active]
+        if not nodes:
+            return
+        n = nodes[0]
+        if len(nodes) > 1:
+            names = [p.server.display for p in nodes]
+            choice, ok = QInputDialog.getItem(
+                self, "端口检测", "服务器", names, 0, False
+            )
+            if not ok:
+                return
+            n = nodes[names.index(choice)]
+        port_dialog(self, self, n)
 
     def add_task(self):
         nodes = [n for n in self.visible() if n.active]
@@ -997,7 +1027,7 @@ class Window(QMainWindow):
                 "SSH 已连接。本次凭据未保存，请检查本地目录权限或解锁系统密钥环。",
             )
 
-    def edit_task(self, n, j=None):
+    def edit_task(self, n, j=None, ports_only=False):
         if (
             self.page != 1
             or not n.active
@@ -1007,11 +1037,31 @@ class Window(QMainWindow):
         dlg = BoardEditor(
             self, [a.server for a in self.nodes], n.server, j.board if j else None
         )
+        if ports_only:
+            dlg.ports_only()
         if not dlg.exec() or not n.active or self.page != 1:
             dlg.deleteLater()
             return
         dlg.deleteLater()
         b = dlg.value
+        if j and j.worker:
+            if j.state != "运行中" or j.changing:
+                return
+            if b.mode == j.board.mode and (
+                b.mode == "forward"
+                or b.remote == j.board.remote
+                or (not b.remote and b.last_remote == j.worker.cfg.remote)
+            ):
+                j.changing = b
+                j.worker.rebind = n.server.config(b)
+            elif self.ask(
+                "修改远端启动端口或切换服务模式需要停止此任务后重新启动，确定继续？"
+            ):
+                n.server.boards[n.jobs.index(j)] = j.board = b
+                j.restart = True
+                self.save()
+                self.toggle_job(n, j)
+            return
         new = Job(b)
         if j:
             n.resume.discard(j)
@@ -1180,7 +1230,18 @@ class Window(QMainWindow):
                 self.q.put((n, gen, j, kind, value))
 
         try:
-            j.worker = n.conn.start(n.server.config(j.board), emit)
+            from dataclasses import replace
+            from fleet import ports
+
+            local, remote = ports(
+                [node.server for node in self.nodes], n.server, j.board
+            )
+            cfg = replace(
+                n.server.config(j.board),
+                reserved_local=tuple(local),
+                reserved_remote=tuple(remote),
+            )
+            j.worker = n.conn.start(cfg, emit)
             self.log(n.server.name + " / " + j.board.name, "启动监视任务", n)
         except RuntimeError as exc:
             n.resume.discard(j)
@@ -1218,7 +1279,7 @@ class Window(QMainWindow):
             if not any(n.conn for n in self.nodes) or time.monotonic() > self.cutoff:
                 self.timer.stop()
                 self.close()
-        elif self.dirty:
+        elif self.dirty and (not self.tray or self.isVisible()):
             self.render()
 
     def node_event(self, n, kind, v):
@@ -1254,6 +1315,8 @@ class Window(QMainWindow):
             n.waiting.clear()
             for j in n.jobs:
                 j.worker = None
+                j.changing = None
+                j.restart = False
                 if not j.error:
                     j.state = "已停止"
             self.radar.sample(n)
@@ -1306,16 +1369,25 @@ class Window(QMainWindow):
             n.waiting.clear()
         elif kind == "processes":
             t, (cpu, rows, error, extra) = v
+            prev = set(n.host.tracked)
             ended = n.host.update(extra, n.server.watches, t)
+            if extra[2] == [list(rule) for rule in n.server.watches]:
+                if ended:
+                    n.history.ended.update(
+                        tuple(n.server.watches[i])
+                        for i, _, _ in prev - set(n.host.tracked)
+                        if i < len(n.server.watches)
+                    )
+                n.history.sample(n.host, n.server.watches, rows, t, error)
             if ended:
                 alert(self, name + "  ·  进程已退出", ended, n)
-            refresh_watch(self, n)
             refresh_host(self, n)
             changed = not n.cpu.samples or error != n.proc_error
             n.cpu.add(t, cpu)
             current = group_processes(rows)
             n.proc_error = error
             n.process_time = t
+            refresh_watch(self, n)
             if self.page == 2 and n in self.visible():
                 if current.keys() != n.processes.keys():
                     changed = True
@@ -1365,6 +1437,21 @@ class Window(QMainWindow):
                 return
         self.dirty = True
 
+    def port_problem(self, n, j):
+        if not n.active or j not in n.jobs or j.worker or self.closing:
+            return
+
+        def apply(remote, local, forward):
+            if not n.active or j.worker or j not in n.jobs:
+                return
+            if forward:
+                j.board.mode = "forward"
+            j.board.local, j.board.remote = local, remote
+            self.save()
+            self.start_job(n, j)
+
+        port_dialog(self, self, n, j.board.remote, j.board.local, apply)
+
     def task_event(self, n, j, kind, v):
         if j not in n.jobs or not j.worker:
             return
@@ -1377,15 +1464,44 @@ class Window(QMainWindow):
             ):
                 n.resume.discard(j)
             j.worker = None
+            j.changing = None
             j.state = "失败" if j.error else "已停止"
             self.log(name, "任务已结束", n)
+            if j.restart and n.active and not self.closing:
+                j.restart = False
+                self.start_job(n, j)
+            elif (
+                j.error
+                and "端口" in j.error
+                and n.active
+                and not self.closing
+                and self.page == 1
+            ):
+                QTimer.singleShot(0, self, lambda: self.port_problem(n, j))
+        elif kind == "choose":
+            choices, event = v
+            port, ok = QInputDialog.getItem(
+                self, "已有 TensorBoard 实例", name, [str(p) for p in choices], 0, False
+            )
+            event.choice = int(port) if ok else None
+            event.set()
+        elif kind == "rebind_failed":
+            j.changing = None
+            QMessageBox.warning(self, "原端口映射已保留", v)
         elif kind == "error":
             j.error = v
             self.log(name, v, n)
         elif j.worker.stop.is_set():
             return
         elif kind == "ready":
+            if j.changing:
+                n.server.boards[n.jobs.index(j)] = j.board = j.changing
+                j.changing = None
+            j.board.last_local = j.worker.cfg.local
+            j.board.last_remote = j.worker.cfg.remote
             j.state = "运行中"
+            if n.archived:
+                self.save()
             j.instructions = guide(j.worker.cfg)
             self.log(name, "已就绪  " + v, n)
         self.dirty = True
@@ -1404,7 +1520,9 @@ class Window(QMainWindow):
             action = choose_close(self)
             if action != "exit":
                 event.ignore()
-                if action == "minimize":
+                if action == "tray" and self.tray:
+                    self.tray.park()
+                elif action in ("minimize", "tray"):
                     self.showMinimized()
                 return
         self.exit_requested = False
@@ -1437,6 +1555,9 @@ class Window(QMainWindow):
             if self.log_lock.isLocked():
                 self.log_lock.unlock()
             event.accept()
+            if self.tray:
+                self.tray.hide()
+                QApplication.instance().quit()
 
 
 def application():
@@ -1465,5 +1586,9 @@ if __name__ == "__main__":
     qapp = application()
     window = Window()
     set_native_icon(window)
-    window.show()
+    if Tray.isSystemTrayAvailable():
+        window.tray = Tray(window)
+        qapp.setQuitOnLastWindowClosed(False)
+    if not window.tray or "--tray" not in sys.argv:
+        window.show()
     sys.exit(qapp.exec())

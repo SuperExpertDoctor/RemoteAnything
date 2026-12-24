@@ -37,8 +37,9 @@ def main():
     (dist / ("RemoteAnything-portable" + (".exe" if win else ""))).replace(
         dist / binary
     )
+    (fast/"portable.flag").touch()
     if win:
-        package = dist / "RemoteAnything-windows-x86_64.zip"
+        package = dist / "RemoteAnything-Portable-x64.zip"
         with zipfile.ZipFile(
             package, "w", zipfile.ZIP_DEFLATED, compresslevel=3
         ) as archive:
@@ -46,10 +47,12 @@ def main():
                 if path.is_file():
                     archive.write(path, Path("RemoteAnything") / path.relative_to(fast))
     else:
-        package = dist / "RemoteAnything-linux-x86_64.tar.gz"
+        package = dist / "RemoteAnything-Portable-x64.tar.gz"
         with tarfile.open(package, "w:gz", compresslevel=3) as archive:
             archive.add(fast, arcname="RemoteAnything")
     print("Desktop package", package, flush=True)
+    if "--installers" in sys.argv:
+        subprocess.run([sys.executable,str(root/"src/packaging/assemble.py"),str(dist)],check=True)
 
 
 if __name__ == "__main__":

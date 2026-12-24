@@ -73,7 +73,10 @@ if rules:
                         names.extend(os.path.basename(a).casefold() for i,a in enumerate(args[:12]) if i==0 or a.endswith(('.py','.sh','.pl','.js')))
                     except OSError:pass
                     for i,(mode,pat) in enumerate(norm):
-                        hit=(cwd==pat or cwd.startswith(pat.rstrip('/')+'/')) if mode=='cwd' else any(pat in a for a in names)
+                        if mode=='pid': hit=str(pid)==pat
+                        elif mode=='cwd': hit=cwd==pat or cwd.startswith(pat.rstrip('/')+'/')
+                        elif mode=='script': hit=any(pat in a for a in names[1:])
+                        else: hit=any(pat in a for a in names)
                         if not hit:continue
                         if len(matches)>=256:
                             complete=False
@@ -82,7 +85,7 @@ if rules:
                         try:
                             io=sum(int(s.split()[1]) for s in (p/'io').read_text().splitlines() if s.startswith(('rchar:', 'wchar:')))
                         except OSError:pass
-                        matches.append([i,pid,start,comm,parts[0],(int(parts[11])+int(parts[12]))/hz,io])
+                        matches.append([i,pid,start,comm,parts[0],(int(parts[11])+int(parts[12]))/hz,io,int(parts[21])*os.sysconf("SC_PAGE_SIZE")/1048576])
                 except (FileNotFoundError,ProcessLookupError):continue
                 except (OSError,ValueError,IndexError):complete=False
     except OSError: complete=False
@@ -142,7 +145,7 @@ class Host:
             return []
         visible = {tuple(x) for x in alive}
         next_items = {}
-        for idx, pid, start, name, state, cpu, io in matches:
+        for idx, pid, start, name, state, cpu, io, *extra in matches:
             key = (idx, pid, start)
             prev = self.tracked.get(key)
             motion = None
@@ -174,13 +177,17 @@ class Host:
                 active_at=active_at,
                 status=status,
                 miss=0,
+                rss=extra[0] if extra else None,
+                first=prev["first"] if prev else now,
             )
         ended = []
         for key, prev in self.tracked.items():
             if key in next_items or key[1:] in visible:
                 continue
             if prev["miss"]:
-                ended.append(f"{prev['name']}  ·  PID {key[1]}")
+                ended.append(
+                    f"{prev['name']}  ·  PID {key[1]}  ·  {rules[key[0]][1]}  ·  {time.strftime('%H:%M:%S', time.localtime(now))}  ·  已监视 {int(now - prev['first'])} 秒"
+                )
             else:
                 next_items[key] = dict(prev, miss=1, status="核实中", motion=None)
         self.tracked = next_items

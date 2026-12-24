@@ -20,7 +20,8 @@ from PySide6.QtWidgets import (
 
 import visual
 from dialogs import ServerEditor
-from inspector import host_panel, watch_panel
+from inspector import host_panel
+from tasks.process_watch import WatchPanel, add_rule
 from preferences import split_layout
 from visual import (
     BLUE,
@@ -35,13 +36,15 @@ from visual import (
     line,
 )
 
-PAGES = [
-    ("资源监视", "gpu"),
-    ("TensorBoard", "chart"),
-    ("进程监视", "tasks"),
-    ("终端", "terminal"),
-    ("文件传输助手", "files"),
-]
+PAGES = {
+    0: ("资源监视", "gpu"),
+    1: ("TensorBoard", "chart"),
+    2: ("进程监视", "tasks"),
+    7: ("任务管理", "controls"),
+    3: ("终端", "terminal"),
+    4: ("文件传输助手", "files"),
+    6: ("GPU 资源雷达", "radar"),
+}
 EXTRA_CSS = """
 QPushButton#sessionToggle {min-height:26px;padding:0 8px;font-size:13px;border-radius:6px;color:#304EC4;background:#EDF2FF;border-color:#D9E0EC;}
 QPushButton#sessionToggle:hover {background:#DFE8FF;}
@@ -57,7 +60,7 @@ QPushButton#manager:hover,QPushButton#manager:checked {color:#304EC4; background
 QCheckBox#branch {padding-left:10px; spacing:7px;border:1px solid #D9E0EC; border-radius:9px; background:#FFFFFF;font-size:13px;font-weight:550;}
 QCheckBox#branch:checked,QCheckBox#branch:indeterminate {border:1px solid #5474E9; color:#304EC4; background:#EDF2FF;}
 QCheckBox#branch:hover,QCheckBox#branch:focus {border:1px solid #3759DB; background:#E9EFFF;}
-QTabBar::tab {min-width:105px;max-width:220px; padding:0 12px; height:37px; margin-right:4px; border-radius:7px; background:#F3F6FB;}
+QTabBar::tab {min-width:105px;max-width:232px; padding:0 10px 0 14px; height:38px; margin-right:6px; border-radius:7px; background:#F3F6FB;}
 QTabBar::tab:selected {background:#E9EFFF;color:#304EC4;font-weight:650;}
 QTabBar[paused="true"]::tab:selected {background:#F3F6FB;color:#607490;font-weight:400;}
 QTabBar::tab:hover {background:#EDF2FF;}
@@ -406,7 +409,6 @@ def monitoring(w, n, card):
         elif n.proc_error:
             label(card, n.proc_error, 13, GRAY, wrap=True)
         return
-    watch_panel(w, n, card)
     if not n.active:
         label(card, "连接后显示 GPU 进程及其内存曲线。", 13, GRAY)
     elif n.proc_error:
@@ -418,3 +420,7 @@ def monitoring(w, n, card):
         table = ProcessTable(card)
         w.process_tables[n] = table
         table.refresh(n.processes, n.process_time)
+        table.itemDoubleClicked.connect(
+            lambda item, _: add_rule(w, n, "pid", item.text(0))
+        )
+    w.watch_fields[n] = WatchPanel(w, n, card)

@@ -85,6 +85,7 @@ PATHS = {
     "up": "M5 11l7-7 7 7M12 4v16",
     "right": "M4 12h16m-7-7 7 7-7 7",
     "left": "M20 12H4m7-7-7 7 7 7",
+    "controls": "M3 7h4m4 0h10M3 17h10m4 0h4M7 4h4v6H7zM13 14h4v6h-4z",
     "tasks": "M4 5h4v4H4z M4 15h4v4H4z M12 7h8M12 17h8",
     "terminal": "M3 4h18v16H3z M7 9l3 3-3 3m6 0h4",
     "files": "M3 8h17l-4-4M21 16H4l4 4",
@@ -213,6 +214,7 @@ class Plot(QWidget):
         super().__init__()
         self.color = color
         self.scalar = scalar
+        self.traces = None
         self.setMinimumHeight(118 if not scalar else 108)
         self.setMouseTracking(True)
         self.data = []
@@ -248,6 +250,7 @@ class Plot(QWidget):
 
     def mouseMoveEvent(self, event):
         self.pointer = event.position().x()
+        self.pointer_y = event.position().y()
         self.update()
 
     def leaveEvent(self, event):
@@ -278,7 +281,7 @@ class Plot(QWidget):
         def tick(x):
             if self.scalar:
                 return f"{x:.0f}"
-            return time.strftime("%H:%M:%S", time.localtime(x))
+            return time.strftime("%H:%M:%S", time.localtime(max(0,x)))
 
         for i in range(3):
             y = top + (bottom - top) * i / 2
@@ -301,15 +304,23 @@ class Plot(QWidget):
                 ax | Qt.AlignVCenter,
                 tick(t),
             )
-        color = QColor(tone(self.color))
-        grad = QLinearGradient(0, top, 0, bottom)
-        soft = QColor(color)
-        soft.setAlpha(43)
-        grad.setColorAt(0, soft)
-        soft.setAlpha(2)
-        grad.setColorAt(1, soft)
         closest = None
-        for group in self.data:
+        groups = (
+            self.traces
+            if self.traces is not None
+            else [("", self.color, g) for g in self.data]
+        )
+        if self.traces == []:
+            p.setPen(QColor(tone(GRAY)))
+            p.drawText(self.rect(), Qt.AlignCenter, "暂无监视数据")
+        for tag, ink, group in groups:
+            color = QColor(tone(ink))
+            grad = QLinearGradient(0, top, 0, bottom)
+            soft = QColor(color)
+            soft.setAlpha(43 if self.traces is None else 18)
+            grad.setColorAt(0, soft)
+            soft.setAlpha(2)
+            grad.setColorAt(1, soft)
             path = QPainterPath(xy(*group[0]))
             if self.scalar:
                 for point in group[1:]:
@@ -334,17 +345,20 @@ class Plot(QWidget):
             if self.pointer is not None:
                 near = min(group, key=lambda pt: abs(xy(*pt).x() - self.pointer))
                 dist = abs(xy(*near).x() - self.pointer)
+                if tag:
+                    dist += abs(xy(*near).y() - self.pointer_y)
                 if closest is None or dist < closest[0]:
-                    closest = (dist, near)
+                    closest = (dist, near, color, tag)
         if closest:
             x, y = closest[1]
+            color, tag = closest[2:]
             pt = xy(x, y)
             p.setPen(QPen(color, 1, Qt.DashLine))
             p.drawLine(QPointF(pt.x(), top), QPointF(pt.x(), bottom))
             p.setBrush(color)
             p.drawEllipse(pt, 4, 4)
             caption = (
-                ("Step " if self.scalar else "")
+                ("Step " if self.scalar else tag)
                 + tick(x)
                 + "    "
                 + (f"{y:.6g}" if self.scalar else f"{y:.2f}")

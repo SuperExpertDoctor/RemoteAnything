@@ -363,6 +363,8 @@ class BoardEditor(Editor):
             f"{server.name}  ·  {server.user}@{server.host}   /   每个任务使用独立端口。",
         )
         self.server = server
+        self.owner = parent
+        self.current = current
         self.local_used, self.remote_used = ports(servers, server, current)
         b = current or Board("", 0, 0)
         self.name = field(
@@ -394,10 +396,30 @@ class BoardEditor(Editor):
             ("Conda 路径", self.conda),
             ("Conda 环境", self.env),
             ("远端日志目录", self.path),
-            ("远端服务端口", self.remote),
-            ("本地访问端口", self.local),
         ]:
             self.form.addRow(caption, widget)
+
+        def port_row(title, field, port, last):
+            row = QHBoxLayout()
+            row.addWidget(field, 1)
+            auto = QCheckBox("自动选择")
+            row.addWidget(auto)
+            self.form.addRow(title, row)
+            auto.setChecked(not port)
+            field.setDisabled(not port)
+            if not port and last:
+                field.setText(str(last))
+            auto.toggled.connect(field.setDisabled)
+            return auto
+
+        self.remote_auto = port_row(
+            "远端服务端口", self.remote, b.remote, b.last_remote
+        )
+        self.local_auto = port_row("本地访问端口", self.local, b.local, b.last_local)
+        checks = QHBoxLayout()
+        checks.addStretch()
+        button(checks, "端口检测", self.inspect, "link", "tasks")
+        self.box.addLayout(checks)
 
         def update():
             self.env.setEnabled(self.mode.currentData() == "launch")
@@ -422,18 +444,68 @@ class BoardEditor(Editor):
         self.box.addWidget(self.auto)
         self.finish("保存任务")
 
+    def ports_only(self):
+        self.setWindowTitle("修改端口")
+        for widget in (self.mode, self.name, self.conda, self.env, self.path):
+            widget.setEnabled(False)
+        self.auto.hide()
+
+    def inspect(self):
+        from tasks.task_panel import port_dialog
+
+        n = next(
+            (n for n in self.owner.nodes if n.server is self.server and n.active), None
+        )
+        if not n:
+            return
+
+        def apply(remote, local, forward):
+            for edit, auto, p in (
+                (self.remote, self.remote_auto, remote),
+                (self.local, self.local_auto, local),
+            ):
+                if p:
+                    auto.setChecked(False)
+                    edit.setText(str(p))
+            if forward:
+                self.mode.setCurrentIndex(self.mode.findData("forward"))
+
+        port_dialog(
+            self,
+            self.owner,
+            n,
+            int(self.remote.text() or 0),
+            int(self.local.text() or 0),
+            apply,
+        )
+
     def read(self):
+        for field, auto in [
+            (self.local, self.local_auto),
+            (self.remote, self.remote_auto),
+        ]:
+            if not auto.isChecked() and (
+                not field.text().isascii()
+                or not field.text().isdigit()
+                or not 1 <= int(field.text()) <= 65535
+            ):
+                raise ValueError("请输入 1 至 65535 的端口号，或勾选自动选择。")
         mode = self.mode.currentData()
         path = self.path.text().strip()
         b = Board(
             self.name.text().strip(),
-            int(self.local.text().strip() or 0),
-            int(self.remote.text().strip() or 0),
+            0 if self.local_auto.isChecked() else int(self.local.text()),
+            0 if self.remote_auto.isChecked() else int(self.remote.text()),
             self.env.text().strip(),
             path,
             mode,
             self.conda.text().strip(),
         )
+        if self.current:
+            b.last_local, b.last_remote = (
+                self.current.last_local,
+                self.current.last_remote,
+            )
         self.server.config(b).validate()
         if b.local and b.local in self.local_used:
             raise ValueError("此本地端口已分配给其他任务。")

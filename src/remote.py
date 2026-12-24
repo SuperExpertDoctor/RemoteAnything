@@ -12,18 +12,30 @@ GPU_COMMAND = (
 SUPERVISOR = r"""
 import importlib.util, os, select, signal, socket, subprocess, sys, time
 
-folder, port = sys.argv[1:]
+folder, port,last,reserved = sys.argv[1:]
 if not os.path.isdir(folder) or not os.access(folder, os.R_OK | os.X_OK):
     sys.exit("无法读取日志目录，请检查远端路径和权限。")
 if importlib.util.find_spec("tensorboard") is None:
     sys.exit("该环境缺少 TensorBoard，请在此环境执行 python -m pip install tensorboard")
-with socket.socket() as check:
-    check.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+manual=int(port)
+blocked={int(n) for n in reserved.split(',') if n}
+candidates=[manual] if manual else ([int(last)] if int(last) else [])+list(range(6006,6134))+[0]
+# Serialize automatic launch selection across concurrent sessions on this host.
+for candidate in dict.fromkeys(candidates):
+    if not manual and candidate in blocked:continue
+    lock=socket.socket(socket.AF_UNIX)
     try:
-        check.bind(("127.0.0.1", int(port)))
-        port = str(check.getsockname()[1])
+        with socket.socket() as check:
+            check.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
+            check.bind(("127.0.0.1",candidate))
+            check.listen()
+            port=str(check.getsockname()[1])
+            lock.bind("\0RemoteAnything.tensorboard."+port)
+            break
     except OSError as e:
-        sys.exit("无法监听远端端口 " + port + "，请更换端口或选择仅转发。" + str(e))
+        lock.close()
+        if manual:sys.exit("无法监听远端端口 "+port+"，请更换端口或选择仅转发。"+str(e))
+else:sys.exit("远端没有可用端口")
 
 def stop(*args):
     raise SystemExit(0)
@@ -94,7 +106,7 @@ if [ ! -x "$CONDA_PREFIX/bin/python" ]; then
     exit 1
 fi
 cd "$HOME"
-exec "$CONDA_PREFIX/bin/python" -u -c "$program" "$folder" "$port"
+exec "$CONDA_PREFIX/bin/python" -u -c "$program" "$folder" "$port" "$6" "$7"
 """
 
 
@@ -110,5 +122,7 @@ def start_command(config):
             config.logdir,
             str(config.remote),
             SUPERVISOR,
+            str(config.last_remote),
+            ",".join(map(str, config.reserved_remote)),
         ]
     )

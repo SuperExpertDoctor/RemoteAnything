@@ -3,17 +3,24 @@
 from dataclasses import dataclass, field
 
 from PySide6.QtCore import QSignalBlocker, Qt
-from PySide6.QtWidgets import QApplication, QSizePolicy, QTabBar, QToolButton
+from PySide6.QtWidgets import (
+    QApplication,
+    QSizePolicy,
+    QTabBar,
+    QToolButton,
+    QWidget,
+    QHBoxLayout,
+)
 
 from manager import state_color
-from visual import BLUE, GRAY, button, frame, icon, label, line
+from visual import BLUE, button, frame, icon
 
 
 @dataclass
 class ViewState:
     page: int = 0
     seconds: int = 60
-    scrolls: list = field(default_factory=lambda: [0] * 7)
+    scrolls: list = field(default_factory=lambda: [0] * 8)
 
 
 class SessionTabs(QTabBar):
@@ -109,13 +116,18 @@ class SessionTabs(QTabBar):
         with QSignalBlocker(self):
             index = self.addTab("")
             self.setTabData(index, key)
-            close = QToolButton(self)
+            holder = QWidget(self)
+            holder.setFixedSize(46, 30)
+            row = QHBoxLayout(holder)
+            row.setContentsMargins(8, 3, 14, 3)
+            close = QToolButton(holder)
+            row.addWidget(close)
             close.setObjectName("tabClose")
-            close.setFixedSize(20, 20)
+            close.setFixedSize(24, 24)
             close.setText("×")
             close.setToolTip("关闭标签页，SSH 保持连接")
             close.clicked.connect(lambda: self.close_tab(self.index(key)))
-            self.setTabButton(index, QTabBar.RightSide, close)
+            self.setTabButton(index, QTabBar.RightSide, holder)
             self.describe(index, key)
         self.show()
 
@@ -165,42 +177,3 @@ class SessionTabs(QTabBar):
                 self.changed(self.currentIndex())
             else:
                 self.w.manage()
-
-
-class EndpointBar:
-    def __init__(self, outer):
-        line(outer)
-        row = frame(outer, "bar", pad=(20, 6, 20, 7), gap=14)
-        self.dot = label(row, "")
-        self.status = label(row, "", 12, GRAY, 600)
-        self.address = label(row, "", 12, GRAY, 500, 1)
-        self.account = label(row, "", 12, GRAY, 500, 1)
-        self.port = label(row, "", 12, GRAY, 500)
-        self.total = label(row, "", 12, GRAY, 500)
-
-    def sync(self, w):
-        n = w.filter
-        self.status.setText(
-            n.state
-            if n
-            else (
-                "连接服务器"
-                if w.screens.currentWidget() is w.gateway
-                else "服务器管理"
-                if w.tabs.active is None
-                else "工作区"
-            )
-        )
-        self.dot.setPixmap(
-            icon("dot", state_color(n) if n else BLUE, 16).pixmap(16, 16)
-        )
-        if n:
-            s = n.server
-            fields = (f"IP：{s.host}", f"User：{s.user}", f"Port：{s.ssh}")
-        else:
-            fields = ("", "", "")
-        for widget, text in zip((self.address, self.account, self.port), fields):
-            widget.setText(text)
-            widget.setToolTip(text)
-        count = sum(node.active for node in w.nodes)
-        self.total.setText(f"{count} / {len(w.nodes)} 在线")
