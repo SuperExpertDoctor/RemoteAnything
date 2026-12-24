@@ -1,0 +1,121 @@
+name: Desktop packages
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Optional new version for a draft release (e.g. v1.0.0)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            python: '3.14'
+            binary: RemoteAnything.exe
+            asset: RemoteAnything.exe
+          - os: ubuntu-22.04
+            python: '3.10'
+            binary: RemoteAnything
+            asset: RemoteAnything-linux-x86_64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: src/requirements.txt
+      - name: Linux desktop libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libegl1 libgl1 libnss3 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-xinerama0 libxcb-shape0 libxcb-randr0 libxcb-xkb1 libxcb-render-util0 libasound2 libxcomposite1 libxdamage1 libxtst6 libxrandr2 libdbus-1-3 libgbm1 xvfb x11-utils
+      - run: python -m pip install -r src/requirements.txt pyinstaller==6.22.3
+      - name: Run unit and Qt tests
+        env:
+          PYTHONPATH: src
+          PYTHONUTF8: '1'
+          QT_QPA_PLATFORM: offscreen
+        run: python -m unittest discover -s tests
+      - name: Build standalone desktop app
+        run: python src/build.py
+      - name: Check Linux window
+        if: runner.os == 'Linux'
+        run: |
+          xvfb-run -a bash -ec '
+            tests/work/build/dist/RemoteAnything &
+            pid=$!
+            trap "kill $pid || true" EXIT
+            for i in {1..60}; do
+              sleep 1
+              kill -0 "$pid"
+              if xwininfo -root -tree | grep RemoteAnything | grep -E "[0-9]{3,4}x[0-9]{3,4}"; then exit 0; fi
+            done
+            exit 1
+          '
+      - name: Check Windows window
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path tests/work/build/dist/RemoteAnything.exe).Path
+          $launcher = Start-Process -FilePath $exe -WindowStyle Hidden -PassThru
+          try {
+            foreach ($i in 1..60) {
+              Start-Sleep -Seconds 1
+              $window = Get-Process -Name RemoteAnything -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe -and $_.MainWindowTitle -like 'RemoteAnything*' }
+              if ($window) { $window.CloseMainWindow() | Out-Null; break }
+              if ($launcher.HasExited) { throw 'Failed to launch the application' }
+            }
+            if (-not $window) { throw 'Desktop did not start' }
+          } finally {
+            if (-not $launcher.WaitForExit(10000)) { $launcher.Kill($true) }
+          }
+      - name: Stage executable
+        shell: bash
+        run: |
+          mkdir output
+          cp 'tests/work/build/dist/${{ matrix.binary }}' 'output/${{ matrix.asset }}'
+          sha256sum output/*
+      - uses: actions/upload-artifact@v6
+        with:
+          name: desktop-${{ runner.os }}
+          path: output/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
+  draft:
+    if: inputs.tag != '' && github.ref == 'refs/heads/main'
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: desktop-*
+          merge-multiple: true
+          path: output
+      - name: Create a draft for manual verification
+        working-directory: output
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ inputs.tag }}
+        run: |
+          [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+          sha256sum RemoteAnything.exe RemoteAnything-linux-x86_64 | tee SHA256SUMS.txt
+          gh release create "$VERSION" --draft --target "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY" \
+            --title "RemoteAnything $VERSION" --notes "Windows x64 / Linux x86_64" \
+            RemoteAnything.exe RemoteAnything-linux-x86_64 SHA256SUMS.txt
