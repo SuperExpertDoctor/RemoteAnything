@@ -7,6 +7,7 @@ import uuid
 
 from PySide6.QtWidgets import QDialog, QInputDialog, QMessageBox, QScrollArea, QWidget
 
+from host_charts import HostCharts
 from visual import (
     BLUE,
     GRAY,
@@ -37,6 +38,8 @@ def snapshot(nodes, title, seconds):
                 name=n.server.name,
                 interval=n.server.interval,
                 connection=n.host.summary(),
+                network=series(n.host.network),
+                disks=list(n.host.disks),
                 cpu=series(n.cpu.samples),
                 cores=n.cpu.cores,
                 gpu=[
@@ -158,7 +161,17 @@ def detail(w, path):
         for entry in obj["servers"]:
             card = frame(stack, "card", True, 18, 12)
             label(card, entry["name"], 18, INK, 700)
-            if entry.get("connection"):
+            if "network" in entry:
+                charts = HostCharts(card)
+                charts.refresh(
+                    entry["network"],
+                    entry["disks"],
+                    "采样时 · " + entry["connection"][0],
+                    entry["interval"],
+                    obj["window"],
+                    obj["time"],
+                )
+            elif entry.get("connection"):
                 label(card, "    ·    ".join(entry["connection"]), 13, GRAY, wrap=True)
             if entry.get("cpu"):
                 line(card)

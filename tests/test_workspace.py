@@ -625,6 +625,40 @@ class WorkspaceTests(unittest.TestCase):
         self.assertNotEqual(w.entry_split.sizes()[0], left)
         self.assertTrue(w.preferences.contains("split/login"))
 
+    def test_network_charts_and_disk_usage(self):
+        from host_charts import disk_parts
+
+        w = self.w
+        a, b, c = self.sample_nodes()
+        a.conn = Mock()
+        a.state = "在线"
+        t = time.time()
+        a.host.network.extend(
+            [
+                (t - 80, 1048576, 80),
+                (t - 10, 1024, 64),
+                (t - 8, None, 128),
+                (t - 6, 2048, 256),
+            ]
+        )
+        a.host.disks = [["/", 20, 100, 75], ["/mnt/vol", 8, 12, 4]]
+        w.activate(a, 0)
+        self.app.processEvents()
+        charts = w.host_fields[a]
+        rx, tx = charts.series
+        self.assertEqual(rx[-1].unit, " KiB/s")
+        self.assertEqual(tx[-1].unit, " B/s")
+        self.assertEqual(rx[-1].data, [[(t - 10, 1)], [(t - 6, 2)]])
+        self.assertEqual(
+            charts.bars.rows, [("/", 75, 20, 5, 100), ("/mnt/vol", 4, 8, 0, 12)]
+        )
+        self.assertEqual(disk_parts(["/", 10, 30]), ("/", 20, 10, 0, 30))
+        w.window_change(300)
+        self.assertEqual(rx[-1].unit, " MiB/s")
+        self.assertEqual(len(rx[-1].data), 3)
+        w.activate(b, 0)
+        self.assertNotIn(a, w.host_fields)
+
     def test_snapshot_only_current_samples(self):
         self.submit(QMessageBox.No)
         n = self.w.nodes[0]
@@ -632,9 +666,13 @@ class WorkspaceTests(unittest.TestCase):
         now = time.time()
         n.cpu.add(now - 80, [500, 200, 8, 5, 16])
         n.cpu.add(now, [600, 220, 8, 6, 16])
+        n.host.network.extend([(now - 70, 2, 5), (now, 128, 256)])
+        n.host.disks = [["/", 1000, 2100, 1000]]
         rec = snapshot([n], "test", 60)
         loaded = load_record(persist(self.w.record_dir, rec))
         self.assertEqual(loaded["servers"][0]["cpu"], [[now, 80, 6]])
+        self.assertEqual(loaded["servers"][0]["network"], [[now, 128, 256]])
+        self.assertEqual(loaded["servers"][0]["disks"], [["/", 1000, 2100, 1000]])
         self.assertNotIn("alice", str(loaded))
 
 

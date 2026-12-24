@@ -2,6 +2,7 @@
 
 import json
 import time
+from collections import deque
 
 from curves import number
 
@@ -15,14 +16,30 @@ try:
 except (OSError,IndexError,ValueError):pass
 disks=[]
 seen=set()
-for mount in ('/','~'):
+paths=[('/','/'),('~',os.path.expanduser('~'))]
+try:
+    with open('/proc/self/mountinfo',errors='replace') as mounts:
+        for row in mounts:
+            fields,sep,info=row.partition(' - ')
+            if not sep or len(fields.split())<5 or len(info.split())<2:continue
+            fs,source=info.split()[:2]
+            if fs in ('squashfs','iso9660','tmpfs','devtmpfs','proc','sysfs','ramfs','autofs'):continue
+            target=re.sub(r'\\([0-7]{3})',lambda m:chr(int(m.group(1),8)),fields.split()[4])
+            if (source.startswith('/dev/') or fs=='zfs' or
+                (fs in ('9p','drvfs') and re.fullmatch(r'/mnt/[a-zA-Z]',target))):
+                if not target.startswith(('/proc/','/sys/','/dev/','/run/','/var/lib/docker/')):
+                    paths.append((target,target))
+            if len(paths)>=1024:break
+except OSError:pass
+for mount,path in paths:
     try:
-        path=os.path.expanduser(mount)
         dev=os.stat(path).st_dev
-        if dev in seen:continue
+        if dev in seen or not os.path.isdir(path):continue
         size=shutil.disk_usage(path)
-        disks.append([mount,size.free,size.total])
+        if size.total<=0:continue
+        disks.append([mount[:512],size.free,size.total,size.used])
         seen.add(dev)
+        if len(disks)>=128:break
     except OSError:pass
 matches=[]
 alive=[]
@@ -73,8 +90,16 @@ print('RA_RESULT '+json.dumps([cpu,result[:1024],issue,[net,disks,rules,alive,ma
 """
 
 
-def sample_code(base, rules):
-    return "rules=" + repr([list(pair) for pair in rules]) + "\n" + base + EXTRA
+def sample_code(base):
+    # One Python process per SSH transport, reading a JSON request for each sample.
+    # Use a function so request-local process lists are released after each pass.
+    from textwrap import indent
+
+    return (
+        "import sys,json\ndef sample(rules):\n"
+        + indent(base + EXTRA, "    ")
+        + "\nfor request in sys.stdin:\n    sample(json.loads(request))\n"
+    )
 
 
 def rate(value):
@@ -89,6 +114,7 @@ def rate(value):
 class Host:
     def __init__(self):
         self.net = None
+        self.network = deque(maxlen=3900)
         self.speed = (None, None)
         self.disks = []
         self.latency = None
@@ -106,6 +132,9 @@ class Host:
                 for v, u in zip(net[1:], self.net[1:])
             )
         self.net = net
+        self.network.append((now, *self.speed))
+        while self.network and self.network[0][0] < now - 3610:
+            self.network.popleft()
         if sent != [list(r) for r in rules]:
             return []
         self.complete = complete
@@ -161,7 +190,7 @@ class Host:
         speed = f"接收 ↓ {rate(self.speed[0])}     发送 ↑ {rate(self.speed[1])}"
         disk = "    ".join(
             f"{d}   {avail / 2**30:.1f} / {total / 2**30:.1f} GiB"
-            for d, avail, total in self.disks
+            for d, avail, total, *_ in self.disks
         )
         status = "SSH 在线"
         if self.latency is not None:

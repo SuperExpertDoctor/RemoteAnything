@@ -260,7 +260,7 @@ class Plot(QWidget):
         f = QFont("Segoe UI")
         f.setPixelSize(11)
         p.setFont(f)
-        left = 57 if self.scalar else 36
+        left = 57 if self.scalar else 46 if self.unit.endswith("/s") else 36
         right = max(left + 10, self.width() - 6)
         top, bottom = 10, self.height() - 24
 

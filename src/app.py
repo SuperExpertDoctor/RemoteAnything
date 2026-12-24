@@ -1343,6 +1343,7 @@ class Window(QMainWindow):
             n.cpu = CPU()
             n.host.updated = None
             n.host.net = None
+            n.host.network.append((time.time(), None, None))
             n.host.speed = (None, None)
             n.host.disks = []
             n.proc_error = v or "无法读取 CPU 和进程数据。"

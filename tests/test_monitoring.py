@@ -22,6 +22,46 @@ class Monitoring(unittest.TestCase):
             save_profiles(path, [item])
             self.assertEqual(load_profiles(path), [item])
 
+    def test_reuse_sampler_and_reopen_after_eof(self):
+        from unittest.mock import Mock
+
+        from monitor import PROCESS_SCRIPT, Sampler
+        from telemetry import sample_code
+
+        code = sample_code(PROCESS_SCRIPT)
+        compile(code, "remote sample", "exec")
+        transport = Mock()
+        first, second = Mock(), Mock()
+        first.recv.side_effect = [
+            b"welcome\nRA_RES",
+            b"ULT [42]\n",
+            b"RA_RESULT []\n",
+            b"",
+        ]
+        second.recv.return_value = b"RA_RESULT [43]\n"
+        transport.open_session.side_effect = [first, second]
+        sampler = Sampler(transport, code)
+        self.assertEqual(sampler.read([]), [42])
+        self.assertEqual(sampler.read([("name", "train.py")]), [])
+        first.exec_command.assert_called_once()
+        first.sendall.assert_called_with(b'[["name","train.py"]]\n')
+        with self.assertRaises(ValueError):
+            sampler.read([])
+        first.close.assert_called_once()
+        self.assertEqual(sampler.read([]), [43])
+        sampler.close()
+        second.close.assert_called_once()
+
+    def test_network_history_cap_and_missing_data(self):
+        h = Host()
+        for t in range(5000):
+            h.update([[t, 20 * t, 40 * t], [], [], [], [], True], [], t)
+        self.assertLessEqual(len(h.network), 3611)
+        self.assertEqual(h.network[-1], (4999, 20, 40))
+        h.update([None, [], [], [], [], True], [], 5000)
+        h.update([[5001, 10, 20], [], [], [], [], True], [], 5001)
+        self.assertEqual(h.network[-1], (5001, None, None))
+
     def test_rate_reset_and_disk(self):
         h = Host()
 

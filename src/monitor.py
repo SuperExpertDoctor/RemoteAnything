@@ -53,6 +53,51 @@ print('RA_RESULT '+json.dumps(sorted(ports)))
 """
 
 
+class Sampler:
+    """Repeated requests use one channel. EOF closes the remote reader."""
+
+    def __init__(self, transport, code):
+        self.transport = transport
+        self.code = code
+        self.channel = None
+
+    def close(self):
+        if self.channel is not None:
+            ch, self.channel = self.channel, None
+            ch.close()
+
+    def read(self, rules):
+        try:
+            if self.channel is None:
+                self.channel = self.transport.open_session(timeout=8)
+                self.channel.set_combine_stderr(True)
+                self.channel.settimeout(14)
+                self.channel.exec_command(
+                    "LC_ALL=C python3 -u -c " + shlex.quote(self.code)
+                )
+            ch = self.channel
+            ch.sendall((json.dumps(rules, separators=(",", ":")) + "\n").encode())
+            deadline = time.monotonic() + 14
+            data = bytearray()
+            received = 0
+            while True:
+                ch.settimeout(max(0.05, deadline - time.monotonic()))
+                block = ch.recv(32768)
+                received += len(block)
+                if received > 4 * 1024 * 1024 or time.monotonic() > deadline:
+                    raise TimeoutError("远端查询超时或结果过大")
+                if not block:
+                    raise ValueError("采集通道关闭，请检查远端 python3 环境。")
+                data.extend(block)
+                while b"\n" in data:
+                    line, _, data = data.partition(b"\n")
+                    if line.startswith(b"RA_RESULT "):
+                        return json.loads(line[10:])
+        except Exception:
+            self.close()
+            raise
+
+
 def run_json(transport, code):
     with transport.open_session(timeout=8) as ch:
         ch.set_combine_stderr(True)

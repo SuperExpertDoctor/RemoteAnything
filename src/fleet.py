@@ -12,7 +12,7 @@ from urllib.parse import urlencode
 import paramiko
 
 from curves import number
-from monitor import PROCESS_SCRIPT, existing_port, run_json
+from monitor import PROCESS_SCRIPT, Sampler, existing_port
 from remote import start_command
 from session import (
     LOOPBACK,
@@ -204,6 +204,13 @@ class Connection:
         self.refresh.set()
 
     def sample(self):
+        sampler = Sampler(self.transport, sample_code(PROCESS_SCRIPT))
+        try:
+            self.sample_loop(sampler)
+        finally:
+            sampler.close()
+
+    def sample_loop(self, sampler):
         while not self.stop.is_set():
             self.refresh.clear()
             try:
@@ -214,9 +221,7 @@ class Connection:
                     self.emit("gpu_error", str(exc) or "无法读取 nvidia-smi")
             if not self.stop.is_set():
                 try:
-                    processes = run_json(
-                        self.transport, sample_code(PROCESS_SCRIPT, self.rules)
-                    )
+                    processes = sampler.read(self.rules)
                     self.emit("processes", (time.time(), processes))
                 except Exception as exc:
                     self.emit("proc_error", str(exc))

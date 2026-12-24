@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from curves import number
+from host_charts import HostCharts
 from visual import BLUE, GRAY, INK, TEAL, badge, button, frame, label, layout, line
 
 
@@ -44,25 +45,21 @@ def alert(w, title, lines, node=None):
 
 
 def host_panel(w, n, card):
-    line(card)
-    row = frame(card)
-    badge(row, "网络", 2)
-    status = label(row, "", 13, TEAL, 600)
-    speed = label(row, "", 13, INK, 600, 1)
-    speed.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-    row = frame(card)
-    badge(row, "存储", 2)
-    label(row, "可用 / 总量", 13, GRAY)
-    disk = label(row, "", 13, INK, 600, 1)
-    disk.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-    w.host_fields[n] = (status, speed, disk)
+    w.host_fields[n] = HostCharts(card, w)
     refresh_host(w, n)
 
 
 def refresh_host(w, n):
-    for cell, text in zip(w.host_fields.get(n, ()), n.host.summary()):
-        cell.setText(text)
-        cell.setToolTip(text)
+    if n in w.host_fields and w.screens.currentWidget() is w.root and n.active:
+        h = n.host
+        status = "SSH 在线"
+        if h.latency is not None:
+            status += f"  ·  {h.latency:.0f} ms"
+        if not h.network:
+            status += "  ·  正在采样"
+        w.host_fields[n].refresh(
+            h.network, h.disks, status, n.server.interval, w.seconds
+        )
 
 
 def change_rules(w, n, remove=None):
