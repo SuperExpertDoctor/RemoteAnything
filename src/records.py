@@ -36,6 +36,7 @@ def snapshot(nodes, title, seconds):
             dict(
                 name=n.server.name,
                 interval=n.server.interval,
+                connection=n.host.summary(),
                 cpu=series(n.cpu.samples),
                 cores=n.cpu.cores,
                 gpu=[
@@ -70,6 +71,8 @@ def persist(folder, record):
         time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:10] + ".json.gz"
     )
     content = json.dumps(record, ensure_ascii=False, allow_nan=False).encode()
+    if len(content) > 32 * 1024**2:
+        raise ValueError("记录超过 32 MiB，请缩短记录时间范围或选择单台服务器。")
     with path.open("xb") as f:
         f.write(gzip.compress(content, compresslevel=3))
     return path
@@ -77,7 +80,10 @@ def persist(folder, record):
 
 def load_record(path):
     with gzip.open(path, "rt", encoding="utf8") as f:
-        return json.load(f)
+        raw = f.read(32 * 1024**2 + 1)
+        if len(raw) > 32 * 1024**2:
+            raise ValueError("监控记录过大")
+        return json.loads(raw)
 
 
 def save_record(w):
@@ -96,6 +102,7 @@ def save_record(w):
             w.record_dir, snapshot(nodes, title.strip() or default, w.seconds)
         )
         w.log("存档", "已保存 " + path.name)
+        w.record_page = 0
         w.view(5)
     except (OSError, ValueError) as exc:
         QMessageBox.warning(w, "保存失败", str(exc))
@@ -151,6 +158,8 @@ def detail(w, path):
         for entry in obj["servers"]:
             card = frame(stack, "card", True, 18, 12)
             label(card, entry["name"], 18, INK, 700)
+            if entry.get("connection"):
+                label(card, "    ·    ".join(entry["connection"]), 13, GRAY, wrap=True)
             if entry.get("cpu"):
                 line(card)
                 label(card, f"CPU · {entry['cores']} 个逻辑核心", 14, INK, 600)
@@ -230,7 +239,7 @@ def remove_profile(w, n):
     ):
         return
     n.archived = False
-    if not n.conn:
+    if not n.conn and not n.retry_at:
         w.nodes.remove(n)
         if w.filter is n:
             w.filter = None
@@ -285,7 +294,21 @@ def record_list(w):
             GRAY,
             wrap=True,
         )
-    for path in paths:
+    page = min(getattr(w, "record_page", 0), max(0, (len(paths) - 1) // 12))
+
+    def goto(value):
+        w.record_page = value
+        w.render(False)
+
+    if len(paths) > 12:
+        r = frame(w.stack)
+        button(r, "上一页", lambda: goto(page - 1)).setEnabled(page > 0)
+        label(r, f"{page + 1} / {(len(paths) + 11) // 12}", 13, GRAY)
+        button(r, "下一页", lambda: goto(page + 1)).setEnabled(
+            (page + 1) * 12 < len(paths)
+        )
+        r.addStretch()
+    for path in paths[page * 12 : page * 12 + 12]:
         card = frame(w.stack, "card", True, 16, 6)
         row = frame(card)
         try:

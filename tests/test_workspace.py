@@ -7,6 +7,8 @@ from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from app import Window, application
@@ -63,6 +65,7 @@ class WorkspaceTests(unittest.TestCase):
             c.setCompletionPrefix(part)
             self.assertEqual(c.completionCount(), 1)
             c.activated[str].emit(c.currentCompletion())
+            self.app.processEvents()
             self.assertEqual(self.form.host.text(), "GPU.lab")
             self.assertEqual(self.form.name.text(), "训练主机")
             self.assertEqual(self.form.ssh.value(), 2201)
@@ -76,6 +79,30 @@ class WorkspaceTests(unittest.TestCase):
         self.w.save()
         self.assertEqual(self.form.model.rowCount(), 0)
         self.assertEqual(load_profiles(self.w.file), [])
+
+    def test_accept_suggestion_by_keyboard(self):
+        self.submit(QMessageBox.Yes)
+        self.w.home(True)
+        self.w.show()
+        for field, part in [
+            (self.form.name, "pu.l"),
+            (self.form.host, "PU"),
+            (self.form.user, "lic"),
+        ]:
+            self.form.clear_fields()
+            field.setFocus()
+            QTest.qWait(60)
+            QTest.keyClicks(field, part)
+            popup = field.completer().popup()
+            self.assertTrue(popup.isVisible())
+            self.assertEqual(popup.model().rowCount(), 1)
+            QTest.keyClick(popup, Qt.Key_Down)
+            QTest.keyClick(popup, Qt.Key_Return)
+            QTest.qWait(40)
+            self.assertEqual(self.form.host.text(), "GPU.lab")
+            self.assertEqual(self.form.name.text(), "训练主机")
+            self.assertEqual(self.form.user.text(), "alice")
+            self.assertEqual(self.form.ssh.value(), 2201)
 
     def test_temporary_connection_and_duplicate_jump(self):
         self.submit(QMessageBox.No)

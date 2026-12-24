@@ -84,6 +84,13 @@ class ServerEditor(Editor):
         self.servers, self.current = servers, current
         s = current or Server("", "", "")
         self.name = field(s.name, "例如 训练机 A，留空时使用主机名")
+        self.group = field(s.group, "例如 视觉组、实验室，留空为未分组")
+        self.group.setMaxLength(45)
+        self.reconnect = QCheckBox("意外断线后自动重连")
+        self.reconnect.setChecked(s.reconnect)
+        self.reconnect.setToolTip(
+            "仅在本次会话的内存中保留认证信息，手动断开或退出即释放。"
+        )
         self.host = field(s.host, "主机名或 IP 地址")
         self.ssh = spin(s.ssh)
         self.ssh.setMaximumWidth(100)
@@ -102,7 +109,8 @@ class ServerEditor(Editor):
         self.interval = spin(s.interval, 300)
         self.interval.setSuffix("  秒")
         f = self.form
-        f.addRow("显示名称", self.name)
+        f.addRow("服务器别名", self.name)
+        f.addRow("服务器分组", self.group)
         row = QHBoxLayout()
         row.addWidget(self.host, 1)
         row.addWidget(self.ssh)
@@ -114,7 +122,8 @@ class ServerEditor(Editor):
         browse = button(row, "浏览", self.pick)
         f.addRow("私钥文件", row)
         f.addRow("Conda 路径", self.conda)
-        f.addRow("GPU 采样间隔", self.interval)
+        f.addRow("采样间隔", self.interval)
+        f.addRow("", self.reconnect)
 
         hint = label(self.box, "", 12, GRAY, wrap=True)
 
@@ -124,9 +133,9 @@ class ServerEditor(Editor):
             browse.setEnabled(active)
             f.setRowVisible(row, active)
             hint.setText(
-                "连接时粘贴私钥并输入口令。每次重新连接需再次粘贴。"
+                "连接时粘贴私钥，开启自动重连时仅在本次会话内存中保留签名密钥。"
                 if self.auth.currentData() == "inline"
-                else "连接时输入密码或私钥口令，程序不会保存这些凭据。"
+                else "密码和口令不落盘。开启自动重连时仅在本次会话内存中保留凭据。"
             )
 
         update()
@@ -155,6 +164,9 @@ class ServerEditor(Editor):
             self.interval.value(),
             self.conda.text().strip(),
             self.current.boards if self.current else [],
+            self.group.text().strip(),
+            self.reconnect.isChecked(),
+            self.current.watches if self.current else [],
         )
         s.config().validate()
         for other in self.servers:

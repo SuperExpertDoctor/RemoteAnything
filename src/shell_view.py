@@ -53,12 +53,16 @@ class Bridge(QObject):
     @Slot(int, int)
     def resize(self, cols, rows):
         if 1 <= cols <= 1000 and 1 <= rows <= 1000:
-            self.owner.outgoing.put((cols, rows))
+            self.owner.enqueue((cols, rows))
 
     @Slot(str)
     def input(self, text):
         if self.owner.running:
-            self.owner.outgoing.put(text.encode("utf8"))
+            self.owner.enqueue(text.encode("utf8"))
+
+    @Slot()
+    def consumed(self):
+        self.owner.pending = max(0, self.owner.pending - 1)
 
     @Slot(str)
     def directory(self, path):
@@ -83,7 +87,8 @@ class ShellView(QFrame):
         self.transport = transport
         self.running = False
         self.closed = threading.Event()
-        self.outgoing = queue.Queue()
+        self.outgoing = queue.Queue(maxsize=128)
+        self.pending = 0
         self.incoming = queue.Queue(maxsize=64)
         self.cwd = ""
         box = layout(self, True, gap=10)
@@ -127,11 +132,29 @@ class ShellView(QFrame):
     def begin(self, cols, rows):
         if self.running or self.closed.is_set():
             return
-        self.outgoing = queue.Queue()
+        self.outgoing = queue.Queue(maxsize=128)
+        self.pending = 0
         self.running = True
         self.restart.setEnabled(False)
         self.info.setText("Bash   ·   SSH PTY")
         background(self.pump, max(10, cols), max(3, rows))
+
+    def enqueue(self, data):
+        if not self.running:
+            return
+        if (
+            isinstance(data, bytes)
+            and len(data) > 1024 * 1024
+            or self.outgoing.full()
+            or (
+                isinstance(data, bytes)
+                and len(data) > 8192
+                and self.outgoing.qsize() > 4
+            )
+        ):
+            self.info.setText("终端输入积压或内容太大，本次输入未发送")
+            return
+        self.outgoing.put_nowait(data)
 
     def paste(self):
         text = QApplication.clipboard().text()
@@ -197,6 +220,8 @@ class ShellView(QFrame):
             post(None)
 
     def poll(self):
+        if self.pending >= 3:
+            return
         parts = []
         for _ in range(5):
             try:
@@ -211,6 +236,7 @@ class ShellView(QFrame):
             else:
                 parts.append(text)
         if parts:
+            self.pending += 1
             self.bridge.output.emit("".join(parts))
 
     def stop(self):

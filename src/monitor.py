@@ -37,7 +37,7 @@ try:
             result.append([idx,int(pid),name,gpu,rss,start])
 except Exception:
     issue='无法读取 NVIDIA 进程，请检查 nvidia-smi 和驱动。'
-print('RA_RESULT '+json.dumps([cpu,result,issue]))
+
 """
 DISCOVER = r"""
 import json,os,glob
@@ -89,9 +89,12 @@ class Process:
 
 def update_processes(previous, t, rows):
     current = {}
+    cap = max(90, min(3900, 100000 // max(1, len(rows))))
     for gpu, pid, name, vram, rss, start in rows:
         key = (gpu, pid, start, name)
         item = current.get(key) or previous.get(key) or Process()
+        if item.samples.maxlen != cap:
+            item.samples = deque(item.samples, maxlen=cap)
         if key in current:
             old = item.samples.pop()[1]
             vram = old + vram if old is not None and vram is not None else None

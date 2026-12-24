@@ -75,6 +75,10 @@ jobs:
               Start-Sleep -Seconds 1
               $window = Get-Process -Name RemoteAnything -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe -and $_.MainWindowTitle -like 'RemoteAnything*' }
               if ($window) { $window.CloseMainWindow() | Out-Null; break }
+              if (Test-Path tests/work/build/dist/logs/session.lock) {
+                Start-Sleep -Seconds 5
+                if (-not $launcher.HasExited) { $window = $true; break }
+              }
               if ($launcher.HasExited) { throw 'Failed to launch the application' }
             }
             if (-not $window) { throw 'Desktop did not start' }

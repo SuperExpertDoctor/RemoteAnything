@@ -74,6 +74,7 @@ QMenu::item {padding:7px 19px;}
 QMenu::item:selected {background:#EDF2FF;}
 """
 PATHS = {
+    "radar": "M12 2a10 10 0 1 0 10 10 M12 6a6 6 0 1 0 6 6 M12 12l8-8 M12 11a1 1 0 1 0 .1 0",
     "up": "M5 11l7-7 7 7M12 4v16",
     "right": "M4 12h16m-7-7 7 7-7 7",
     "left": "M20 12H4m7-7-7 7 7 7",

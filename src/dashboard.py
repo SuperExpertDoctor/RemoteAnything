@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 
 import visual
 from dialogs import ServerEditor
+from inspector import host_panel, watch_panel
 from visual import (
     BLUE,
     GRAY,
@@ -171,7 +172,7 @@ class EntryForm(ServerEditor):
         self.box.itemAt(1).widget().setText("输入 SSH 信息。已连接的服务器会直接打开。")
         self.auto.hide()
         self.box.setSpacing(15)
-        self.form.setVerticalSpacing(15)
+        self.form.setVerticalSpacing(10)
         self.box.insertStretch(self.box.count() - 2, 1)
         action = self.box.itemAt(self.box.count() - 1).layout()
         action.itemAt(1).widget().setText("返回工作区")
@@ -185,7 +186,9 @@ class EntryForm(ServerEditor):
             completer.setFilterMode(Qt.MatchContains)
             completer.setCompletionMode(QCompleter.PopupCompletion)
             field.setCompleter(completer)
-            completer.activated[str].connect(self.fill_profile)
+            # QLineEdit inserts the display string during activation. Apply the
+            # individual values after that insertion, including after refocus.
+            completer.activated[str].connect(self.fill_profile, Qt.QueuedConnection)
 
     def suggest(self):
         self.suggestions = {
@@ -205,14 +208,24 @@ class EntryForm(ServerEditor):
         self.user.setText(s.user)
         self.name.setText(s.name)
         self.ssh.setValue(s.ssh)
+        self.group.setText(s.group)
+        self.reconnect.setChecked(s.reconnect)
         self.key.setText(s.key)
         self.auth.setCurrentIndex(self.auth.findData(s.auth))
         self.conda.setText(s.conda)
         self.interval.setValue(s.interval)
 
     def clear_fields(self):
-        for field in (self.name, self.host, self.user, self.conda, self.key):
+        for field in (
+            self.name,
+            self.host,
+            self.user,
+            self.conda,
+            self.key,
+            self.group,
+        ):
             field.clear()
+        self.reconnect.setChecked(True)
         self.ssh.setValue(22)
         self.auth.setCurrentIndex(0)
         self.interval.setValue(3)
@@ -226,7 +239,7 @@ class EntryForm(ServerEditor):
             (n for n in self.w.nodes if endpoint(n.server.host, n.server.ssh) == key),
             None,
         )
-        if same and same.conn:
+        if same and (same.conn or same.retry_at):
             self.clear_fields()
             self.w.enter(same)
             return
@@ -244,6 +257,7 @@ class EntryForm(ServerEditor):
                 ):
                     return
                 s.boards = same.server.boards
+                s.watches = same.server.watches
                 if not self.name.text().strip():
                     s.name = same.server.name
                 if (
@@ -305,7 +319,16 @@ def saved_rows(w):
     for n in w.nodes:
         card = frame(w.saved, "card", True, 12, 6)
         row = frame(card)
-        label(row, n.server.name + ("" if n.archived else "  ·  临时"), 15, INK, 600, 1)
+        label(
+            row,
+            (n.server.group + "  /  " if n.server.group else "")
+            + n.server.name
+            + ("" if n.archived else "  ·  临时"),
+            15,
+            INK,
+            600,
+            1,
+        )
         badge(row, n.state, 1 if n.active else 3 if n.error else 0)
         row = frame(card)
         s = n.server
@@ -382,11 +405,14 @@ def refresh_pair(w, target):
 
 def monitoring(w, n, card):
     if w.page == 0:
+        if n.active:
+            host_panel(w, n, card)
         if n.cpu.samples:
             pair_card(w, n, card, n.cpu)
         elif n.proc_error:
             label(card, n.proc_error, 13, GRAY, wrap=True)
         return
+    watch_panel(w, n, card)
     if not n.active:
         label(card, "连接后显示 GPU 进程及其内存曲线。", 13, GRAY)
     elif n.proc_error:
@@ -395,27 +421,81 @@ def monitoring(w, n, card):
         label(card, "暂无 GPU 进程。" if n.cpu.samples else "正在采集进程…", 13, GRAY)
     else:
         line(card)
-        for i, key in enumerate([None] + list(n.processes)):
-            row = frame(card)
-            if i == 0:
-                fields = ["GPU", "PID", "Process name", "GPU 显存", "CPU 内存"]
-            else:
-                gpu, pid, _, name = key
-                fields = [str(gpu), str(pid), name, "", ""]
-            cells = []
-            for text, width in zip(fields, [50, 78, 0, 115, 115]):
-                cell = label(
-                    row,
-                    text,
-                    12 if i == 0 else 13,
-                    GRAY if not i else INK,
-                    500 if i else 600,
-                    0 if width else 1,
+        groups = sorted({key[0] for key in n.processes})
+        if n.selected_gpu not in groups:
+            n.selected_gpu = None
+        keys = sorted(
+            (
+                key
+                for key in n.processes
+                if n.selected_gpu is None or n.selected_gpu == key[0]
+            ),
+            key=lambda k: (k[0], k[1]),
+        )
+        limit = 8
+        last = (len(keys) - 1) // limit
+        n.proc_page = min(n.proc_page, last)
+        row = frame(card)
+        label(row, "GPU 进程", 15, INK, 650)
+
+        def page(value):
+            n.proc_page = value
+            w.render()
+
+        def select(i):
+            n.selected_gpu = combo.itemData(i)
+            page(0)
+
+        from PySide6.QtWidgets import QComboBox
+
+        combo = QComboBox()
+        combo.addItem("全部 GPU", None)
+        for gpu in groups:
+            combo.addItem(f"GPU {gpu}", gpu)
+        combo.setCurrentIndex(
+            0 if n.selected_gpu is None else groups.index(n.selected_gpu) + 1
+        )
+        combo.activated.connect(select)
+        row.addWidget(combo)
+        row.addStretch()
+        if last:
+            button(row, "上一页", lambda: page(n.proc_page - 1)).setEnabled(
+                n.proc_page > 0
+            )
+            label(row, f"{n.proc_page + 1} / {last + 1}", 12, GRAY)
+            button(row, "下一页", lambda: page(n.proc_page + 1)).setEnabled(
+                n.proc_page < last
+            )
+        visible = keys[n.proc_page * limit : (n.proc_page + 1) * limit]
+        for gpu in groups:
+            subset = [k for k in visible if k[0] == gpu]
+            if not subset:
+                continue
+            header = frame(card)
+            badge(header, f"GPU {gpu}", 2)
+            label(header, f"{sum(k[0] == gpu for k in keys)} 个进程", 12, GRAY)
+            header.addStretch()
+            for key in [None] + subset:
+                row = frame(card)
+                fields = (
+                    ["PID", "Process name", "GPU 显存", "CPU 内存"]
+                    if key is None
+                    else [str(key[1]), key[3], "", ""]
                 )
-                if width:
-                    cell.setFixedWidth(width)
-                cells.append(cell)
-            if key:
-                w.process_cells[n.processes[key]] = cells[-2:]
-        for key, item in n.processes.items():
-            pair_card(w, n, card, item, key)
+                cells = []
+                for text, width in zip(fields, [82, 0, 120, 120]):
+                    cell = label(
+                        row,
+                        text,
+                        13 if key else 12,
+                        INK if key else GRAY,
+                        500,
+                        0 if width else 1,
+                    )
+                    if width:
+                        cell.setFixedWidth(width)
+                    cells.append(cell)
+                if key:
+                    w.process_cells[n.processes[key]] = cells[-2:]
+            for key in subset:
+                pair_card(w, n, card, n.processes[key], key)

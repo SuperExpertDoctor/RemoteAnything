@@ -193,11 +193,28 @@ class Tunnel(socketserver.ThreadingTCPServer):
         self.denied = threading.Event()
         self.lock = threading.Lock()
         self.active = set()
+        self.slots = threading.BoundedSemaphore(24)
         self.closing = False
         try:
             super().__init__((LOOPBACK, cfg.local), Request)
         except OSError as e:
             raise ValueError(f"无法监听本地端口 {cfg.local}，请更换端口。{e}") from None
+
+    def process_request(self, request, address):
+        if not self.slots.acquire(False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, address)
+        except Exception:
+            self.slots.release()
+            raise
+
+    def process_request_thread(self, request, address):
+        try:
+            super().process_request_thread(request, address)
+        finally:
+            self.slots.release()
 
     def server_bind(self):
         if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):

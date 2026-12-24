@@ -39,12 +39,14 @@ from dashboard import (
 from dialogs import BoardEditor, PasteKeyDialog, ServerEditor
 from files import Transfer
 from fleet import Connection, load_profiles, save_profiles
+from inspector import alert, refresh_host, refresh_watch, show_radar
 from log_dialog import LogDialog
 from monitor import CPU, update_processes
 from records import record_list, save_record
 from session import background
 from session_log import History, load_limit
 from shell_view import ShellView
+from telemetry import Host, Radar
 from visual import (
     BLUE,
     CSS,
@@ -127,6 +129,14 @@ class Node:
         self.error = ""
         self.last = 0
         self.generation = 0
+        self.host = Host()
+        self.selected_gpu = None
+        self.proc_page = 0
+        self.retry_at = 0
+        self.failures = 0
+        self.secret = None
+        self.recover = False
+        self.resume = set()
 
     @property
     def active(self):
@@ -140,7 +150,9 @@ class Window(QMainWindow):
         self.setWindowIcon(QIcon(str(Path(__file__).with_name("app.ico"))))
         screen = QApplication.primaryScreen().availableGeometry()
         self.resize(min(1260, screen.width() - 30), min(845, screen.height() - 58))
-        self.setMinimumSize(920, 550)
+        self.setMinimumSize(860, 580)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.setWindowFlag(Qt.WindowMaximizeButtonHint, True)
         self.new_node = Node
         self.record_dir = (
             HOME / "archive" / "records" if data == DATA else data / "records"
@@ -154,7 +166,10 @@ class Window(QMainWindow):
         theme(mode)
         self.file = data / "servers.json"
         self.hosts = data / "known_hosts"
-        self.q = queue.Queue()
+        self.q = queue.Queue(maxsize=128)
+        self.radar = Radar(data / "radar.json")
+        self.radar_view = None
+        self.notice = None
         self.log_settings = data / "log_limits.json"
         self.log_lock = QLockFile(str(folder / "session.lock"))
         self.log_error = ""
@@ -176,7 +191,7 @@ class Window(QMainWindow):
         self.seconds = 60
         self.views = {}
         self.cards = {}
-        self.scrolls = [0] * 6
+        self.scrolls = [0] * 7
         self.nodes = []
         self.dirty = False
         try:
@@ -260,7 +275,7 @@ class Window(QMainWindow):
     def enter(self, n):
         self.filter = n
         self.view(0)
-        if n and not n.conn:
+        if n and not n.conn and not n.retry_at:
             self.connect_node(n)
 
     def release_tools(self, n):
@@ -315,7 +330,7 @@ class Window(QMainWindow):
     def scroll_area(self, box, gap):
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         w = QWidget()
         scroll.setWidget(w)
         w.setAutoFillBackground(False)
@@ -370,7 +385,7 @@ class Window(QMainWindow):
             self.page = 0
         if self.page == 5:
             self.page = 0
-        self.scrolls = [0] * 6
+        self.scrolls = [0] * 7
         self.render(False)
 
     def visible(self):
@@ -382,6 +397,8 @@ class Window(QMainWindow):
         self.dirty = False
         self.series = {}
         self.process_cells = {}
+        self.host_fields = {}
+        self.watch_fields = {}
         self.scroll.show()
         self.workspaces.hide()
         if self.screens.currentWidget() is self.gateway:
@@ -402,14 +419,34 @@ class Window(QMainWindow):
                 glyph,
             )
         button(
+            self.nav,
+            "   GPU 资源雷达",
+            lambda: self.view(6),
+            "selected" if self.page == 6 else "nav",
+            "radar",
+        )
+        button(
             self.listbox,
             "  全部服务器",
             lambda: self.select(None),
             "picked" if self.filter is None else "server",
             "all",
         )
-        for node in self.nodes:
+        group = None
+        for node in sorted(self.nodes, key=lambda n: n.server.group.casefold()):
             s = node.server
+            if group != s.group:
+                group = s.group
+                label(
+                    self.listbox,
+                    "   "
+                    + self.fontMetrics().elidedText(
+                        group or "未分组", Qt.ElideRight, 169
+                    ),
+                    12,
+                    GRAY,
+                    600,
+                )
             col = (
                 TEAL
                 if node.active
@@ -419,20 +456,29 @@ class Window(QMainWindow):
                 if node.conn
                 else "#ACB7C8"
             )
-            title = self.fontMetrics().elidedText(s.name, Qt.ElideRight, 120)
+            title = self.fontMetrics().elidedText(s.name, Qt.ElideRight, 84)
             button(
                 self.listbox,
-                "  " + title.replace("&", "&&"),
+                "  " + title.replace("&", "&&") + "  ·  " + node.state,
                 lambda n=node: self.select(n),
                 "picked" if self.filter is node else "server",
                 "dot",
                 f"{s.name}  ·  {s.user}@{s.host}:{s.ssh}",
                 col,
             )
-        title = PAGES[self.page][0] if self.page < 5 else "存档中心"
+        title = (
+            PAGES[self.page][0]
+            if self.page < 5
+            else "存档中心"
+            if self.page == 5
+            else "GPU 资源雷达"
+        )
         label(self.top, title, 23, INK, 700)
         self.top.addStretch()
         nodes = self.visible()
+        if self.page == 6:
+            show_radar(self)
+            return
         if self.page == 5:
             button(self.top, "保存记录", lambda: save_record(self), "primary", "save")
             record_list(self)
@@ -567,7 +613,7 @@ class Window(QMainWindow):
             label(header, f"{s.interval} 秒采样", 12, GRAY)
         btn = button(
             header,
-            "断开" if n.conn else "连接",
+            "停止重连" if n.retry_at else "断开" if n.conn else "连接",
             lambda: self.toggle(n),
             "stop" if n.conn else "",
             "power",
@@ -577,6 +623,8 @@ class Window(QMainWindow):
         menu = button(
             header, "", lambda: self.server_menu(n, menu), "icon", "more", "服务器管理"
         )
+        if not n.archived:
+            button(header, "保存配置", lambda: self.store_profile(n), "link", "save")
         if n.error:
             label(card, n.error, 13, RED, wrap=True)
         if self.page in (0, 2):
@@ -779,7 +827,16 @@ class Window(QMainWindow):
     def tick(self):
         if self.closing:
             return
+        for n in self.nodes:
+            if n.retry_at and time.monotonic() >= n.retry_at and not n.conn:
+                self.connect_node(n)
+        if self.page == 6 and self.radar_view:
+            self.radar_view.update_data()
+        if self.screens.currentWidget() is self.gateway or self.isMinimized():
+            return
         if self.page == 0:
+            for n in self.host_fields:
+                refresh_host(self, n)
             for dev in self.views:
                 self.update_gpu(dev)
         if self.page in (0, 2):
@@ -813,6 +870,7 @@ class Window(QMainWindow):
                     self.enter(other)
                     return
             n.server = dlg.value
+            self.forget_session(n)
             n.issue = n.error = ""
             n.state = "未连接"
             n.devices.clear()
@@ -828,12 +886,12 @@ class Window(QMainWindow):
     def server_menu(self, n, btn):
         menu = QMenu(self)
         edit = menu.addAction("编辑服务器")
-        edit.setEnabled(not n.conn)
+        edit.setEnabled(not n.conn and not n.retry_at)
         add = menu.addAction("添加 TensorBoard 目录")
         logs = menu.addAction("会话日志")
         archive = menu.addAction("保存 SSH 存档") if not n.archived else None
         remove = menu.addAction("移除服务器")
-        remove.setEnabled(not n.conn)
+        remove.setEnabled(not n.conn and not n.retry_at)
         result = menu.exec(btn.mapToGlobal(btn.rect().bottomLeft()))
         if archive and result == archive:
             n.archived = True
@@ -880,6 +938,7 @@ class Window(QMainWindow):
             and not j.worker
             and self.ask(f"从列表移除 {j.board.name}？远端日志将保留。")
         ):
+            n.resume.discard(j)
             n.server.boards.remove(j.board)
             n.jobs.remove(j)
             self.save()
@@ -899,6 +958,10 @@ class Window(QMainWindow):
             target = nodes[0]
         self.edit_task(target)
 
+    def store_profile(self, n):
+        n.archived = True
+        self.save()
+
     def edit_task(self, n, j=None):
         dlg = BoardEditor(
             self, [a.server for a in self.nodes], n.server, j.board if j else None
@@ -908,6 +971,7 @@ class Window(QMainWindow):
         b = dlg.value
         new = Job(b)
         if j:
+            n.resume.discard(j)
             n.server.boards[n.jobs.index(j)] = b
             n.jobs[n.jobs.index(j)] = new
         else:
@@ -954,17 +1018,33 @@ class Window(QMainWindow):
                 self.connect_node(n)
 
     def toggle(self, n):
-        if n.conn:
+        if n.retry_at and not n.conn:
+            self.forget_session(n)
+            n.error = ""
+            n.state = "未连接"
+            self.render()
+        elif n.conn:
             if any(
                 getattr(t, "busy", False) for t in n.tools.values()
             ) and not self.ask("正在传输文件，确定取消传输并断开连接？"):
                 return
             self.release_tools(n)
+            self.forget_session(n)
             n.state = "断开中"
             n.conn.cancel()
             self.render()
         else:
             self.connect_node(n)
+
+    @staticmethod
+    def forget_session(n):
+        n.retry_at = n.failures = 0
+        n.secret = None
+        n.recover = False
+        n.resume.clear()
+        for job in n.jobs:
+            if job.state == "等待重连":
+                job.state = "已停止"
 
     def connect_node(self, n, tasks=()):
         if self.closing or (n.conn and n.conn.stop.is_set()):
@@ -980,9 +1060,12 @@ class Window(QMainWindow):
                     self.filter = other
                     self.view(0)
                     return
-            secret = self.credentials(n)
+            secret = n.secret if n.retry_at else self.credentials(n)
+            n.retry_at = 0
             if secret is None:
                 return
+            if n.server.reconnect:
+                n.secret = secret
             n.generation += 1
             gen = n.generation
             n.state = "连接中"
@@ -1004,7 +1087,7 @@ class Window(QMainWindow):
             conn = Connection(n.server, self.hosts, emit, confirm)
             n.conn = conn
             self.log(n.server.name, "正在连接 SSH")
-            # Do not let Thread._args retain credentials for the entire session.
+            # Avoid retaining an extra copy in the worker arguments.
             pending = [secret]
             del secret
             background(lambda: conn.run(pending.pop()))
@@ -1025,6 +1108,7 @@ class Window(QMainWindow):
 
     def start_job(self, n, j):
         gen = n.generation
+        n.resume.add(j)
         j.reset()
         j.error = ""
         j.state = "启动中"
@@ -1041,14 +1125,19 @@ class Window(QMainWindow):
             j.worker = n.conn.start(n.server.config(j.board), emit)
             self.log(source, "启动监视任务")
         except RuntimeError as exc:
+            n.resume.discard(j)
             j.state = "失败"
             j.error = str(exc)
 
     def toggle_job(self, n, j):
-        if j in n.waiting:
+        if j in n.resume and not j.worker:
+            n.resume.discard(j)
+            j.state = "已停止"
+        elif j in n.waiting:
             n.waiting.remove(j)
             j.state = "已停止"
         elif j.worker:
+            n.resume.discard(j)
             j.state = "停止中"
             j.worker.stop.set()
         else:
@@ -1083,8 +1172,19 @@ class Window(QMainWindow):
             )
             event.set()
             return
+        if kind == "latency":
+            n.host.latency = v
+            return
         if kind == "offline":
+            again = (
+                n.recover
+                and n.conn.retryable
+                and n.server.reconnect
+                and bool(n.error)
+                and not self.closing
+            )
             self.release_tools(n)
+            n.host = Host()
             n.cpu = CPU()
             n.processes.clear()
             n.proc_error = ""
@@ -1092,12 +1192,26 @@ class Window(QMainWindow):
             n.state = "连接失败" if n.error else "未连接"
             n.issue = ""
             n.devices.clear()
+            if again:
+                n.resume.update(n.waiting)
             n.waiting.clear()
             for j in n.jobs:
                 j.worker = None
                 if not j.error:
                     j.state = "已停止"
-            self.log(name, "SSH 已断开")
+            self.radar.sample(n)
+            if again:
+                delay = min(60, 3 * 2 ** min(n.failures, 5))
+                n.failures = min(6, n.failures + 1)
+                n.retry_at = time.monotonic() + delay
+                n.state = "重连中"
+                n.error = f"SSH 已断开，{delay} 秒后自动重试。" + n.error[:160]
+                for j in n.resume:
+                    j.state = "等待重连"
+                self.log(name, n.error)
+            else:
+                self.forget_session(n)
+                self.log(name, "SSH 已断开")
         elif kind == "error":
             n.error = v
             self.log(name, v)
@@ -1106,30 +1220,47 @@ class Window(QMainWindow):
         elif kind == "connected":
             n.state = "在线"
             self.log(name, "SSH 已连接")
-            for j in n.waiting:
-                self.start_job(n, j)
+            n.recover = n.server.reconnect
+            n.failures = 0
+            for j in n.jobs:
+                if j in n.waiting or j in n.resume:
+                    self.start_job(n, j)
             n.waiting.clear()
         elif kind == "processes":
-            t, (cpu, rows, error) = v
+            t, (cpu, rows, error, extra) = v
+            ended = n.host.update(extra, n.server.watches, t)
+            if ended:
+                alert(self, name + "  ·  进程已退出", ended)
+            refresh_watch(self, n)
+            refresh_host(self, n)
             changed = not n.cpu.samples or error != n.proc_error
             n.cpu.add(t, cpu)
             current = update_processes(n.processes, t, rows)
             n.proc_error = error
-            if self.page == 2 and current.keys() != n.processes.keys():
+            if (
+                self.page == 2
+                and n in self.visible()
+                and current.keys() != n.processes.keys()
+            ):
                 changed = True
             n.processes = current
             if not changed:
                 return
         elif kind == "proc_error":
-            if n.proc_error == v:
+            if n.proc_error == v and n.host.updated is None:
                 return
             n.processes.clear()
             n.cpu = CPU()
+            n.host.updated = None
+            n.host.net = None
+            n.host.speed = (None, None)
+            n.host.disks = []
             n.proc_error = v or "无法读取 CPU 和进程数据。"
         elif kind == "gpu_error":
             if not n.issue:
                 self.log(name, v)
                 n.devices.clear()
+                self.radar.sample(n)
                 n.issue = "GPU 数据暂不可用，稍后将重试。" + v[:180]
             else:
                 return
@@ -1147,8 +1278,8 @@ class Window(QMainWindow):
                     changed = True
                 d.add(t, row)
                 devices[idx] = d
-                self.update_gpu(d)
             n.devices = devices
+            alert(self, name + "  ·  GPU 空闲", self.radar.sample(n))
             if not changed:
                 return
         self.dirty = True
@@ -1160,6 +1291,12 @@ class Window(QMainWindow):
         if kind == "done":
             if j.viewer:
                 j.viewer.close()
+            if (
+                n.conn.transport
+                and n.conn.transport.is_active()
+                and not n.conn.stop.is_set()
+            ):
+                n.resume.discard(j)
             j.worker = None
             j.state = "失败" if j.error else "已停止"
             self.log(name, "任务已结束")
@@ -1199,11 +1336,13 @@ class Window(QMainWindow):
                 self.centralWidget().setEnabled(False)
                 self.setWindowTitle("RemoteAnything  ·  正在断开所有会话…")
                 for n in self.nodes:
+                    self.forget_session(n)
                     self.release_tools(n)
                     if n.conn:
                         n.conn.cancel()
         else:
             for n in self.nodes:
+                self.forget_session(n)
                 self.release_tools(n)
             self.clock.stop()
             self.flush_logs()

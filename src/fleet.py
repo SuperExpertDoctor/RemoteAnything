@@ -5,6 +5,7 @@ import json
 import threading
 import time
 from dataclasses import asdict, dataclass, field, replace
+from itertools import islice
 from urllib.parse import urlencode
 
 import paramiko
@@ -21,6 +22,7 @@ from session import (
     gpu_query,
     read_available,
 )
+from telemetry import sample_code
 
 
 @dataclass
@@ -44,6 +46,9 @@ class Server:
     interval: int = 3
     conda: str = ""
     boards: list[Board] = field(default_factory=list)
+    group: str = ""
+    reconnect: bool = True
+    watches: list = field(default_factory=list)
 
     def config(self, task=None):
         kw = {
@@ -129,6 +134,8 @@ class Connection:
 
     def __init__(self, server, hosts, emit, confirm):
         self.cfg = server.config()
+        self.rules = tuple(server.watches)
+        self.retryable = False
         self.hosts, self.emit, self.confirm = hosts, emit, confirm
         self.stop, self.refresh = threading.Event(), threading.Event()
         self.transport = None
@@ -169,7 +176,9 @@ class Connection:
                     self.emit("gpu_error", str(exc) or "无法读取 nvidia-smi")
             if not self.stop.is_set():
                 try:
-                    processes = run_json(self.transport, PROCESS_SCRIPT)
+                    processes = run_json(
+                        self.transport, sample_code(PROCESS_SCRIPT, self.rules)
+                    )
                     self.emit("processes", (time.time(), processes))
                 except Exception as exc:
                     self.emit("proc_error", str(exc))
@@ -185,11 +194,39 @@ class Connection:
                 return
             self.emit("connected", None)
             background(self.sample)
+            self.retryable = True
+            probe = time.monotonic() + 12
+            missed = 0
             while not self.stop.wait(0.25):
+                if time.monotonic() >= probe:
+                    begin = time.monotonic()
+                    try:
+                        with self.transport.open_session(timeout=6):
+                            pass
+                    except paramiko.ChannelException:
+                        # A rejection also confirms a live SSH transport.
+                        pass
+                    except (paramiko.SSHException, OSError, EOFError) as e:
+                        missed += 1
+                        if missed >= 2:
+                            raise ConnectionError("连续两次 SSH 探测无响应。") from e
+                        probe = time.monotonic() + 3
+                        continue
+                    self.emit("latency", 1000 * (time.monotonic() - begin))
+                    missed = 0
+                    probe = time.monotonic() + 12
                 if not self.transport.is_active():
                     raise ConnectionError("SSH 连接已断开。")
         except Exception as exc:
             if not self.stop.is_set():
+                self.retryable = not isinstance(
+                    exc,
+                    (
+                        ValueError,
+                        paramiko.AuthenticationException,
+                        paramiko.BadHostKeyException,
+                    ),
+                )
                 self.emit("error", str(exc) or type(exc).__name__)
         finally:
             self.cancel()
@@ -261,7 +298,9 @@ class Task:
             self.update.clear()
             try:
                 tags = fetch(port, "/data/plugin/scalars/tags")
-                pairs = sorted((run, tag) for run in tags for tag in tags[run])
+                pairs = sorted(
+                    islice(((run, tag) for run in tags for tag in tags[run]), 4096)
+                )
                 if not pairs:
                     self.emit("metrics", ([], None, []))
                 else:
@@ -282,6 +321,11 @@ class Task:
                         for r in raw
                         if len(r) >= 3 and number(r[2]) is not None
                     ]
+                    if len(points) > 4096:
+                        points = [
+                            points[round(i * (len(points) - 1) / 4095)]
+                            for i in range(4096)
+                        ]
                     if not self.update.is_set():
                         self.emit("metrics", (pairs, pair, points))
             except Exception as exc:

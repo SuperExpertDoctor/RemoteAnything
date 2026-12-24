@@ -21,7 +21,7 @@ new QWebChannel(qt.webChannelTransport,channel=>{
     if(data.startsWith('RA;')) api.directory(data.slice(3));
     return true;
   });
-  api.output.connect(text=>term.write(text));
+  api.output.connect(text=>term.write(text,()=>api.consumed()));
   api.focusTerm.connect(()=>term.focus());
   api.clearScreen.connect(()=>term.clear());
   api.copyRequest.connect(()=>api.selection(term.getSelection()));

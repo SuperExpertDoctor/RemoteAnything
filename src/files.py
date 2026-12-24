@@ -70,18 +70,25 @@ def safe_name(name):
     return name
 
 
+def limited(items):
+    for index, item in enumerate(items):
+        if index >= 20000:
+            raise ValueError("目录超过两万项，请在地址栏输入子目录或用终端操作。")
+        yield item
+
+
 def children(client, path):
     if client is not None:
         path = client.normalize(path)
         items = [
             (a.filename, a.st_mode, a.st_size or 0, a.st_mtime or 0)
-            for a in client.listdir_attr(path)
+            for a in limited(client.listdir_iter(path, read_aheads=12))
         ]
     else:
         path = os.path.realpath(os.path.expanduser(path))
         items = []
         with os.scandir(path) as entries:
-            for item in entries:
+            for item in limited(entries):
                 try:
                     a = item.stat(follow_symlinks=False)
                     if getattr(item, "is_junction", lambda: False)():
@@ -110,6 +117,8 @@ def copy_batch(client, upload, source, destination, names, stop, report):
     def visit(s, d, name):
         nonlocal total
         check()
+        if len(plan) >= 50000:
+            raise ValueError("单次最多传输五万项，请分批选择。")
         safe_name(name)
         a = sj(s, name)
         b = dj(d, name)
@@ -118,8 +127,15 @@ def copy_batch(client, upload, source, destination, names, stop, report):
             raise ValueError("不支持传输目录联接。")
         if stat.S_ISDIR(attr.st_mode):
             plan.append((a, b, None))
-            for child in src.listdir(a) if src else os.listdir(a):
-                visit(a, b, child)
+            if src:
+                for child in [
+                    it.filename for it in limited(src.listdir_iter(a, read_aheads=12))
+                ]:
+                    visit(a, b, child)
+            else:
+                with os.scandir(a) as children_iter:
+                    for child in children_iter:
+                        visit(a, b, child.name)
         elif stat.S_ISREG(attr.st_mode):
             plan.append((a, b, attr.st_size))
             total += attr.st_size
@@ -183,8 +199,8 @@ class Pane(QFrame):
         self.path = ""
         self.compact = compact
         self.seq = 0
-        self.jobs = queue.Queue()
-        self.listing = queue.Queue()
+        self.jobs = queue.Queue(maxsize=16)
+        self.listing = queue.Queue(maxsize=2)
         self.dead = threading.Event()
         box = layout(self, True, 12, 8)
         head = frame(box, gap=3)
@@ -226,7 +242,16 @@ class Pane(QFrame):
     def stop(self):
         self.timer.stop()
         self.dead.set()
-        self.jobs.put(None)
+        if not self.jobs.full():
+            self.jobs.put_nowait(None)
+
+    def publish(self, item):
+        if self.listing.full():
+            try:
+                self.listing.get_nowait()
+            except queue.Empty:
+                pass
+        self.listing.put_nowait(item)
 
     def worker(self):
         while not self.dead.is_set():
@@ -245,9 +270,9 @@ class Pane(QFrame):
                         c.mkdir(posixpath.join(path, newdir))
                     else:
                         os.mkdir(os.path.join(path, newdir))
-                self.listing.put((seq, children(c, path), None))
+                self.publish((seq, children(c, path), None))
             except Exception as exc:
-                self.listing.put(
+                self.publish(
                     (seq, None, str(exc) or "无法读取目录，请检查 SFTP 权限。")
                 )
             finally:
@@ -271,6 +296,9 @@ class Pane(QFrame):
             path = posixpath.join(self.path, path)
         if self.remote and path == "~":
             path = "."
+        if self.jobs.full():
+            self.status.setText("目录请求较多，请稍后刷新")
+            return
         self.seq += 1
         self.tree.clear()
         self.tree.setEnabled(False)
@@ -385,7 +413,7 @@ class Transfer(QFrame):
         self.progress.setTextVisible(False)
         self.progress.setFixedHeight(7)
         bottom.addWidget(self.progress)
-        self.messages = queue.Queue()
+        self.messages = queue.Queue(maxsize=8)
         self.abort = threading.Event()
         self.busy = False
         self.timer = QTimer(self)
@@ -419,7 +447,11 @@ class Transfer(QFrame):
                     dst,
                     names,
                     self.abort,
-                    lambda *x: self.messages.put(x),
+                    lambda *x: (
+                        self.messages.put_nowait(x)
+                        if self.messages.qsize() < 7
+                        else None
+                    ),
                 )
             self.messages.put((True, f"已传输 {n} 个文件  ·  {dst}"))
         except Exception as exc:
