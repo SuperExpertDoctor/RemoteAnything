@@ -10,13 +10,14 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QFormLayout,
     QHBoxLayout,
+    QInputDialog,
     QLineEdit,
     QMessageBox,
     QSpinBox,
 )
 
 from fleet import Board, Server, ports
-from key_input import MAX_INPUT, signer
+from key_input import BAD_KEY, MAX_INPUT, signer
 from visual import GRAY, button, label, layout, line
 
 
@@ -98,13 +99,18 @@ class ServerEditor(Editor):
         self.auth = choice(
             [
                 ("密码登录", "password"),
-                ("SSH 私钥文件", "key"),
-                ("粘贴私钥", "inline"),
-                ("SSH Agent", "agent"),
+                ("密钥登录（文件路径）", "key"),
+                ("密钥登录（粘贴密钥）", "inline"),
             ],
             s.auth,
         )
-        self.key = field(s.key, "选择本机的 SSH 私钥文件")
+        self.password = field(placeholder="输入 SSH 登录密码")
+        self.key = field(s.key, "选择本机 SSH 私钥文件")
+        self.inline_key = field(placeholder="粘贴完整私钥，包含 BEGIN 和 END 行")
+        for secret in (self.password, self.inline_key):
+            secret.setEchoMode(QLineEdit.Password)
+            secret.setClearButtonEnabled(True)
+        self.inline_key.setMaxLength(MAX_INPUT + 1)
         self.conda = field(s.conda, "自动查找，或填 ~/miniconda3/bin/conda")
         self.interval = spin(s.interval, 300)
         self.interval.setSuffix("  秒")
@@ -117,10 +123,15 @@ class ServerEditor(Editor):
         f.addRow("地址与端口", row)
         f.addRow("用户名", self.user)
         f.addRow("登录方式", self.auth)
+        f.addRow("SSH 登录密码", self.password)
         row = QHBoxLayout()
         row.addWidget(self.key, 1)
-        browse = button(row, "浏览", self.pick)
-        f.addRow("私钥文件", row)
+        self.browse = button(row, "浏览", self.pick)
+        f.addRow("密钥路径", row)
+        row = QHBoxLayout()
+        row.addWidget(self.inline_key, 1)
+        self.paste_button = button(row, "粘贴", self.paste_key)
+        f.addRow("密钥内容", row)
         f.addRow("Conda 路径", self.conda)
         f.addRow("采样间隔", self.interval)
         f.addRow("", self.reconnect)
@@ -128,22 +139,82 @@ class ServerEditor(Editor):
         hint = label(self.box, "", 12, GRAY, wrap=True)
 
         def update():
-            active = self.auth.currentData() == "key"
-            self.key.setEnabled(active)
-            browse.setEnabled(active)
-            f.setRowVisible(row, active)
-            hint.setText(
-                "连接时粘贴私钥，开启自动重连时仅在本次会话内存中保留签名密钥。"
-                if self.auth.currentData() == "inline"
-                else "密码和口令不落盘。开启自动重连时仅在本次会话内存中保留凭据。"
-            )
+            mode = self.auth.currentData()
+            self.clear_secrets()
+            for widget, method in [
+                (self.password, "password"),
+                (self.key, "key"),
+                (self.inline_key, "inline"),
+            ]:
+                widget.setEnabled(mode == method)
+                widget.setPlaceholderText(
+                    widget.property("prompt")
+                    if mode == method
+                    else "当前登录方式无需填写"
+                )
+            self.browse.setEnabled(mode == "key")
+            self.paste_button.setEnabled(mode == "inline")
+            hint.setText("密码、私钥正文和口令不存档。加密私钥会另行询问解锁口令。")
 
+        for widget in (self.password, self.key, self.inline_key):
+            widget.setProperty("prompt", widget.placeholderText())
         update()
         self.auth.currentIndexChanged.connect(update)
+        for edit in (self.host, self.user):
+            edit.textEdited.connect(self.clear_secrets)
+        self.ssh.valueChanged.connect(self.clear_secrets)
         self.auto = QCheckBox("保存后立即连接")
         self.auto.setChecked(not current)
         self.box.addWidget(self.auto)
         self.finish("保存服务器")
+
+    def clear_secrets(self, *_):
+        self.password.clear()
+        self.inline_key.clear()
+
+    def paste_key(self):
+        self.inline_key.setText(QApplication.clipboard().text())
+        self.inline_key.setFocus()
+
+    def form_secret(self):
+        mode = self.auth.currentData()
+        if mode == "password":
+            if not self.password.text():
+                self.password.setFocus()
+                raise ValueError("请填写 SSH 登录密码。")
+            return self.password.text()
+        if mode == "key":
+            return None
+        text = self.inline_key.text()
+        if not text:
+            self.inline_key.setFocus()
+            raise ValueError("请在密钥内容框粘贴完整的 SSH 私钥。")
+        try:
+            return signer(text, "")
+        except ValueError as exc:
+            if str(exc) != BAD_KEY:
+                raise
+        phrase, ok = QInputDialog.getText(
+            self, "解锁 SSH 私钥", "私钥口令", QLineEdit.Password
+        )
+        if not ok:
+            raise InterruptedError()
+        return signer(text, phrase)
+
+    def submit(self):
+        try:
+            self.value = self.read()
+            self.login_secret = self.form_secret() if self.auto.isChecked() else None
+        except InterruptedError:
+            return
+        except ValueError as exc:
+            QMessageBox.warning(self, "检查连接信息", str(exc))
+            return
+        self.accept()
+
+    def done(self, code):
+        self.clear_secrets()
+        super().done(code)
 
     def pick(self):
         path, _ = QFileDialog.getOpenFileName(

@@ -46,9 +46,82 @@ class WorkspaceTests(unittest.TestCase):
         self.form.ssh.setValue(2201)
         self.form.user.setText("alice")
         self.form.auth.setCurrentIndex(self.form.auth.findData("inline"))
-        with patch.object(QMessageBox, "question", return_value=choice) as prompt:
+        self.form.inline_key.setText("synthetic test")
+        with (
+            patch("dialogs.signer", return_value="mock-signing-object"),
+            patch.object(QMessageBox, "question", return_value=choice) as prompt,
+        ):
             self.form.submit()
             prompt.assert_called_once()
+
+    def test_auth_options_and_exclusive_inputs(self):
+        f = self.form
+        self.w.show()
+        self.app.processEvents()
+        self.assertEqual(
+            [f.auth.itemText(i) for i in range(f.auth.count())],
+            ["密码登录", "密钥登录（文件路径）", "密钥登录（粘贴密钥）"],
+        )
+        fields = (f.password, f.key, f.inline_key)
+        for idx in (0, 1, 2, 0):
+            f.auth.setCurrentIndex(idx)
+            self.assertTrue(all(w.isVisible() for w in fields))
+            self.assertEqual(
+                [w.isEnabled() for w in fields], [idx == j for j in range(3)]
+            )
+            self.assertEqual(f.browse.isEnabled(), idx == 1)
+            self.assertEqual(f.paste_button.isEnabled(), idx == 2)
+            self.assertFalse(f.password.text() or f.inline_key.text())
+            fields[idx].setText("temporary")
+
+    def test_password_submitted_once_and_not_archived(self):
+        f = self.form
+        f.host.setText("gpu.lab")
+        f.user.setText("train")
+        f.password.setText("only-in-memory")
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.Yes):
+            f.submit()
+        self.w.connect_node.assert_called_once_with(
+            self.w.nodes[0], secret="only-in-memory"
+        )
+        self.assertNotIn("only-in-memory", self.w.file.read_text(encoding="utf8"))
+        self.assertFalse(f.password.text())
+
+    def test_encrypted_paste_and_clear(self):
+        from cryptography.hazmat.primitives import serialization as fmt
+        from cryptography.hazmat.primitives.asymmetric import ed25519
+
+        pem = (
+            ed25519.Ed25519PrivateKey.generate()
+            .private_bytes(
+                fmt.Encoding.PEM,
+                fmt.PrivateFormat.PKCS8,
+                fmt.BestAvailableEncryption(b"unlock"),
+            )
+            .decode("ascii")
+        )
+        f = self.form
+        f.auth.setCurrentIndex(2)
+        with patch("dialogs.QApplication.clipboard") as clipboard:
+            clipboard.return_value.text.return_value = pem
+            f.paste_button.click()
+        with patch(
+            "dialogs.QInputDialog.getText", return_value=("unlock", True)
+        ) as ask:
+            self.assertTrue(f.form_secret().can_sign())
+            ask.assert_called_once()
+        f.clear_fields()
+        self.assertFalse(f.inline_key.text())
+
+    def test_invalid_login_does_not_create_profile(self):
+        f = self.form
+        f.host.setText("gpu.lab")
+        f.user.setText("train")
+        with patch.object(QMessageBox, "warning") as warning:
+            f.submit()
+            warning.assert_called_once()
+        self.assertFalse(self.w.nodes)
+        self.w.connect_node.assert_not_called()
 
     def test_saved_completion_and_forget_connected(self):
         self.submit(QMessageBox.Yes)
@@ -117,7 +190,7 @@ class WorkspaceTests(unittest.TestCase):
             self.form.submit()
             prompt.assert_not_called()
         self.assertIs(self.w.filter, n)
-        self.w.connect_node.assert_called_once_with(n)
+        self.w.connect_node.assert_called_once_with(n, secret="mock-signing-object")
 
     def test_cancel_and_delete_offline(self):
         self.submit(QMessageBox.Cancel)

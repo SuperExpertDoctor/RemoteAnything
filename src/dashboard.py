@@ -171,8 +171,8 @@ class EntryForm(ServerEditor):
         self.box.itemAt(0).widget().setText("连接服务器")
         self.box.itemAt(1).widget().setText("输入 SSH 信息。已连接的服务器会直接打开。")
         self.auto.hide()
-        self.box.setSpacing(15)
-        self.form.setVerticalSpacing(10)
+        self.box.setSpacing(10)
+        self.form.setVerticalSpacing(8)
         self.box.insertStretch(self.box.count() - 2, 1)
         action = self.box.itemAt(self.box.count() - 1).layout()
         action.itemAt(1).widget().setText("返回工作区")
@@ -203,6 +203,10 @@ class EntryForm(ServerEditor):
         n = self.suggestions.get(title)
         if n is None:
             return
+        self.load_server(n)
+
+    def load_server(self, n):
+        self.clear_secrets()
         s = n.server
         self.host.setText(s.host)
         self.user.setText(s.user)
@@ -211,11 +215,19 @@ class EntryForm(ServerEditor):
         self.group.setText(s.group)
         self.reconnect.setChecked(s.reconnect)
         self.key.setText(s.key)
-        self.auth.setCurrentIndex(self.auth.findData(s.auth))
+        self.auth.setCurrentIndex(max(0, self.auth.findData(s.auth)))
         self.conda.setText(s.conda)
         self.interval.setValue(s.interval)
 
+    def open_saved(self, n):
+        if n.conn or n.retry_at or n.server.auth in ("agent", "key"):
+            self.w.enter(n)
+            return
+        self.load_server(n)
+        (self.password if n.server.auth == "password" else self.inline_key).setFocus()
+
     def clear_fields(self):
+        self.clear_secrets()
         for field in (
             self.name,
             self.host,
@@ -251,6 +263,7 @@ class EntryForm(ServerEditor):
                 s.name += f":{s.ssh}"
                 if any(n.server.name == s.name and n is not same for n in self.w.nodes):
                     raise ValueError("请设置不同的显示名称。")
+            secret = self.form_secret()
             if same:
                 if same.server.user != s.user and not self.w.ask(
                     "此主机和端口已有配置。更换登录账户并保留已有任务？"
@@ -283,7 +296,9 @@ class EntryForm(ServerEditor):
                 self.w.nodes.append(node)
             self.clear_fields()
             self.w.save()
-            self.w.enter(node)
+            self.w.enter(node, secret)
+        except InterruptedError:
+            return
         except ValueError as exc:
             QMessageBox.warning(self, "检查连接信息", str(exc))
 
@@ -334,7 +349,11 @@ def saved_rows(w):
         s = n.server
         label(row, f"{s.user}@{s.host}:{s.ssh}", 12, GRAY, 400, 1)
         button(
-            row, "进入" if n.conn else "连接", lambda n=n: w.enter(n), "link", "right"
+            row,
+            "进入" if n.conn else "连接",
+            lambda n=n: w.form.open_saved(n),
+            "link",
+            "right",
         )
         b = button(row, "", lambda: None, "icon", "more", "管理此服务器")
         b.clicked.connect(lambda checked=False, n=n, b=b: w.server_menu(n, b))

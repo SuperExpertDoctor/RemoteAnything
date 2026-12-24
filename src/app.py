@@ -42,6 +42,7 @@ from fleet import Connection, load_profiles, save_profiles
 from inspector import alert, refresh_host, refresh_watch, show_radar
 from log_dialog import LogDialog
 from monitor import CPU, update_processes
+from native_icon import identify_app, set_native_icon
 from records import record_list, save_record
 from session import background
 from session_log import History, load_limit
@@ -265,6 +266,8 @@ class Window(QMainWindow):
         self.home(True)
 
     def home(self, show):
+        if not show:
+            self.form.clear_secrets()
         self.screens.setCurrentWidget(self.gateway if show else self.root)
         if show:
             saved_rows(self)
@@ -272,11 +275,11 @@ class Window(QMainWindow):
         else:
             self.render()
 
-    def enter(self, n):
+    def enter(self, n, secret=None):
         self.filter = n
         self.view(0)
         if n and not n.conn and not n.retry_at:
-            self.connect_node(n)
+            self.connect_node(n, secret=secret)
 
     def release_tools(self, n):
         for tool in n.tools.values():
@@ -372,6 +375,7 @@ class Window(QMainWindow):
         self.logbox.show()
 
     def view(self, page):
+        self.form.clear_secrets()
         self.screens.setCurrentWidget(self.root)
         if page in (3, 4) and self.filter is None and self.nodes:
             self.filter = next((n for n in self.nodes if n.active), self.nodes[0])
@@ -861,7 +865,10 @@ class Window(QMainWindow):
             self, [a.server for a in self.nodes], n.server if n else None
         )
         if not dlg.exec():
+            dlg.deleteLater()
             return
+        secret, dlg.login_secret = dlg.login_secret, None
+        dlg.deleteLater()
         if n:
             for other in self.nodes:
                 if n is not other and endpoint(
@@ -881,7 +888,7 @@ class Window(QMainWindow):
                 self.filter = n
         self.save()
         if dlg.auto.isChecked():
-            self.connect_node(n)
+            self.connect_node(n, secret=secret)
 
     def server_menu(self, n, btn):
         menu = QMenu(self)
@@ -1046,7 +1053,7 @@ class Window(QMainWindow):
             if job.state == "等待重连":
                 job.state = "已停止"
 
-    def connect_node(self, n, tasks=()):
+    def connect_node(self, n, tasks=(), *, secret=None):
         if self.closing or (n.conn and n.conn.stop.is_set()):
             return
         if not n.conn:
@@ -1060,7 +1067,10 @@ class Window(QMainWindow):
                     self.filter = other
                     self.view(0)
                     return
-            secret = n.secret if n.retry_at else self.credentials(n)
+            if n.retry_at:
+                secret = n.secret
+            elif secret is None:
+                secret = self.credentials(n)
             n.retry_at = 0
             if secret is None:
                 return
@@ -1352,12 +1362,7 @@ class Window(QMainWindow):
 
 
 def application():
-    if sys.platform == "win32":
-        import ctypes
-
-        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
-            "RemoteAnything.Desktop"
-        )
+    identify_app()
     app = QApplication(sys.argv)
     app.setApplicationName("RemoteAnything")
     app.setWindowIcon(QIcon(str(Path(__file__).with_name("app.ico"))))
@@ -1380,5 +1385,6 @@ def application():
 if __name__ == "__main__":
     qapp = application()
     window = Window()
+    set_native_icon(window)
     window.show()
     sys.exit(qapp.exec())
