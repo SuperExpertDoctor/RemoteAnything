@@ -282,16 +282,17 @@ class EntryForm(ServerEditor):
                     and not self.w.ask("是否更新这台服务器的 SSH 存档？")
                 ):
                     return
-                same.server = s
+                if not self.w.replace_server(same, s):
+                    return
                 node = same
             else:
                 node = self.w.new_node(s)
                 choice = QMessageBox.question(
                     self,
                     "保存 SSH 存档",
-                    f"是否保存 {s.display} 的连接配置？",
+                    f"是否保存 {s.display} 的连接配置，并在登录成功后记住密码或私钥凭据？\n选择「否」仅本次使用。",
                     QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel,
-                    QMessageBox.No,
+                    QMessageBox.Yes,
                 )
                 if choice == QMessageBox.Cancel:
                     return

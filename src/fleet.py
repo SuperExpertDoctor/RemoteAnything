@@ -12,6 +12,7 @@ from monitor import PROCESS_SCRIPT, Sampler, existing_port
 from remote import start_command
 from session import (
     Config,
+    LoginRejected,
     Tunnel,
     background,
     connect,
@@ -58,6 +59,7 @@ class Server:
     conda: str = ""
     boards: list[Board] = field(default_factory=list)
     watches: list = field(default_factory=list)
+    credential_id: str = field(default="", compare=False)
 
     @property
     def default_name(self):
@@ -167,6 +169,7 @@ class Connection:
 
     def __init__(self, server, hosts, emit, confirm):
         self.cfg = server.config()
+        self.auth_failed = False
         self.rules = tuple(server.watches)
         self.retryable = False
         self.hosts, self.emit, self.confirm = hosts, emit, confirm
@@ -257,6 +260,7 @@ class Connection:
                     raise ConnectionError("SSH 连接已断开。")
         except Exception as exc:
             if not self.stop.is_set():
+                self.auth_failed = isinstance(exc, LoginRejected)
                 self.retryable = not isinstance(
                     exc,
                     (

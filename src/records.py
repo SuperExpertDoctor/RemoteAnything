@@ -232,8 +232,10 @@ def remove_record(w, path):
 
 def remove_profile(w, n):
     if not w.ask(
-        f"从存档中心删除 {n.server.name} 的 SSH 配置和任务设置？已连接的会话将作为临时连接保留，远端文件不受影响。"
+        f"从存档中心删除 {n.server.name} 的 SSH 配置、已记住的登录凭据和任务设置？已连接的会话将作为临时连接保留，远端文件不受影响。"
     ):
+        return
+    if not w.erase_login(n):
         return
     n.archived = False
     if not n.conn and not n.retry_at:
@@ -245,8 +247,7 @@ def remove_profile(w, n):
 
 
 def archive_profile(w, n):
-    n.archived = True
-    w.save()
+    w.store_profile(n)
 
 
 def record_list(w):
@@ -276,6 +277,8 @@ def record_list(w):
             r, "进入" if node.conn else "连接", lambda n=node: w.enter(n), "", "right"
         )
         if node.archived:
+            if s.credential_id:
+                button(r, "忘记凭据", lambda n=node: w.forget_login(n))
             button(r, "删除存档", lambda n=node: remove_profile(w, n), "stop")
         else:
             button(r, "保存存档", lambda n=node: archive_profile(w, n), "primary")

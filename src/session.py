@@ -11,7 +11,7 @@ from pathlib import Path
 
 import paramiko
 
-from key_input import from_file
+from key_input import PastedKey, from_file
 from remote import GPU_COMMAND
 
 LOOPBACK = "127.0.0.1"
@@ -70,6 +70,10 @@ class Config:
         return f"http://{LOOPBACK}:{self.local}/"
 
 
+class LoginRejected(ValueError):
+    pass
+
+
 def credentials(cfg, secret):
     args = dict(allow_agent=cfg.auth == "agent", look_for_keys=False)
     if cfg.auth == "password":
@@ -77,8 +81,13 @@ def credentials(cfg, secret):
             raise ValueError("请填写 SSH 密码。")
         args["password"] = secret
     elif cfg.auth == "key":
-        args["pkey"] = from_file(cfg.key, secret)
+        try:
+            args["pkey"] = from_file(cfg.key, secret)
+        except ValueError as exc:
+            raise LoginRejected(str(exc)) from None
     elif cfg.auth == "inline":
+        if isinstance(secret, PastedKey):
+            secret = secret.key
         if not isinstance(secret, paramiko.PKey) or not secret.can_sign():
             raise ValueError("请在连接窗口输入私钥。")
         args["pkey"] = secret
@@ -121,7 +130,7 @@ def connect(client, cfg, secret, hosts, confirm):
             "主机密钥已变化，已拒绝连接。请联系管理员核实服务器指纹。"
         ) from None
     except paramiko.AuthenticationException:
-        raise ValueError("SSH 登录失败，请核对用户名、认证方式及凭据。") from None
+        raise LoginRejected("SSH 登录失败，请核对用户名、认证方式及凭据。") from None
     transport = client.get_transport()
     if not transport or not transport.is_authenticated():
         raise ValueError("SSH 身份验证未完成，请检查服务器是否要求额外认证。")

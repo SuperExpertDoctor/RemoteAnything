@@ -49,6 +49,7 @@ from session import background
 from session_log import History, Journals, load_limit, server_log_key
 from tabs import EndpointBar, SessionTabs
 from telemetry import Host, Radar
+from vault import Stored, Vault, VaultError, binding
 from visual import (
     BLUE,
     CSS,
@@ -130,6 +131,8 @@ class Node:
         self.retry_at = 0
         self.failures = 0
         self.secret = None
+        self.skip_vault = False
+        self.used_stored = False
         self.recover = False
         self.resume = set()
 
@@ -160,6 +163,7 @@ class Window(QMainWindow):
             mode = "云白"
         theme(mode)
         self.file = data / "servers.json"
+        self.vault = Vault(data / "credentials")
         self.hosts = data / "known_hosts"
         self.q = queue.Queue(maxsize=128)
         self.radar = Radar(data / "radar.json")
@@ -404,6 +408,7 @@ class Window(QMainWindow):
             save_profiles(self.file, [n.server for n in self.nodes if n.archived])
         except OSError as exc:
             QMessageBox.warning(self, "无法保存配置", str(exc))
+        self.form.refresh_hint()
         self.gateway.sync()
         self.manager.sync()
         if self.logbox is not None:
@@ -852,7 +857,8 @@ class Window(QMainWindow):
                 if n is not other and identity(other.server) == identity(dlg.value):
                     self.enter(other)
                     return
-            n.server = dlg.value
+            if not self.replace_server(n, dlg.value):
+                return
             self.forget_session(n)
             n.issue = n.error = ""
             n.state = "未连接"
@@ -875,8 +881,7 @@ class Window(QMainWindow):
         remove.setEnabled(not n.conn and not n.retry_at)
         result = menu.exec(btn.mapToGlobal(btn.rect().bottomLeft()))
         if archive and result == archive:
-            n.archived = True
-            self.save()
+            self.store_profile(n)
         elif result == rename:
             self.rename_server(n)
         elif result == edit and not n.conn:
@@ -887,9 +892,11 @@ class Window(QMainWindow):
             result == remove
             and not n.conn
             and self.ask(
-                f"从列表移除 {n.server.name} 和它的所有监视配置？远端文件将保留。"
+                f"从列表移除 {n.server.name}、已记住的凭据和监视配置？远端文件将保留。"
             )
         ):
+            if not self.erase_login(n):
+                return
             self.nodes.remove(n)
             if self.filter is n:
                 self.filter = None
@@ -941,7 +948,54 @@ class Window(QMainWindow):
 
     def store_profile(self, n):
         n.archived = True
+        if n.active:
+            self.remember_login(n)
         self.save()
+
+    def replace_server(self, n, server):
+        if binding(n.server) == binding(server):
+            server.credential_id = n.server.credential_id
+        else:
+            if not self.erase_login(n):
+                return False
+            n.skip_vault = False
+        n.server = server
+        return True
+
+    def erase_login(self, n):
+        try:
+            self.vault.remove(n.server)
+        except VaultError:
+            QMessageBox.warning(
+                self,
+                "无法删除凭据",
+                "请解锁系统密钥环或检查本地目录权限后重试。原存档已保留。",
+            )
+            return False
+        return True
+
+    def forget_login(self, n):
+        if self.ask(
+            f"忘记 {n.server.name} 的登录凭据？当前会话和连接设置将保留。"
+        ) and self.erase_login(n):
+            self.save()
+
+    def remember_login(self, n):
+        if not n.archived or n.secret is None or n.server.auth == "agent":
+            return
+        if n.server.auth == "key" and not n.secret:
+            self.erase_login(n)
+            return
+        try:
+            self.vault.save(n.server, n.secret)
+            n.skip_vault = False
+        except VaultError:
+            n.skip_vault = True
+            QMessageBox.warning(
+                self,
+                "未能记住凭据",
+                "SSH 已连接。本次凭据未保存，请检查本地目录权限或解锁系统密钥环。",
+            )
 
     def edit_task(self, n, j=None):
         if (
@@ -983,6 +1037,17 @@ class Window(QMainWindow):
         )
 
     def credentials(self, n):
+        if n.archived and n.server.credential_id and not n.skip_vault:
+            try:
+                stored = self.vault.read(n.server)
+                if stored is not None:
+                    return stored
+            except VaultError:
+                QMessageBox.warning(
+                    self,
+                    "无法读取登录凭据",
+                    "请检查系统账户或密钥环。可手动登录，成功后将更新凭据。",
+                )
         if n.server.auth == "inline":
             return PasteKeyDialog.request(self, n.server)
         if n.server.auth == "agent":
@@ -1055,6 +1120,10 @@ class Window(QMainWindow):
             if secret is None:
                 return
             self.tabs.ensure(n)
+            if not n.recover:
+                n.used_stored = isinstance(secret, Stored)
+            if isinstance(secret, Stored):
+                secret = secret.value
             n.secret = secret
             n.generation += 1
             gen = n.generation
@@ -1165,6 +1234,9 @@ class Window(QMainWindow):
             n.host.latency = v
             return
         if kind == "offline":
+            if n.used_stored and getattr(n.conn, "auth_failed", False) is True:
+                n.skip_vault = True
+                self.form.refresh_hint()
             lost = n.recover and bool(n.error) and not self.closing
             again = lost and n.conn.retryable and n.failures < len(RETRY_DELAYS)
             self.release_tools(n)
@@ -1217,8 +1289,17 @@ class Window(QMainWindow):
         elif kind == "connected":
             n.state = "在线"
             self.log(name, "SSH 已连接", n)
+            first_login = not n.recover
             n.recover = True
             n.failures = 0
+            if (
+                first_login
+                and n.archived
+                and not n.used_stored
+                and n.secret is not None
+            ):
+                self.remember_login(n)
+                self.save()
             for j in n.jobs:
                 if j in n.waiting or j in n.resume:
                     self.start_job(n, j)

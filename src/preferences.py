@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
 from titlebar import TitleBar
 from visual import GRAY, INK, button, frame, label, layout, line
 
-VERSION = "1.0.6"
+VERSION = "1.0.7"
 MODES = {"ask": "每次询问", "minimize": "最小化到任务栏", "exit": "直接退出"}
 
 

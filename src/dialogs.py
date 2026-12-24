@@ -17,7 +17,8 @@ from PySide6.QtWidgets import (
 )
 
 from fleet import Board, Server, experiment_name, ports
-from key_input import BAD_KEY, MAX_INPUT, signer
+from key_input import BAD_KEY, MAX_INPUT, pasted_signer as signer
+from vault import binding
 from visual import GRAY, button, label, layout, line
 
 
@@ -82,6 +83,7 @@ class ServerEditor(Editor):
             "编辑服务器" if current else "添加服务器",
             "每台服务器只需连接一次，GPU 和各个 TensorBoard 任务共用此连接。",
         )
+        self.owner = parent
         self.servers, self.current = servers, current
         s = current or Server("", "", "")
         self.name = field(
@@ -152,6 +154,42 @@ class ServerEditor(Editor):
         self.auto.setChecked(not current)
         self.box.addWidget(self.auto)
         self.finish("保存服务器")
+        for field_widget in (self.host, self.user, self.key):
+            field_widget.textChanged.connect(self.refresh_hint)
+        self.auth.currentIndexChanged.connect(self.refresh_hint)
+        self.ssh.valueChanged.connect(self.refresh_hint)
+        self.refresh_hint()
+
+    def saved_node(self):
+        mode = self.auth.currentData()
+        fields = (
+            self.host.text().strip(),
+            self.ssh.value(),
+            self.user.text().strip(),
+            mode,
+            self.key.text().strip() if mode == "key" else "",
+        )
+        return next(
+            (
+                n
+                for n in self.owner.nodes
+                if n.archived
+                and n.server.credential_id
+                and not n.skip_vault
+                and binding(n.server) == fields
+            ),
+            None,
+        )
+
+    def refresh_hint(self, *_):
+        mode = self.auth.currentData()
+        if mode in ("password", "inline"):
+            widget = self.password if mode == "password" else self.inline_key
+            widget.setPlaceholderText(
+                "已记住，留空直接连接，输入可更新"
+                if self.saved_node()
+                else widget.property("prompt")
+            )
 
     def clear_secrets(self, *_):
         self.password.clear()
@@ -163,6 +201,15 @@ class ServerEditor(Editor):
 
     def form_secret(self):
         mode = self.auth.currentData()
+        if (mode == "password" and not self.password.text()) or (
+            mode == "inline" and not self.inline_key.text()
+        ):
+            node = self.saved_node()
+            if node:
+                result = self.owner.credentials(node)
+                if result is None:
+                    raise InterruptedError()
+                return result
         if mode == "password":
             if not self.password.text():
                 self.password.setFocus()

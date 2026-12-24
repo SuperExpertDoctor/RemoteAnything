@@ -1,5 +1,6 @@
 """Convert an SSH private key into a Paramiko signer without a temporary file."""
 
+from dataclasses import dataclass
 from io import StringIO
 from pathlib import Path
 
@@ -82,3 +83,19 @@ def from_file(filename, passphrase):
         except Exception:
             raise ValueError("无法读取与该私钥配套的 SSH 证书。") from None
     return key
+
+
+@dataclass(repr=False)
+class PastedKey:
+    key: paramiko.PKey
+    text: str
+    phrase: str
+
+    def can_sign(self):
+        return self.key.can_sign()
+
+
+def pasted_signer(text, phrase):
+    # Ignore any surrounding clipboard text, e.g. a YAML field name.
+    pem = normalize(text).decode("utf8")
+    return PastedKey(signer(pem, phrase), pem, phrase)
