@@ -1,5 +1,7 @@
 """Network time series and filesystem usage, shared by live panels and snapshots."""
 
+from i18n import tr
+
 import time
 
 from PySide6.QtCore import QRectF, Qt
@@ -46,9 +48,11 @@ class DiskBars(QWidget):
         idx = int(event.position().y() // self.row_height)
         if 0 <= idx < len(self.rows):
             path, used, free, reserved, total = self.rows[idx]
-            info = f"{path}   总计 {capacity(total)}\n已用 {capacity(used)}    可用 {capacity(free)}"
+            info = tr("{0}   总计 {1}\n已用 {2}    可用 {3}").format(
+                path, capacity(total), capacity(used), capacity(free)
+            )
             if reserved:
-                info += f"    预留 {capacity(reserved)}"
+                info += tr("    预留 {0}").format(capacity(reserved))
             QToolTip.showText(event.globalPosition().toPoint(), info, self)
 
     def paintEvent(self, event):
@@ -56,7 +60,7 @@ class DiskBars(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         if not self.rows:
             p.setPen(QColor(visual.tone(GRAY)))
-            p.drawText(self.rect(), Qt.AlignCenter, "暂无磁盘数据")
+            p.drawText(self.rect(), Qt.AlignCenter, tr("暂无磁盘数据"))
         font = QFont(self.font())
         font.setPixelSize(12)
         p.setFont(font)
@@ -65,9 +69,11 @@ class DiskBars(QWidget):
             if y > event.rect().bottom() or y + self.row_height < event.rect().top():
                 continue
             w = self.width() - 6
-            detail = f"已用 {capacity(used)}     可用 {capacity(free)}     共 {capacity(total)}"
+            detail = tr("已用 {0}     可用 {1}     共 {2}").format(
+                capacity(used), capacity(free), capacity(total)
+            )
             if reserved and w > 620:
-                detail += f"     预留 {capacity(reserved)}"
+                detail += tr("     预留 {0}").format(capacity(reserved))
             detail_w = p.fontMetrics().horizontalAdvance(detail)
             p.setPen(QColor(visual.tone(GRAY)))
             p.drawText(QRectF(0, y, w, 21), Qt.AlignRight | Qt.AlignVCenter, detail)
@@ -99,12 +105,12 @@ class HostCharts:
     def __init__(self, card, w=None):
         line(card)
         head = frame(card)
-        badge(head, "网络", 2)
+        badge(head, tr("网络"), 2)
         self.status = label(head, "", 13, TEAL, 600, 1)
-        label(head, "服务器所有非回环网卡合计", 12, GRAY)
+        label(head, tr("服务器所有非回环网卡合计"), 12, GRAY)
         charts = frame(card, gap=16)
         self.series = []
-        for text, color in [("接收 ↓", TEAL), ("发送 ↑", VIOLET)]:
+        for text, color in [(tr("接收 ↓"), TEAL), (tr("发送 ↑"), VIOLET)]:
             side = frame(charts, vertical=True, stretch=1)
             header = frame(side, gap=5)
             name = label(header, text, 13, GRAY, 600, 1)
@@ -117,11 +123,11 @@ class HostCharts:
             split_layout(w, "network", charts, [460, 460])
         line(card)
         head = frame(card)
-        badge(head, "存储", 2)
+        badge(head, tr("存储"), 2)
         self.count = label(head, "", 13, GRAY, 500, 1)
-        label(head, "● 已用", 12, BLUE, 600)
-        label(head, "● 可用", 12, TEAL, 600)
-        self.reserved = label(head, "● 预留", 12, GRAY, 600)
+        label(head, tr("● 已用"), 12, BLUE, 600)
+        label(head, tr("● 可用"), 12, TEAL, 600)
+        self.reserved = label(head, tr("● 预留"), 12, GRAY, 600)
         self.viewport = QScrollArea()
         self.viewport.setWidgetResizable(True)
         self.bars = DiskBars()
@@ -156,6 +162,6 @@ class HostCharts:
             )
         self.bars.update_rows(disks)
         rows = self.bars.rows
-        self.count.setText(f"{len(rows)} 个文件系统")
+        self.count.setText(tr("{0} 个文件系统").format(len(rows)))
         self.reserved.setVisible(any(d[3] > 0 for d in rows))
         self.viewport.setFixedHeight(max(1, min(4, len(rows))) * self.bars.row_height)

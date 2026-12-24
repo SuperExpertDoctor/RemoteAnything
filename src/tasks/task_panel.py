@@ -1,5 +1,7 @@
 """On-demand job tools. Results are consumed on the GUI thread only."""
 
+from i18n import tr
+
 import os
 import queue
 import time
@@ -39,14 +41,16 @@ class RequestPanel(QFrame):
             return
         generation = self.n.generation
         self.setEnabled(False)
-        self.message.setText("正在处理…")
+        self.message.setText(tr("正在处理…"))
         output = self.results
 
         def worker():
             try:
                 output.put((generation, callback, fn(), None))
             except Exception as exc:
-                output.put((generation, callback, None, str(exc)[:250] or "请求失败"))
+                output.put(
+                    (generation, callback, None, str(exc)[:250] or tr("请求失败"))
+                )
 
         background(worker)
         self.timer.start(80)
@@ -58,7 +62,7 @@ class RequestPanel(QFrame):
         self.setEnabled(True)
         generation, callback, result, error = self.results.get()
         if generation != self.n.generation:
-            error = "连接已变化，请重新操作"
+            error = tr("连接已变化，请重新操作")
         self.message.setText(error or "")
         if not error:
             callback(result)
@@ -80,7 +84,16 @@ class Ports(RequestPanel):
         super().__init__(w, n)
         self.apply = apply
         self.grid = tree(
-            self.box, ["位置", "端口号", "PID", "进程名称", "进程所在目录", "操作"], 4
+            self.box,
+            [
+                tr("位置"),
+                tr("端口号"),
+                "PID",
+                tr("进程名称"),
+                tr("进程所在目录"),
+                tr("操作"),
+            ],
+            4,
         )
         self.grid.setFixedHeight(133)
         self.grid.setSelectionMode(QAbstractItemView.NoSelection)
@@ -89,18 +102,18 @@ class Ports(RequestPanel):
         self.rows = []
         self.info = {}
         for i, (scope, port) in enumerate(
-            [("远端", remote_port), ("本地", local_port)]
+            [(tr("远端"), remote_port), (tr("本地"), local_port)]
         ):
             item = QTreeWidgetItem(self.grid, [scope, "", "—", "—", "—", ""])
             field = QLineEdit(str(port or ""))
             field.setValidator(QIntValidator(1, 65535))
-            field.setPlaceholderText("端口")
+            field.setPlaceholderText(tr("端口"))
             field.textChanged.connect(lambda _, i=i: self.reset(i))
             field.returnPressed.connect(self.check)
             self.grid.setItemWidget(item, 1, field)
             cell = QFrame()
             release = button(
-                layout(cell), "释放端口", lambda i=i: self.release(i), "link"
+                layout(cell), tr("释放端口"), lambda i=i: self.release(i), "link"
             )
             release.setEnabled(False)
             self.grid.setItemWidget(item, 5, cell)
@@ -111,16 +124,16 @@ class Ports(RequestPanel):
         self.box.addWidget(self.message)
         self.suggestions = frame(self.box)
         row = frame(self.box)
-        label(row, "双击目录打开，右键复制路径", 12, GRAY, 400, 1)
+        label(row, tr("双击目录打开，右键复制路径"), 12, GRAY, 400, 1)
         if apply:
-            button(row, "应用端口", lambda: self.use(False))
-        button(row, "开始检测", self.check, "primary", "refresh")
+            button(row, tr("应用端口"), lambda: self.use(False))
+        button(row, tr("开始检测"), self.check, "primary", "refresh")
 
     def copy_path(self, pos):
         item = self.grid.itemAt(pos)
         if item and item.text(4) != "—":
             QApplication.clipboard().setText(item.text(4))
-            self.message.setText("已复制目录")
+            self.message.setText(tr("已复制目录"))
 
     def open_folder(self, item, col):
         if col != 4 or item.text(4) == "—":
@@ -156,7 +169,7 @@ class Ports(RequestPanel):
             s and not (s.isascii() and s.isdigit() and 1 <= int(s) <= 65535)
             for s in values
         ):
-            raise ValueError("端口范围为 1 至 65535")
+            raise ValueError(tr("端口范围为 1 至 65535"))
         return [int(s or 0) for s in values]
 
     def use(self, existing):
@@ -179,7 +192,7 @@ class Ports(RequestPanel):
             self.message.setText(str(exc))
             return
         if not any(ports):
-            self.message.setText("请至少填写一个端口")
+            self.message.setText(tr("请至少填写一个端口"))
             return
         transport = self.n.conn.transport if self.n.active else None
 
@@ -193,10 +206,10 @@ class Ports(RequestPanel):
                             if i
                             else remote(transport, "inspect", p)
                             if transport
-                            else dict(name="服务器离线")
+                            else dict(name=tr("服务器离线"))
                         )
                     except Exception:
-                        results[i] = dict(name="检测失败")
+                        results[i] = dict(name=tr("检测失败"))
             return results
 
         self.run(query, self.fill)
@@ -221,9 +234,9 @@ class Ports(RequestPanel):
                 owner = None
             if owner:
                 data["managed"] = owner
-            name = data["name"]
+            name = data["name"] if data.get("pid") else tr(data["name"])
             if owner:
-                name = "当前任务 · " + owner[1].board.name
+                name = tr("当前任务 · ") + owner[1].board.name
             elif data.get("board"):
                 name = "TensorBoard · " + name
             for col, text in [
@@ -242,16 +255,18 @@ class Ports(RequestPanel):
                 )
             )
             if data.get("suggest"):
-                action = "本地" if i else "远端"
+                action = tr("本地") if i else tr("远端")
                 button(
                     self.suggestions,
-                    action + "建议 " + str(data["suggest"]),
+                    action + tr("建议 ") + str(data["suggest"]),
                     lambda edit=edit, p=data["suggest"]: edit.setText(str(p)),
                     "link",
                 )
             if not i and data.get("board") and self.apply:
-                button(self.suggestions, "转发已有实例", lambda: self.use(True), "link")
-                self.message.setText("日志目录  " + data.get("logdir", "未知"))
+                button(
+                    self.suggestions, tr("转发已有实例"), lambda: self.use(True), "link"
+                )
+                self.message.setText(tr("日志目录  ") + data.get("logdir", tr("未知")))
         self.suggestions.addStretch()
 
     def release(self, i):
@@ -263,13 +278,23 @@ class Ports(RequestPanel):
         if managed:
             node, job = managed
             if self.w.ask(
-                f"停止 {node.server.name} 的任务 {job.board.name} 及对应隧道？"
+                tr("停止 {0} 的任务 {1} 及对应隧道？").format(
+                    node.server.name, job.board.name
+                )
             ) and managed == self.owner(i, port):
                 self.w.toggle_job(node, job)
                 QTimer.singleShot(1500, self, self.check)
             return
         if not self.w.ask(
-            f"释放{'本地' if i else '远端'}端口 {port} 将结束进程 {data['name']}（PID {data['pid']}）。\n工作目录  {data.get('cwd', '—')}\n未保存的数据可能丢失，确定继续？"
+            tr(
+                "释放{0}端口 {1} 将结束进程 {2}（PID {3}）。\n工作目录  {4}\n未保存的数据可能丢失，确定继续？"
+            ).format(
+                tr("本地") if i else tr("远端"),
+                port,
+                data["name"],
+                data["pid"],
+                data.get("cwd", "—"),
+            )
         ):
             return
         if not i and not self.n.active:
@@ -285,13 +310,13 @@ class Ports(RequestPanel):
         )
 
     def released(self, lines):
-        self.w.log("端口管理", "；".join(lines), self.n)
+        self.w.log(tr("端口管理"), "；".join(lines), self.n)
         self.check()
 
 
 def port_dialog(parent, w, n, remote_port=0, local_port=0, apply=None):
     dialog = QDialog(parent)
-    dialog.setWindowTitle("端口检测")
+    dialog.setWindowTitle(tr("端口检测"))
     dialog.resize(810, 320)
     box = layout(dialog, True, 18, 12)
     label(box, n.server.display, 15, INK, 650)
@@ -317,19 +342,19 @@ class Processes(RequestPanel):
         super().__init__(w, n)
         top = frame(self.box)
         self.find = QLineEdit()
-        self.find.setPlaceholderText("搜索 PID、进程名或目录")
+        self.find.setPlaceholderText(tr("搜索 PID、进程名或目录"))
         top.addWidget(self.find, 1)
-        button(top, "刷新", self.refresh, "", "refresh")
+        button(top, tr("刷新"), self.refresh, "", "refresh")
         self.grid = tree(
             self.box,
             [
                 "PID",
-                "进程名称",
-                "用户",
-                "CPU 均值 %",
+                tr("进程名称"),
+                tr("用户"),
+                tr("CPU 均值 %"),
                 "RSS MiB",
-                "启动时间",
-                "工作目录",
+                tr("启动时间"),
+                tr("工作目录"),
             ],
             6,
         )
@@ -344,9 +369,9 @@ class Processes(RequestPanel):
         self.box.addWidget(self.message)
         foot = frame(self.box)
         self.count = label(foot, "", 12, GRAY, 400, 1)
-        button(foot, "添加监视", self.watch)
-        button(foot, "结束进程", lambda: self.end(False), "stop")
-        button(foot, "强制结束", lambda: self.end(True), "stop")
+        button(foot, tr("添加监视"), self.watch)
+        button(foot, tr("结束进程"), lambda: self.end(False), "stop")
+        button(foot, tr("强制结束"), lambda: self.end(True), "stop")
         self.grid.itemSelectionChanged.connect(self.stats)
         self.refresh()
 
@@ -378,12 +403,12 @@ class Processes(RequestPanel):
         self.grid.setSortingEnabled(True)
         self.filter()
         if len(rows) == 4096:
-            self.message.setText("仅列出前 4096 个进程")
+            self.message.setText(tr("仅列出前 4096 个进程"))
 
     def detail(self, item, col):
         QMessageBox.information(
             self,
-            "进程详情",
+            tr("进程详情"),
             "\n".join(
                 f"{self.grid.headerItem().text(c)}    {item.text(c)}" for c in range(7)
             ),
@@ -398,7 +423,9 @@ class Processes(RequestPanel):
 
     def stats(self):
         self.count.setText(
-            f"已选 {len(self.selected())} / {self.grid.topLevelItemCount()} 个进程"
+            tr("已选 {0} / {1} 个进程").format(
+                len(self.selected()), self.grid.topLevelItemCount()
+            )
         )
 
     def filter(self):
@@ -419,7 +446,7 @@ class Processes(RequestPanel):
             ["pid", str(p["pid"])] for p in rows if ["pid", str(p["pid"])] not in rules
         ]
         if len(new) + len(rules) > 16:
-            self.message.setText("每台服务器最多监视 16 条规则")
+            self.message.setText(tr("每台服务器最多监视 16 条规则"))
             return
         rules.extend(new)
         self.n.history.selected = rules.index(["pid", str(rows[0]["pid"])])
@@ -429,12 +456,14 @@ class Processes(RequestPanel):
     def end(self, force):
         rows = self.selected()
         if not rows or len(rows) > 64:
-            self.message.setText("请选中 1 至 64 个进程")
+            self.message.setText(tr("请选中 1 至 64 个进程"))
             return
-        kind = "强制结束" if force else "结束"
+        kind = tr("强制结束") if force else tr("结束")
         details = "\n".join(f"{p['pid']}    {p['name']}" for p in rows)
         if not self.w.ask(
-            f"确定在 {self.n.server.name} 上{kind}这 {len(rows)} 个进程？未保存的数据可能丢失。\n{details}"
+            tr("确定在 {0} 上{1}这 {2} 个进程？未保存的数据可能丢失。\n{3}").format(
+                self.n.server.name, kind, len(rows), details
+            )
         ):
             return
         if not self.n.active:
@@ -445,8 +474,8 @@ class Processes(RequestPanel):
         )
 
     def finished(self, result):
-        self.w.log("进程管理", "；".join(result), self.n)
-        QMessageBox.information(self, "操作结果", "\n".join(result))
+        self.w.log(tr("进程管理"), "；".join(result), self.n)
+        QMessageBox.information(self, tr("操作结果"), "\n".join(result))
         self.refresh()
 
 
@@ -457,7 +486,7 @@ def task_panel(w, n, card):
         n.task_page = i
         w.render()
 
-    for i, text in enumerate(["端口管理", "进程管理"]):
+    for i, text in enumerate([tr("端口管理"), tr("进程管理")]):
         button(
             row, text, lambda i=i: select(i), "primary" if n.task_page == i else "link"
         )
@@ -472,4 +501,4 @@ def task_panel(w, n, card):
     elif n.active:
         card.addWidget(Processes(w, n))
     else:
-        label(card, "请先连接 SSH", 13, GRAY)
+        label(card, tr("请先连接 SSH"), 13, GRAY)

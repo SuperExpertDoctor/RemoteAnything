@@ -1,5 +1,7 @@
 """Resource summaries, per-server process rules and a live fleet-wide GPU table."""
 
+from i18n import tr
+
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
@@ -26,14 +28,18 @@ def alert(w, title, lines, node=None):
         return
     text = title + "\n" + "\n".join(lines[:10])
     if len(lines) > 10:
-        text += f"\n另有 {len(lines) - 10} 条"
-    w.log("提醒", text, node)
+        text += tr("\n另有 {0} 条").format(len(lines) - 10)
+    w.log(tr("提醒"), text, node)
     if w.tray and not w.isVisible():
         w.tray.showMessage(title, "\n".join(lines[:5]))
         return
     if w.notice is None:
         box = QMessageBox(
-            QMessageBox.Information, "RemoteAnything · 监视提醒", "", QMessageBox.Ok, w
+            QMessageBox.Information,
+            tr("RemoteAnything · 监视提醒"),
+            "",
+            QMessageBox.Ok,
+            w,
         )
         box.setTextFormat(Qt.PlainText)
         box.setWindowModality(Qt.NonModal)
@@ -54,11 +60,11 @@ def host_panel(w, n, card):
 def refresh_host(w, n):
     if n in w.host_fields and w.screens.currentWidget() is w.root and n.active:
         h = n.host
-        status = "SSH 在线"
+        status = tr("SSH 在线")
         if h.latency is not None:
             status += f"  ·  {h.latency:.0f} ms"
         if not h.network:
-            status += "  ·  正在采样"
+            status += tr("  ·  正在采样")
         w.host_fields[n].refresh(
             h.network, h.disks, status, n.server.interval, w.seconds
         )
@@ -85,9 +91,9 @@ class RadarView(QFrame):
         controls = frame(box, "card", True, 16, 12)
         f = w.radar.filters
         top = frame(controls)
-        label(top, "型号", 13, GRAY)
+        label(top, tr("型号"), 13, GRAY)
         self.model = QLineEdit(f["model"])
-        self.model.setPlaceholderText("全部型号")
+        self.model.setPlaceholderText(tr("全部型号"))
         self.model.setMaxLength(100)
         top.addWidget(self.model, 1)
 
@@ -101,16 +107,16 @@ class RadarView(QFrame):
             edit.valueChanged.connect(self.apply)
             return edit
 
-        self.free = spin(top, "可用显存 ≥", "free", " GiB", 999)
+        self.free = spin(top, tr("可用显存 ≥"), "free", " GiB", 999)
         self.status = QComboBox()
-        self.status.addItems(["全部状态", "空闲", "占用"])
+        self.status.addItems([tr("全部状态"), tr("空闲"), tr("占用")])
         self.status.setCurrentIndex(f["status"])
         top.addWidget(self.status)
         sub = frame(controls)
-        self.util = spin(sub, "空闲条件    利用率 ≤", "util", " %", 100)
-        self.used = spin(sub, "已用显存 ≤", "used", " GiB", 999)
+        self.util = spin(sub, tr("空闲条件    利用率 ≤"), "util", " %", 100)
+        self.used = spin(sub, tr("已用显存 ≤"), "used", " GiB", 999)
         sub.addStretch()
-        self.notify = QCheckBox("GPU 空闲通知")
+        self.notify = QCheckBox(tr("GPU 空闲通知"))
         self.notify.setChecked(f["notify"])
         sub.addWidget(self.notify)
         self.model.textChanged.connect(self.apply)
@@ -119,7 +125,15 @@ class RadarView(QFrame):
         self.summary = label(box, "", 14, INK, 600)
         self.table = t = QTableWidget(0, 7)
         t.setHorizontalHeaderLabels(
-            ["服务器 / 端口", "GPU", "型号", "利用率", "可用 GiB", "总量 GiB", "状态"]
+            [
+                tr("服务器 / 端口"),
+                "GPU",
+                tr("型号"),
+                tr("利用率"),
+                tr("可用 GiB"),
+                tr("总量 GiB"),
+                tr("状态"),
+            ]
         )
         t.verticalHeader().hide()
         t.setAlternatingRowColors(True)
@@ -134,7 +148,9 @@ class RadarView(QFrame):
         box.addWidget(t, 1)
         label(
             box,
-            "连续两次满足条件后弹窗。通知覆盖所有在线服务器，应用型号和可用显存筛选。",
+            tr(
+                "连续两次满足条件后弹窗。通知覆盖所有在线服务器，应用型号和可用显存筛选。"
+            ),
             12,
             GRAY,
             wrap=True,
@@ -154,7 +170,7 @@ class RadarView(QFrame):
                 )
             )
         except OSError as e:
-            self.w.log("雷达", str(e))
+            self.w.log(tr("雷达"), str(e))
         self.update_data()
 
     def open_node(self, row, _column):
@@ -171,7 +187,11 @@ class RadarView(QFrame):
         ]
         view = [(n, i, d) for n, i, d in devices if w.radar.matches(d.row)]
         self.summary.setText(
-            f"匹配 {len(view)} / {len(devices)} 张 GPU     ·     {sum(w.radar.data(d.row)[0] is True for _, _, d in view)} 张空闲"
+            tr("匹配 {0} / {1} 张 GPU     ·     {2} 张空闲").format(
+                len(view),
+                len(devices),
+                sum((w.radar.data(d.row)[0] is True for _, _, d in view)),
+            )
         )
         self.targets = [n for n, _, _ in view]
         self.table.setRowCount(len(view))
@@ -185,7 +205,7 @@ class RadarView(QFrame):
                 row[2] + "%" if number(row[2]) is not None else "—",
                 f"{free:.1f}" if free is not None else "—",
                 f"{float(row[4]) / 1024:.1f}" if number(row[4]) else "—",
-                "未知" if idle is None else "空闲" if idle else "占用",
+                tr("未知") if idle is None else tr("空闲") if idle else tr("占用"),
             ]
             for c, x in enumerate(text):
                 item = self.table.item(k, c)
@@ -210,8 +230,18 @@ def show_radar(w):
     w.workspaces.setCurrentWidget(w.radar_view)
     w.radar_view.update_data()
     label(
-        w.overview, w.filter.server.name if w.filter else "全部服务器", 14, INK, 600, 1
+        w.overview,
+        w.filter.server.name if w.filter else tr("全部服务器"),
+        14,
+        INK,
+        600,
+        1,
     )
-    label(w.overview, f"{sum(n.active for n in w.visible())} 台在线", 13, TEAL)
-    button(w.top, "立即采集", w.refresh, "", "refresh")
-    w.hint.setText("双击 GPU 查看服务器详情。利用率或显存未知时不会触发通知。")
+    label(
+        w.overview,
+        tr("{0} 台在线").format(sum((n.active for n in w.visible()))),
+        13,
+        TEAL,
+    )
+    button(w.top, tr("立即采集"), w.refresh, "", "refresh")
+    w.hint.setText(tr("双击 GPU 查看服务器详情。利用率或显存未知时不会触发通知。"))

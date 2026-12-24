@@ -1,5 +1,7 @@
 """Explicit, local snapshots. No server credentials or terminal contents."""
 
+from i18n import tr
+
 import gzip
 import json
 import time
@@ -81,7 +83,7 @@ def persist(folder, record):
     )
     content = json.dumps(record, ensure_ascii=False, allow_nan=False).encode()
     if len(content) > 32 * 1024**2:
-        raise ValueError("记录超过 32 MiB，请缩短记录时间范围或选择单台服务器。")
+        raise ValueError(tr("记录超过 32 MiB，请缩短记录时间范围或选择单台服务器。"))
     with path.open("xb") as f:
         f.write(gzip.compress(content, compresslevel=3))
     return path
@@ -91,18 +93,18 @@ def load_record(path):
     with gzip.open(path, "rt", encoding="utf8") as f:
         raw = f.read(32 * 1024**2 + 1)
         if len(raw) > 32 * 1024**2:
-            raise ValueError("监控记录过大")
+            raise ValueError(tr("监控记录过大"))
         return json.loads(raw)
 
 
 def chart_pair(box, values, seconds, interval, when, gpu=False, cpu=False):
     row = frame(box, gap=24)
     for idx, text, color in [
-        (1, "GPU 利用率" if gpu else "GPU 显存", TEAL),
-        (2, "GPU 显存" if gpu else "CPU 内存 · RSS", VIOLET),
+        (1, tr("GPU 利用率") if gpu else tr("GPU 显存"), TEAL),
+        (2, tr("GPU 显存") if gpu else tr("CPU 内存 · RSS"), VIOLET),
     ]:
         if cpu:
-            text = "CPU 利用率" if idx == 1 else "系统内存"
+            text = tr("CPU 利用率") if idx == 1 else tr("系统内存")
         col = frame(row, vertical=True, stretch=1)
         unit = ("%" if idx == 1 else " GiB") if gpu else " MiB"
         latest = values[-1][idx] if values else None
@@ -125,14 +127,14 @@ def detail(w, path):
     try:
         obj = load_record(path)
         dialog = QDialog(w)
-        dialog.setWindowTitle("监控记录 · " + obj["title"])
+        dialog.setWindowTitle(tr("监控记录 · ") + obj["title"])
         dialog.resize(960, 690)
         box = layout(dialog, True, 18, 14)
         label(box, obj["title"], 20, INK, 700, wrap=True)
         label(
             box,
             time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(obj["time"]))
-            + f"   ·   最近 {obj['window'] // 60} 分钟",
+            + tr("   ·   最近 {0} 分钟").format(obj["window"] // 60),
             13,
             GRAY,
         )
@@ -150,7 +152,7 @@ def detail(w, path):
                 charts.refresh(
                     entry["network"],
                     entry["disks"],
-                    "采样时 · " + entry["connection"][0],
+                    tr("采样时 · ") + entry["connection"][0],
                     entry["interval"],
                     obj["window"],
                     obj["time"],
@@ -159,7 +161,13 @@ def detail(w, path):
                 label(card, "    ·    ".join(entry["connection"]), 13, GRAY, wrap=True)
             if entry.get("cpu"):
                 line(card)
-                label(card, f"CPU · {entry['cores']} 个逻辑核心", 14, INK, 600)
+                label(
+                    card,
+                    tr("CPU · {0} 个逻辑核心").format(entry["cores"]),
+                    14,
+                    INK,
+                    600,
+                )
                 chart_pair(
                     card,
                     entry["cpu"],
@@ -197,7 +205,7 @@ def detail(w, path):
                 line(card)
                 label(
                     card,
-                    b["name"] + "   ·   " + " / ".join(b["tag"] or ["无标量"]),
+                    b["name"] + "   ·   " + " / ".join(b["tag"] or [tr("无标量")]),
                     14,
                     BLUE,
                     600,
@@ -218,21 +226,23 @@ def detail(w, path):
         dialog.exec()
         dialog.deleteLater()
     except Exception as exc:
-        QMessageBox.warning(w, "读取记录失败", str(exc))
+        QMessageBox.warning(w, tr("读取记录失败"), str(exc))
 
 
 def remove_record(w, path):
-    if w.ask("移除此条本地监控记录？服务器配置和远端文件会保留。"):
+    if w.ask(tr("移除此条本地监控记录？服务器配置和远端文件会保留。")):
         try:
             path.unlink()
         except OSError as exc:
-            QMessageBox.warning(w, "无法移除", str(exc))
+            QMessageBox.warning(w, tr("无法移除"), str(exc))
         w.render()
 
 
 def remove_profile(w, n):
     if not w.ask(
-        f"从存档中心删除 {n.server.name} 的 SSH 配置、已记住的登录凭据和任务设置？已连接的会话将作为临时连接保留，远端文件不受影响。"
+        tr(
+            "从存档中心删除 {0} 的 SSH 配置、已记住的登录凭据和任务设置？已连接的会话将作为临时连接保留，远端文件不受影响。"
+        ).format(n.server.name)
     ):
         return
     if not w.erase_login(n):
@@ -254,38 +264,48 @@ def record_list(w):
     paths = sorted(w.record_dir.glob("*.json.gz"), reverse=True)
     count = sum(n.archived for n in w.nodes)
     label(
-        w.overview, f"SSH 存档  {count}     ·     监控快照  {len(paths)}", 14, INK, 600
+        w.overview,
+        tr("SSH 存档  {0}     ·     监控快照  {1}").format(count, len(paths)),
+        14,
+        INK,
+        600,
     )
     group = frame(w.stack, "card", True, 18, 10)
-    label(group, "SSH 连接信息", 17, INK, 650)
+    label(group, tr("SSH 连接信息"), 17, INK, 650)
     if not w.nodes:
-        label(group, "暂无 SSH 存档，可从连接入口添加服务器。", 13, GRAY)
+        label(group, tr("暂无 SSH 存档，可从连接入口添加服务器。"), 13, GRAY)
     for node in w.nodes:
         s = node.server
         line(group)
         r = frame(group)
         col = frame(r, vertical=True, gap=3, stretch=1)
-        label(col, s.name + ("" if node.archived else "  ·  临时"), 14, INK, 600)
+        label(col, s.name + ("" if node.archived else tr("  ·  临时")), 14, INK, 600)
         label(
             col,
-            f"{s.user}@{s.host}:{s.ssh}   ·   {len(s.boards)} 个监视任务",
+            tr("{0}@{1}:{2}   ·   {3} 个监视任务").format(
+                s.user, s.host, s.ssh, len(s.boards)
+            ),
             12,
             GRAY,
             wrap=True,
         )
         button(
-            r, "进入" if node.conn else "连接", lambda n=node: w.enter(n), "", "right"
+            r,
+            tr("进入") if node.conn else tr("连接"),
+            lambda n=node: w.enter(n),
+            "",
+            "right",
         )
         if node.archived:
             if s.credential_id:
-                button(r, "忘记凭据", lambda n=node: w.forget_login(n))
-            button(r, "删除存档", lambda n=node: remove_profile(w, n), "stop")
+                button(r, tr("忘记凭据"), lambda n=node: w.forget_login(n))
+            button(r, tr("删除存档"), lambda n=node: remove_profile(w, n), "stop")
         else:
-            button(r, "保存存档", lambda n=node: archive_profile(w, n), "primary")
-    w.hint.setText("删除 SSH 存档不会中断当前连接。移除本地记录不会修改远端文件。")
+            button(r, tr("保存存档"), lambda n=node: archive_profile(w, n), "primary")
+    w.hint.setText(tr("删除 SSH 存档不会中断当前连接。移除本地记录不会修改远端文件。"))
     if not paths:
         return
-    label(w.stack, "历史监控快照", 17, INK, 650)
+    label(w.stack, tr("历史监控快照"), 17, INK, 650)
     page = min(getattr(w, "record_page", 0), max(0, (len(paths) - 1) // 12))
 
     def goto(value):
@@ -294,9 +314,9 @@ def record_list(w):
 
     if len(paths) > 12:
         r = frame(w.stack)
-        button(r, "上一页", lambda: goto(page - 1)).setEnabled(page > 0)
+        button(r, tr("上一页"), lambda: goto(page - 1)).setEnabled(page > 0)
         label(r, f"{page + 1} / {(len(paths) + 11) // 12}", 13, GRAY)
-        button(r, "下一页", lambda: goto(page + 1)).setEnabled(
+        button(r, tr("下一页"), lambda: goto(page + 1)).setEnabled(
             (page + 1) * 12 < len(paths)
         )
         r.addStretch()
@@ -306,15 +326,18 @@ def record_list(w):
         try:
             obj = load_record(path)
             label(row, obj["title"], 16, INK, 650, 1)
-            button(row, "查看", lambda p=path: detail(w, p), "", "chart")
+            button(row, tr("查看"), lambda p=path: detail(w, p), "", "chart")
             servers = obj["servers"]
-            note = (
-                time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(obj["time"]))
-                + f"    ·    {len(servers)} 台服务器    ·    {sum(len(n['processes']) for n in servers)} 个进程    ·    {sum(len(n['boards']) for n in servers)} 个任务"
+            note = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(obj["time"])) + tr(
+                "    ·    {0} 台服务器    ·    {1} 个进程    ·    {2} 个任务"
+            ).format(
+                len(servers),
+                sum((len(n["processes"]) for n in servers)),
+                sum((len(n["boards"]) for n in servers)),
             )
         except Exception:
             label(row, path.name, 14, INK, 500, 1)
-            note = "记录无法读取"
-        button(row, "移除", lambda p=path: remove_record(w, p), "stop")
+            note = tr("记录无法读取")
+        button(row, tr("移除"), lambda p=path: remove_record(w, p), "stop")
         label(card, note, 12, GRAY)
     w.stack.addStretch()

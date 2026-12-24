@@ -1,5 +1,7 @@
 """Installation data roots, opt-in session startup, and the notification area."""
 
+from i18n import tr
+
 import os
 import sys
 from pathlib import Path
@@ -43,7 +45,7 @@ def autorun(enable=None):
                 run.remove("RemoteAnything")
             run.sync()
             if run.status() != QSettings.NoError:
-                raise OSError("无法更新当前用户的启动设置")
+                raise OSError(tr("无法更新当前用户的启动设置"))
         return run.value("RemoteAnything") == cmd
     path = (
         os.environ.get("APPIMAGE", str(path)) if os.environ.get("APPDIR") else str(path)
@@ -98,12 +100,12 @@ class Tray(QSystemTrayIcon):
         self.menu = QMenu(w)
         self.menu.addAction(w.windowIcon(), "RemoteAnything").setEnabled(False)
         self.menu.addSeparator()
-        self.menu.addAction(icon("server"), "打开主界面", self.restore)
-        self.status = self.menu.addAction(icon("dot", TEAL), "服务运行中")
+        self.menu.addAction(icon("server"), tr("打开主界面"), self.restore)
+        self.status = self.menu.addAction(icon("dot", TEAL), tr("服务运行中"))
         self.status.setEnabled(False)
-        self.menu.addAction(icon("settings"), "设置", self.settings)
+        self.menu.addAction(icon("settings"), tr("设置"), self.settings)
         self.menu.addSeparator()
-        self.menu.addAction(icon("power", RED), "退出程序", w.exit_app)
+        self.menu.addAction(icon("power", RED), tr("退出程序"), w.exit_app)
         self.setContextMenu(self.menu)
         self.menu.aboutToShow.connect(self.refresh)
         self.activated.connect(self.activate)
@@ -122,7 +124,9 @@ class Tray(QSystemTrayIcon):
         settings(self.w)
 
     def refresh(self):
-        text = f"服务运行中  ·  {sum(n.active for n in self.w.nodes)} 台在线"
+        text = tr("服务运行中  ·  {0} 台在线").format(
+            sum((n.active for n in self.w.nodes))
+        )
         self.status.setText(text)
         self.setToolTip("RemoteAnything  ·  " + text)
 

@@ -1,5 +1,7 @@
 """Controls and charts for user-selected processes."""
 
+from i18n import tr
+
 import time
 from PySide6.QtWidgets import (
     QComboBox,
@@ -55,8 +57,8 @@ def add_rule(w, n, mode, pattern):
     ):
         QMessageBox.warning(
             w,
-            "检查输入",
-            "请输入进程名、脚本名、正整数 PID 或以 / 或 ~/ 开头的工作目录。",
+            tr("检查输入"),
+            tr("请输入进程名、脚本名、正整数 PID 或以 / 或 ~/ 开头的工作目录。"),
         )
         return
     if mode == "pid":
@@ -64,7 +66,9 @@ def add_rule(w, n, mode, pattern):
     rule = [mode, pattern]
     if rule not in rules:
         if len(rules) >= 16:
-            QMessageBox.warning(w, "任务数量", "每台服务器最多同时监视 16 条规则。")
+            QMessageBox.warning(
+                w, tr("任务数量"), tr("每台服务器最多同时监视 16 条规则。")
+            )
             return
         rules.append(rule)
     n.history.selected = rules.index(rule)
@@ -79,19 +83,19 @@ class WatchPanel:
         self.rules = n.server.watches
         line(card)
         row = frame(card)
-        label(row, "进程存活监视", 15, INK, 650, 1)
-        label(row, "当前用户  ·  连续两次确认退出后提醒", 12, GRAY)
+        label(row, tr("进程存活监视"), 15, INK, 650, 1)
+        label(row, tr("当前用户  ·  连续两次确认退出后提醒"), 12, GRAY)
         row = frame(card)
         mode = QComboBox()
         for key, title in MODES.items():
-            mode.addItem(title, key)
+            mode.addItem(tr(title), key)
         row.addWidget(mode)
         value = QLineEdit()
-        value.setPlaceholderText("进程名、脚本名、PID 或远端工作目录")
+        value.setPlaceholderText(tr("进程名、脚本名、PID 或远端工作目录"))
         row.addWidget(value, 1)
         add = button(
             row,
-            "添加监视",
+            tr("添加监视"),
             lambda: add_rule(w, n, mode.currentData(), value.text()),
             "primary",
             "add",
@@ -99,7 +103,7 @@ class WatchPanel:
         value.returnPressed.connect(add.click)
         self.table = QTreeWidget()
         self.table.setHeaderLabels(
-            ["监视方式", "监视内容", "匹配数量", "运行状态", "操作"]
+            [tr("监视方式"), tr("监视内容"), tr("匹配数量"), tr("运行状态"), tr("操作")]
         )
         self.table.setRootIsDecorated(False)
         self.table.header().setStretchLastSection(False)
@@ -112,26 +116,26 @@ class WatchPanel:
         self.combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         for i, (key, pattern) in enumerate(self.rules):
             item = QTreeWidgetItem(
-                self.table, [MODES.get(key, key), pattern, "0", "等待匹配", ""]
+                self.table, [tr(MODES.get(key, key)), pattern, "0", tr("等待匹配"), ""]
             )
             item.setToolTip(1, pattern)
             cell = QWidget()
-            button(layout(cell), "移除", lambda i=i: self.remove(i), "link")
+            button(layout(cell), tr("移除"), lambda i=i: self.remove(i), "link")
             self.table.setItemWidget(item, 4, cell)
-            self.combo.addItem(f"{MODES.get(key, key)}  ·  {pattern}")
+            self.combo.addItem(f"{tr(MODES.get(key, key))}  ·  {pattern}")
         self.table.setVisible(bool(self.rules))
         self.table.setFixedHeight(34 + min(len(self.rules), 4) * 35)
         row = frame(card)
-        label(row, "监视对象", 13, GRAY)
+        label(row, tr("监视对象"), 13, GRAY)
         row.addWidget(self.combo, 1)
-        self.combo.setPlaceholderText("尚未添加任务")
+        self.combo.setPlaceholderText(tr("尚未添加任务"))
         self.combo.setEnabled(bool(self.rules))
         period = QComboBox()
         for t, text in [
-            (60, "1 分钟"),
-            (300, "5 分钟"),
-            (1800, "30 分钟"),
-            (3600, "1 小时"),
+            (60, tr("1 分钟")),
+            (300, tr("5 分钟")),
+            (1800, tr("30 分钟")),
+            (3600, tr("1 小时")),
         ]:
             period.addItem(text, t)
         period.setCurrentIndex(period.findData(self.h.seconds))
@@ -140,7 +144,7 @@ class WatchPanel:
         self.detail = label(card, "", 12, GRAY, wrap=True)
         self.charts = []
         charts = frame(card, gap=12)
-        for caption in ("GPU 显存占用", "CPU 内存占用（RSS）"):
+        for caption in (tr("GPU 显存占用"), tr("CPU 内存占用（RSS）")):
             side = frame(charts, "card", True, 10, 6, 1)
             head = frame(side)
             label(head, caption, 13, INK, 600, 1)
@@ -161,7 +165,7 @@ class WatchPanel:
         self.refresh()
 
     def remove(self, i):
-        if self.w.ask("移除此条监视规则和曲线？运行中的进程会保留。"):
+        if self.w.ask(tr("移除此条监视规则和曲线？运行中的进程会保留。")):
             self.rules.pop(i)
             change(self.w, self.n)
 
@@ -184,7 +188,7 @@ class WatchPanel:
         h = self.h
         host = self.n.host
         if not self.rules:
-            self.detail.setText("添加监视后显示曲线，也可双击上方 GPU 进程。")
+            self.detail.setText(tr("添加监视后显示曲线，也可双击上方 GPU 进程。"))
         for i, rule in enumerate(self.rules):
             item = self.table.topLevelItem(i)
             values = [v for k, v in host.tracked.items() if k[0] == i]
@@ -202,11 +206,11 @@ class WatchPanel:
                 else values[0]["status"]
             )
             item.setText(2, str(len(values)))
-            item.setText(3, state)
+            item.setText(3, tr(state))
             if i == h.selected:
                 self.table.setCurrentItem(item)
                 self.detail.setText(
-                    host.detail(i) if values or state == "等待匹配" else state
+                    host.detail(i) if values or state == "等待匹配" else tr(state)
                 )
         chosen = tuple(self.rules[h.selected]) if self.rules else None
         keys = sorted(k for k in h.lines if k[0] == chosen)

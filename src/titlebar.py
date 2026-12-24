@@ -1,5 +1,6 @@
 """A single menu and title row with system move and resize operations."""
 
+from i18n import tr
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QAbstractButton, QApplication, QMenuBar, QWidget
@@ -19,7 +20,7 @@ class CaptionButton(QAbstractButton):
 
     def describe(self, name):
         self.setAccessibleName(name)
-        self.setToolTip(name)
+        self.setToolTip(tr(name))
         self.update()
 
     def paintEvent(self, event):

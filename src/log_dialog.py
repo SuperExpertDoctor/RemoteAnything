@@ -1,5 +1,7 @@
 """Session log viewer with an editable capacity and a live usage summary."""
 
+from i18n import tr
+
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QComboBox, QDialog, QMessageBox, QPlainTextEdit, QSpinBox
 
@@ -13,21 +15,21 @@ class LogDialog(QDialog):
         self.store = parent.journals
         self.cursor = None
         self.setAttribute(Qt.WA_DeleteOnClose)
-        self.setWindowTitle("会话日志 · RemoteAnything")
+        self.setWindowTitle(tr("会话日志 · RemoteAnything"))
         self.resize(860, 530)
         self.setMinimumWidth(680)
         box = layout(self, True, 18, 12)
         head = frame(box)
-        label(head, "日志管理", 20, INK, 700)
+        label(head, tr("日志管理"), 20, INK, 700)
         self.source = QComboBox()
         self.source.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.source.setMinimumContentsLength(26)
         head.addWidget(self.source, 1)
         head.addStretch()
-        button(head, "清空日志", self.clear_log, "stop")
+        button(head, tr("清空日志"), self.clear_log, "stop")
         settings = frame(box, "card", True, (16, 12, 16, 12), 8)
         row = frame(settings)
-        label(row, "容量上限", 14, INK, 600)
+        label(row, tr("容量上限"), 14, INK, 600)
         self.limit = QSpinBox()
         self.limit.setButtonSymbols(QSpinBox.NoButtons)
         self.limit.setRange(MIN_KIB, MAX_KIB)
@@ -35,13 +37,15 @@ class LogDialog(QDialog):
         self.limit.setSuffix(" KiB")
         self.limit.setFixedWidth(108)
         row.addWidget(self.limit)
-        self.apply_button = button(row, "应用", self.apply_limit, "primary")
+        self.apply_button = button(row, tr("应用"), self.apply_limit, "primary")
         self.apply_button.setDefault(True)
         row.addStretch()
         self.usage = label(row, "", 13, BLUE, 600)
         label(
             settings,
-            f"每个连接的各项功能共用一份日志。容量可设为 {MIN_KIB}–{MAX_KIB} KiB，达到上限后保留最新记录。",
+            tr(
+                "每个连接的各项功能共用一份日志。容量可设为 {0}–{1} KiB，达到上限后保留最新记录。"
+            ).format(MIN_KIB, MAX_KIB),
             12,
             GRAY,
             wrap=True,
@@ -50,7 +54,7 @@ class LogDialog(QDialog):
         self.viewer.setReadOnly(True)
         self.viewer.setUndoRedoEnabled(False)
         self.viewer.setPlaceholderText(
-            "暂无会话日志。连接服务器后，运行信息会显示在这里。"
+            tr("暂无会话日志。连接服务器后，运行信息会显示在这里。")
         )
         box.addWidget(self.viewer, 1)
         foot = frame(box)
@@ -102,9 +106,9 @@ class LogDialog(QDialog):
     def refresh(self):
         issue = self.store.errors.get(self.key) or self.parent().log_error
         self.file_info.setText(
-            "暂未写入文件  ·  " + issue
+            tr("暂未写入文件  ·  ") + issue
             if issue
-            else f"logs/{self.key}.log  ·  最近 {MAX_RECORDS} 条"
+            else tr("logs/{0}.log  ·  最近 {1} 条").format(self.key, MAX_RECORDS)
         )
         self.file_info.setToolTip(issue or str(self.history.path))
         state = self.history.snapshot(self.cursor)
@@ -123,9 +127,11 @@ class LogDialog(QDialog):
         if follow:
             bar.setValue(bar.maximum())
         usage = f"{state.used} B" if state.used < KIB else f"{state.used / KIB:.1f} KiB"
-        self.usage.setText(f"已用 {usage}  /  {self.active_kib} KiB")
+        self.usage.setText(tr("已用 {0}  /  {1} KiB").format(usage, self.active_kib))
         self.count.setText(
-            f"显示 {state.count} 条    ·    本次自动移除 {state.dropped} 条"
+            tr("显示 {0} 条    ·    本次自动移除 {1} 条").format(
+                state.count, state.dropped
+            )
         )
 
     def apply_limit(self):
@@ -135,7 +141,9 @@ class LogDialog(QDialog):
             save_limit(self.path, value)
         except OSError as exc:
             QMessageBox.warning(
-                self, "设置未保存", f"请检查日志文件与目录权限。\n{exc}"
+                self,
+                tr("设置未保存"),
+                tr("请检查日志文件与目录权限。\n{0}").format(exc),
             )
             return
         self.refresh()
@@ -157,5 +165,5 @@ class LogDialog(QDialog):
             try:
                 self.history.clear()
             except OSError as exc:
-                QMessageBox.warning(self, "无法清空文件", str(exc))
+                QMessageBox.warning(self, tr("无法清空文件"), str(exc))
             self.refresh()

@@ -253,6 +253,39 @@ class PanelTests(unittest.TestCase):
         self.assertEqual(n.port_values[0], "6010")
         self.assertEqual(w.page, 2)
 
+    def test_language_switch_keeps_values_and_selection(self):
+        from i18n import change_language
+        from PySide6.QtWidgets import QPushButton
+
+        w, n = self.w, self.n
+        n.server.name = "训练机"
+        w.save()
+        w.manager.choose([n], True)
+        w.form.load_server(n)
+        w.form.password.setText("synthetic")
+        try:
+            change_language(w, "en")
+            self.assertEqual(w.form.auth.currentText(), "Password")
+            self.assertEqual(w.menuBar().actions()[0].text(), "Settings")
+            self.assertEqual(w.form.name.text(), "训练机")
+            self.assertEqual(w.form.password.text(), "synthetic")
+            self.assertEqual(w.manager.picked, {n})
+            self.assertIn(
+                "Connect to server",
+                [b.text() for b in w.form.findChildren(QPushButton)],
+            )
+            self.assertEqual(w.preferences.value("language"), "en")
+            w.activate(n, 2)
+            self.assertIn(
+                "Process monitor",
+                [b.text().strip() for b in w.findChildren(QPushButton)],
+            )
+        finally:
+            change_language(w, "zh")
+        self.assertEqual(w.menuBar().actions()[0].text(), "设置")
+        self.assertEqual(w.form.auth.currentText(), "密码登录")
+        self.assertEqual(w.page, 2)
+
     def test_single_instance_and_relaunch(self):
         name = "RA-test-" + Path(self.tmp.name).name
         main = Instance(name)

@@ -1,5 +1,7 @@
 """Bounded host measurements and independent process/idle alert state."""
 
+from i18n import tr
+
 import json
 import time
 from collections import deque
@@ -186,36 +188,44 @@ class Host:
                 continue
             if prev["miss"]:
                 ended.append(
-                    f"{prev['name']}  ·  PID {key[1]}  ·  {rules[key[0]][1]}  ·  {time.strftime('%H:%M:%S', time.localtime(now))}  ·  已监视 {int(now - prev['first'])} 秒"
+                    tr("{0}  ·  PID {1}  ·  {2}  ·  {3}  ·  已监视 {4} 秒").format(
+                        prev["name"],
+                        key[1],
+                        rules[key[0]][1],
+                        time.strftime("%H:%M:%S", time.localtime(now)),
+                        int(now - prev["first"]),
+                    )
                 )
             else:
-                next_items[key] = dict(prev, miss=1, status="核实中", motion=None)
+                next_items[key] = dict(prev, miss=1, status=tr("核实中"), motion=None)
         self.tracked = next_items
         return list(dict.fromkeys(ended))
 
     def summary(self):
-        speed = f"接收 ↓ {rate(self.speed[0])}     发送 ↑ {rate(self.speed[1])}"
+        speed = tr("接收 ↓ {0}     发送 ↑ {1}").format(
+            rate(self.speed[0]), rate(self.speed[1])
+        )
         disk = "    ".join(
             f"{d}   {avail / 2**30:.1f} / {total / 2**30:.1f} GiB"
             for d, avail, total, *_ in self.disks
         )
-        status = "SSH 在线"
+        status = tr("SSH 在线")
         if self.latency is not None:
             status += f"  ·  {self.latency:.0f} ms"
         return status, speed, disk or "—"
 
     def detail(self, i):
         items = [
-            f"PID {pid}   {v['name']}   ·   {v['status']}   {v['motion'] or ''}"
+            f"PID {pid}   {v['name']}   ·   {tr(v['status'])}   {v['motion'] or ''}"
             for (idx, pid, _), v in self.tracked.items()
             if idx == i
         ]
         if not self.complete:
-            return "采集不完整，已暂停退出判断"
+            return tr("采集不完整，已暂停退出判断")
         if not items:
-            return "等待匹配的进程"
+            return tr("等待匹配的进程")
         return "\n".join(items[:8]) + (
-            f"\n另有 {len(items) - 8} 条" if len(items) > 8 else ""
+            tr("\n另有 {0} 条").format(len(items) - 8) if len(items) > 8 else ""
         )
 
 
@@ -269,6 +279,8 @@ class Radar:
             )
             if self.streak[key] == 2:
                 ready.append(
-                    f"GPU {idx} · {d.row[1]} · 可用 {self.data(d.row)[1]:.1f} GiB"
+                    tr("GPU {0} · {1} · 可用 {2:.1f} GiB").format(
+                        idx, d.row[1], self.data(d.row)[1]
+                    )
                 )
         return ready

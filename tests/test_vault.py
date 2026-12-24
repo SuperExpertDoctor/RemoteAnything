@@ -131,6 +131,35 @@ class RememberTests(unittest.TestCase):
             self.w.node_event(self.n, "error", "authentication rejected")
         self.w.node_event(self.n, "offline", None)
 
+    def test_autofill_private_key_and_passphrase(self):
+        phrase = "test-passphrase"
+        key = (
+            ed25519.Ed25519PrivateKey.generate()
+            .private_bytes(
+                fmt.Encoding.PEM,
+                fmt.PrivateFormat.PKCS8,
+                fmt.BestAvailableEncryption(phrase.encode()),
+            )
+            .decode()
+        )
+        w, n = self.w, self.n
+        for auth in ("key", "inline"):
+            n.server = replace(
+                n.server,
+                auth=auth,
+                key="demo.key" if auth == "key" else "",
+                credential_id="",
+            )
+            self.login(phrase if auth == "key" else pasted_signer(key, phrase))
+            w.form.load_server(n)
+            self.assertEqual(w.form.phrase.text(), phrase)
+            self.assertNotIn(phrase, w.form.phrase.displayText())
+            self.assertEqual(w.form.key.text(), n.server.key)
+            self.assertEqual(w.form.inline_key.text(), key if auth == "inline" else "")
+            self.assertIsInstance(w.form.form_secret(), Stored)
+            w.form.host.setText("192.0.2.33")
+            self.assertFalse(w.form.phrase.text() or w.form.inline_key.text())
+
     def test_disabled_vault_neither_reads_nor_overwrites(self):
         w, n = self.w, self.n
         self.assertTrue(w.vault_enabled)
@@ -138,6 +167,7 @@ class RememberTests(unittest.TestCase):
         w.form.load_server(n)
         w.set_vault_enabled(False)
         self.assertFalse(w.form.saved_node())
+        self.assertFalse(w.form.password.text())
         with (
             patch.object(w.vault, "read") as read,
             patch.object(w.vault, "save") as save,
@@ -159,7 +189,8 @@ class RememberTests(unittest.TestCase):
         self.assertTrue(n.server.credential_id)
         self.assertNotIn("new-value", w.file.read_text(encoding="utf8"))
         w.form.load_server(n)
-        self.assertFalse(w.form.password.text())
+        self.assertEqual(w.form.password.text(), "new-value")
+        self.assertNotIn("new-value", w.form.password.displayText())
         self.assertIn("已记住", w.form.password.placeholderText())
         with patch("app.QInputDialog.getText", side_effect=AssertionError):
             self.assertEqual(w.form.form_secret().value, "new-value")

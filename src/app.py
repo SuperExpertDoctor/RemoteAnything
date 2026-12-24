@@ -1,5 +1,7 @@
 """RemoteAnything · GPU and TensorBoard monitoring."""
 
+from i18n import tr, init_fonts, select_language
+
 import os
 import queue
 import sys
@@ -149,8 +151,10 @@ class Node:
 class Window(QMainWindow):
     def __init__(self, data=DATA, legacy=LEGACY):
         super().__init__()
+        self.preferences = QSettings(str(data / "preferences.ini"), QSettings.IniFormat)
+        select_language(self.preferences.value("language", "zh"))
         self.tray = None
-        self.setWindowTitle("RemoteAnything  ·  SSH 工作区")
+        self.setWindowTitle(tr("RemoteAnything  ·  SSH 工作区"))
         self.normal_icon = QIcon(str(Path(__file__).with_name("app.ico")))
         self.pending_icon = connection_icon(self.normal_icon)
         self.is_connecting = False
@@ -186,7 +190,7 @@ class Window(QMainWindow):
             data.mkdir(exist_ok=True, parents=True)
             folder.mkdir(exist_ok=True, parents=True)
             if not self.log_lock.tryLock(0):
-                raise OSError("日志文件被占用或目录不可写")
+                raise OSError(tr("日志文件被占用或目录不可写"))
             self.logs = History(limit, folder / "session.log")
         except OSError as exc:
             self.log_error = str(exc)
@@ -214,9 +218,10 @@ class Window(QMainWindow):
                 data.mkdir(exist_ok=True, parents=True)
                 self.hosts.write_bytes((legacy / "known_hosts").read_bytes())
         except Exception as exc:
-            self.log("系统", str(exc))
-            QMessageBox.warning(self, "配置读取失败", f"{exc}\n请检查 {self.file}。")
-        self.preferences = QSettings(str(data / "preferences.ini"), QSettings.IniFormat)
+            self.log(tr("系统"), str(exc))
+            QMessageBox.warning(
+                self, tr("配置读取失败"), tr("{0}\n请检查 {1}。").format(exc, self.file)
+            )
         self.exit_requested = False
         self.shell()
         setup_menus(self)
@@ -249,10 +254,10 @@ class Window(QMainWindow):
         left.addSpacing(6)
         line(left)
         tools = frame(left, gap=4)
-        button(tools, "设置", lambda: settings(self), "link", "settings")
+        button(tools, tr("设置"), lambda: settings(self), "link", "settings")
         tools.addStretch()
         style = button(
-            tools, "主题", lambda: switch_theme(self, style), "link", "theme"
+            tools, tr("主题"), lambda: switch_theme(self, style), "link", "theme"
         )
         main = frame(row, vertical=True, gap=0, stretch=1)
         self.top = frame(main, "bar", pad=(26, 15, 24, 15), gap=10)
@@ -364,7 +369,7 @@ class Window(QMainWindow):
             n = active[0] if active else nodes[0]
         else:
             n = nodes[0]
-        self.hint.setText("切换标签页后，终端和传输任务继续运行。")
+        self.hint.setText(tr("切换标签页后，终端和传输任务继续运行。"))
         label(self.overview, n.server.name, 15, INK, 650)
         badge(self.overview, n.state, 1 if n.active else 0)
         label(
@@ -384,9 +389,13 @@ class Window(QMainWindow):
                     tool = ShellView(n.conn.transport)
                 else:
                     tool = Transfer(n.conn.transport)
-                self.log("终端" if self.page == 3 else "文件传输", "打开工作区", n)
+                self.log(
+                    tr("终端") if self.page == 3 else tr("文件传输"),
+                    tr("打开工作区"),
+                    n,
+                )
                 tool.report = (
-                    lambda text, section="终端" if self.page == 3 else "文件传输": (
+                    lambda text, section=tr("终端") if self.page == 3 else tr("文件传输"): (
                         self.log(section, text, n)
                     )
                 )
@@ -395,8 +404,8 @@ class Window(QMainWindow):
             self.workspaces.setCurrentWidget(n.tools[self.page])
         else:
             card = frame(self.stack, "card", True, 28, 12)
-            label(card, n.error or "请先连接服务器", 16, INK, 600, wrap=True)
-            button(card, "服务器管理", self.manage, "primary", "server")
+            label(card, n.error or tr("请先连接服务器"), 16, INK, 600, wrap=True)
+            button(card, tr("服务器管理"), self.manage, "primary", "server")
             self.stack.addStretch()
 
     def scroll_area(self, box, gap):
@@ -415,7 +424,7 @@ class Window(QMainWindow):
         try:
             save_profiles(self.file, [n.server for n in self.nodes if n.archived])
         except OSError as exc:
-            QMessageBox.warning(self, "无法保存配置", str(exc))
+            QMessageBox.warning(self, tr("无法保存配置"), str(exc))
         self.form.refresh_hint()
         self.gateway.sync()
         self.manager.sync()
@@ -505,12 +514,12 @@ class Window(QMainWindow):
         for i, (caption, glyph) in PAGES.items():
             button(
                 self.nav,
-                "   " + caption,
+                "   " + tr(caption),
                 lambda i=i: self.view(i),
                 "selected" if self.page == i else "nav",
                 glyph,
             )
-        title = "存档中心" if self.page == 5 else PAGES[self.page][0]
+        title = tr("存档中心") if self.page == 5 else tr(PAGES[self.page][0])
         label(self.top, title, 23, INK, 700)
         self.top.addStretch()
         nodes = self.visible()
@@ -529,27 +538,33 @@ class Window(QMainWindow):
         if self.page == 1:
             if any(n.active for n in nodes):
                 button(
-                    self.top, "端口检测", lambda: self.inspect_ports(nodes), "", "tasks"
+                    self.top,
+                    tr("端口检测"),
+                    lambda: self.inspect_ports(nodes),
+                    "",
+                    "tasks",
                 )
                 if any(n.jobs and n.active for n in nodes):
-                    button(self.top, "全部启动", self.start_all, "", "play")
-                button(self.top, "添加日志目录", self.add_task, "primary", "add")
-            self.hint.setText("任务就绪后，点击「在本地浏览器打开」查看 TensorBoard。")
+                    button(self.top, tr("全部启动"), self.start_all, "", "play")
+                button(self.top, tr("添加日志目录"), self.add_task, "primary", "add")
+            self.hint.setText(
+                tr("任务就绪后，点击「在本地浏览器打开」查看 TensorBoard。")
+            )
         elif self.page == 7:
             self.hint.setText(
-                "释放端口可能会结束对应进程。请先核对服务器、PID 和工作目录。"
+                tr("释放端口可能会结束对应进程。请先核对服务器、PID 和工作目录。")
             )
         elif self.page == 2:
-            button(self.top, "立即采集", self.refresh, "", "refresh").setEnabled(
+            button(self.top, tr("立即采集"), self.refresh, "", "refresh").setEnabled(
                 any(n.active for n in nodes)
             )
         else:
             windows = QComboBox()
             for value, caption in [
-                (60, "最近 1 分钟"),
-                (300, "最近 5 分钟"),
-                (900, "最近 15 分钟"),
-                (3600, "最近 1 小时"),
+                (60, tr("最近 1 分钟")),
+                (300, tr("最近 5 分钟")),
+                (900, tr("最近 15 分钟")),
+                (3600, tr("最近 1 小时")),
             ]:
                 windows.addItem(caption, value)
             windows.setCurrentIndex(windows.findData(self.seconds))
@@ -558,53 +573,59 @@ class Window(QMainWindow):
             )
             self.top.addWidget(windows)
             button(
-                self.top, "", self.refresh, "", "refresh", "立即采集资源和进程数据"
+                self.top, "", self.refresh, "", "refresh", tr("立即采集资源和进程数据")
             ).setEnabled(any(n.active for n in nodes))
             if nodes and any(not n.conn for n in nodes):
                 button(
                     self.top,
-                    "连接所选" if self.filter else "全部连接",
+                    tr("连接所选") if self.filter else tr("全部连接"),
                     self.connect_visible,
                     "primary",
                     "power",
                 )
             self.hint.setText(
-                "时间轴按本机时间显示  ·  PCHIP 保形插值  ·  悬停查看实测值"
+                tr("时间轴按本机时间显示  ·  PCHIP 保形插值  ·  悬停查看实测值")
             )
         label(
             self.overview,
-            self.filter.server.name if self.filter else "全部服务器",
+            self.filter.server.name if self.filter else tr("全部服务器"),
             14,
             INK,
             600,
             1,
         )
         online = sum(n.active for n in nodes)
-        label(self.overview, f"{online} / {len(nodes)} 台在线", 13, GRAY)
+        label(
+            self.overview, tr("{0} / {1} 台在线").format(online, len(nodes)), 13, GRAY
+        )
         label(self.overview, " · ", 13, GRAY)
         if self.page == 2:
             self.hint.setText(
-                "显存与 GPU 编号按顺序对应，内存为进程常驻内存 RSS。— 表示暂时无法读取。"
+                tr(
+                    "显存与 GPU 编号按顺序对应，内存为进程常驻内存 RSS。— 表示暂时无法读取。"
+                )
             )
             label(
                 self.overview,
-                f"{sum(len(n.processes) for n in nodes)} 个 GPU 进程",
+                tr("{0} 个 GPU 进程").format(sum((len(n.processes) for n in nodes))),
                 13,
                 GRAY,
             )
         elif self.page == 7:
-            label(self.overview, "端口与进程管理", 13, GRAY)
+            label(self.overview, tr("端口与进程管理"), 13, GRAY)
         elif self.page == 1:
             jobs = [j for n in nodes for j in n.jobs]
             label(
                 self.overview,
-                f"{sum(j.state == '运行中' for j in jobs)} / {len(jobs)} 个任务运行中",
+                tr("{0} / {1} 个任务运行中").format(
+                    sum((j.state == "运行中" for j in jobs)), len(jobs)
+                ),
                 13,
                 GRAY,
             )
         else:
             count = sum(len(n.devices) for n in nodes if n.active and not n.issue)
-            label(self.overview, f"{count} 张 GPU", 13, GRAY)
+            label(self.overview, tr("{0} 张 GPU").format(count), 13, GRAY)
         if not nodes:
             self.empty()
         for n in nodes:
@@ -626,11 +647,11 @@ class Window(QMainWindow):
         glyph = label(card, "")
         glyph.setPixmap(icon("server", BLUE, 50).pixmap(50, 50))
         glyph.setAlignment(Qt.AlignCenter)
-        title = label(card, "添加第一台训练服务器", 22, INK, 700)
+        title = label(card, tr("添加第一台训练服务器"), 22, INK, 700)
         title.setAlignment(Qt.AlignCenter)
         msg = label(
             card,
-            "连接 SSH 后即可查看服务器资源、打开终端、收发文件或添加训练目录。",
+            tr("连接 SSH 后即可查看服务器资源、打开终端、收发文件或添加训练目录。"),
             14,
             GRAY,
             wrap=True,
@@ -638,7 +659,7 @@ class Window(QMainWindow):
         msg.setAlignment(Qt.AlignCenter)
         row = frame(card)
         row.addStretch()
-        button(row, "添加服务器", lambda: self.home(True), "primary", "add")
+        button(row, tr("添加服务器"), lambda: self.home(True), "primary", "add")
         row.addStretch()
         card.addSpacing(45)
 
@@ -655,21 +676,28 @@ class Window(QMainWindow):
             .replace("&", "&&"),
             lambda: self.rename_server(n),
             "rename",
-            tip=s.name + " · 点击重命名",
+            tip=s.name + tr(" · 点击重命名"),
         )
         badge(header, n.state, 1 if n.active else 3 if n.error else 2 if n.conn else 0)
         label(header, f"{s.user}@{s.host}:{s.ssh}", 12, GRAY, 400, 1)
         if self.page == 1 and n.active:
-            button(header, "添加目录", lambda: self.edit_task(n), "link", "add")
+            button(header, tr("添加目录"), lambda: self.edit_task(n), "link", "add")
         else:
-            label(header, f"{s.interval} 秒采样", 12, GRAY)
+            label(header, tr("{0} 秒采样").format(s.interval), 12, GRAY)
         menu = button(
-            header, "", lambda: self.server_menu(n, menu), "icon", "more", "服务器管理"
+            header,
+            "",
+            lambda: self.server_menu(n, menu),
+            "icon",
+            "more",
+            tr("服务器管理"),
         )
         if not n.archived:
-            button(header, "保存配置", lambda: self.store_profile(n), "link", "save")
+            button(
+                header, tr("保存配置"), lambda: self.store_profile(n), "link", "save"
+            )
         if n.error:
-            label(card, n.error, 13, RED, wrap=True)
+            label(card, tr(n.error), 13, RED, wrap=True)
         if self.page == 0:
             monitoring(self, n, card)
         if self.page == 2:
@@ -681,13 +709,13 @@ class Window(QMainWindow):
         if self.page == 1:
             if not n.active:
                 line(card)
-                label(card, "请先连接 SSH，再管理 TensorBoard 任务。", 13, GRAY)
+                label(card, tr("请先连接 SSH，再管理 TensorBoard 任务。"), 13, GRAY)
                 return
             if not n.jobs:
                 line(card)
                 label(
                     card,
-                    "点击「添加目录」指定远端日志目录，或转发已有的 TensorBoard。",
+                    tr("点击「添加目录」指定远端日志目录，或转发已有的 TensorBoard。"),
                     13,
                     GRAY,
                     wrap=True,
@@ -702,11 +730,11 @@ class Window(QMainWindow):
         else:
             line(card)
             text = n.issue or (
-                "正在获取 GPU 数据…"
+                tr("正在获取 GPU 数据…")
                 if n.active
-                else "等待 SSH 连接…"
+                else tr("等待 SSH 连接…")
                 if n.conn
-                else "连接后显示 CPU、系统内存、GPU 利用率和显存。"
+                else tr("连接后显示 CPU、系统内存、GPU 利用率和显存。")
             )
             label(card, text, 13, RED if n.issue else GRAY, wrap=True)
 
@@ -717,7 +745,7 @@ class Window(QMainWindow):
         extra = label(row, "", 13, GRAY)
         charts = frame(card, gap=25)
         entries = []
-        for text, col in [("GPU 利用率", TEAL), ("显存占用", VIOLET)]:
+        for text, col in [(tr("GPU 利用率"), TEAL), (tr("显存占用"), VIOLET)]:
             side = frame(charts, vertical=True, gap=7, stretch=1)
             title = frame(side, gap=7)
             dot = label(title, "")
@@ -771,16 +799,16 @@ class Window(QMainWindow):
         if ready:
             button(
                 row,
-                "在本地浏览器打开",
+                tr("在本地浏览器打开"),
                 lambda: show_board(self, j),
                 "primary",
                 "open",
             )
-            button(row, "连接教程", lambda: show_guide(self, j), "link", "log")
+            button(row, tr("连接教程"), lambda: show_guide(self, j), "link", "log")
         active = j.worker or j in n.waiting
         go = button(
             row,
-            "停止" if active else "启动",
+            tr("停止") if active else tr("启动"),
             lambda: self.toggle_job(n, j),
             "stop" if active else "",
             "pause" if active else "play",
@@ -788,30 +816,40 @@ class Window(QMainWindow):
         )
         go.setDisabled(n.state == "断开中" or j.state == "停止中")
         menu = button(
-            row, "", lambda: self.board_menu(n, j, menu), "icon", "more", "管理监视任务"
+            row,
+            "",
+            lambda: self.board_menu(n, j, menu),
+            "icon",
+            "more",
+            tr("管理监视任务"),
         )
         cfg = j.worker.cfg if ready else b
         info = frame(card, vertical=True, gap=6)
         status = "在线" if ready and n.active else j.state if n.active else "离线"
         fields = [
-            ("TensorBoard 路径", b.env if b.mode == "launch" else "仅转发现有实例"),
             (
-                "端口映射",
-                f"{cfg.remote or '自动'}（远端） → {cfg.local or '自动'}（本地）",
+                tr("TensorBoard 路径"),
+                b.env if b.mode == "launch" else tr("仅转发现有实例"),
             ),
-            ("日志目录", b.logdir if b.mode == "launch" else "由远端实例管理"),
-            ("进程状态", status),
+            (
+                tr("端口映射"),
+                tr("{0}（远端） → {1}（本地）").format(
+                    cfg.remote or tr("自动"), cfg.local or tr("自动")
+                ),
+            ),
+            (tr("日志目录"), b.logdir if b.mode == "launch" else tr("由远端实例管理")),
+            (tr("进程状态"), tr(status)),
         ]
         for title, value in fields:
             detail = frame(info, gap=6)
             label(detail, title + "：", 13, GRAY, 500).setFixedWidth(138)
             field = label(
-                detail, value, 13, TEAL if value == "在线" else INK, 550, wrap=True
+                detail, value, 13, TEAL if value == tr("在线") else INK, 550, wrap=True
             )
             field.setTextInteractionFlags(Qt.TextSelectableByMouse)
             detail.setStretch(detail.count() - 1, 1)
         if j.error:
-            label(card, j.error, 13, RED, wrap=True)
+            label(card, tr(j.error), 13, RED, wrap=True)
 
     def tick(self):
         if self.closing:
@@ -852,8 +890,8 @@ class Window(QMainWindow):
         s = n.server
         name, accepted = QInputDialog.getText(
             self,
-            "重命名服务器",
-            f"服务器名称（清空后恢复 {s.default_name}）",
+            tr("重命名服务器"),
+            tr("服务器名称（清空后恢复 {0}）").format(s.default_name),
             QLineEdit.Normal,
             s.name,
         )
@@ -899,12 +937,12 @@ class Window(QMainWindow):
 
     def server_menu(self, n, btn):
         menu = QMenu(self)
-        rename = menu.addAction("重命名")
-        edit = menu.addAction("编辑服务器")
+        rename = menu.addAction(tr("重命名"))
+        edit = menu.addAction(tr("编辑服务器"))
         edit.setEnabled(not n.conn and not n.retry_at)
-        logs = menu.addAction("会话日志")
-        archive = menu.addAction("保存 SSH 存档") if not n.archived else None
-        remove = menu.addAction("移除服务器")
+        logs = menu.addAction(tr("会话日志"))
+        archive = menu.addAction(tr("保存 SSH 存档")) if not n.archived else None
+        remove = menu.addAction(tr("移除服务器"))
         remove.setEnabled(not n.conn and not n.retry_at)
         result = menu.exec(btn.mapToGlobal(btn.rect().bottomLeft()))
         if archive and result == archive:
@@ -919,7 +957,9 @@ class Window(QMainWindow):
             result == remove
             and not n.conn
             and self.ask(
-                f"从列表移除 {n.server.name}、已记住的凭据和监视配置？远端文件将保留。"
+                tr("从列表移除 {0}、已记住的凭据和监视配置？远端文件将保留。").format(
+                    n.server.name
+                )
             )
         ):
             if not self.erase_login(n):
@@ -932,14 +972,14 @@ class Window(QMainWindow):
 
     def board_menu(self, n, j, btn):
         menu = QMenu(self)
-        edit = menu.addAction("编辑任务")
-        modify = menu.addAction("修改端口")
+        edit = menu.addAction(tr("编辑任务"))
+        modify = menu.addAction(tr("修改端口"))
         modify.setEnabled(not j.worker or (j.state == "运行中" and not j.changing))
-        inspect = menu.addAction("端口检测")
-        copy = menu.addAction("复制本地地址")
+        inspect = menu.addAction(tr("端口检测"))
+        copy = menu.addAction(tr("复制本地地址"))
         copy.setEnabled(j.state == "运行中")
-        logs = menu.addAction("会话日志")
-        remove = menu.addAction("移除监视任务")
+        logs = menu.addAction(tr("会话日志"))
+        remove = menu.addAction(tr("移除监视任务"))
         for a in [edit, remove]:
             a.setEnabled(not j.worker and j not in n.waiting)
         result = menu.exec(btn.mapToGlobal(btn.rect().bottomLeft()))
@@ -957,7 +997,7 @@ class Window(QMainWindow):
         elif (
             result == remove
             and not j.worker
-            and self.ask(f"从列表移除 {j.board.name}？远端日志将保留。")
+            and self.ask(tr("从列表移除 {0}？远端日志将保留。").format(j.board.name))
         ):
             n.resume.discard(j)
             n.server.boards.remove(j.board)
@@ -973,7 +1013,7 @@ class Window(QMainWindow):
         if len(nodes) > 1:
             names = [p.server.display for p in nodes]
             choice, ok = QInputDialog.getItem(
-                self, "端口检测", "服务器", names, 0, False
+                self, tr("端口检测"), tr("服务器"), names, 0, False
             )
             if not ok:
                 return
@@ -987,7 +1027,7 @@ class Window(QMainWindow):
         if len(nodes) > 1:
             names = [n.server.display for n in nodes]
             chosen, ok = QInputDialog.getItem(
-                self, "添加日志目录", "选择服务器", names, 0, False
+                self, tr("添加日志目录"), tr("选择服务器"), names, 0, False
             )
             if not ok:
                 return
@@ -1015,18 +1055,20 @@ class Window(QMainWindow):
     def erase_login(self, n):
         try:
             self.vault.remove(n.server)
+            if self.form.filled and self.form.filled[0] is n:
+                self.form.clear_secrets()
         except VaultError:
             QMessageBox.warning(
                 self,
-                "无法删除凭据",
-                "请解锁系统密钥环或检查本地目录权限后重试。原存档已保留。",
+                tr("无法删除凭据"),
+                tr("请解锁系统密钥环或检查本地目录权限后重试。原存档已保留。"),
             )
             return False
         return True
 
     def forget_login(self, n):
         if self.ask(
-            f"忘记 {n.server.name} 的登录凭据？当前会话和连接设置将保留。"
+            tr("忘记 {0} 的登录凭据？当前会话和连接设置将保留。").format(n.server.name)
         ) and self.erase_login(n):
             self.save()
 
@@ -1035,6 +1077,8 @@ class Window(QMainWindow):
         return self.preferences.value("vaultEnabled", True, type=bool)
 
     def set_vault_enabled(self, enabled):
+        if not enabled and self.form.filled:
+            self.form.clear_secrets()
         self.preferences.setValue("vaultEnabled", enabled)
         self.preferences.sync()
         self.form.refresh_hint()
@@ -1054,8 +1098,8 @@ class Window(QMainWindow):
             n.skip_vault = True
             QMessageBox.warning(
                 self,
-                "未能记住凭据",
-                "SSH 已连接。本次凭据未保存，请检查本地目录权限或解锁系统密钥环。",
+                tr("未能记住凭据"),
+                tr("SSH 已连接。本次凭据未保存，请检查本地目录权限或解锁系统密钥环。"),
             )
 
     def edit_task(self, n, j=None, ports_only=False):
@@ -1086,7 +1130,7 @@ class Window(QMainWindow):
                 j.changing = b
                 j.worker.rebind = n.server.config(b)
             elif self.ask(
-                "修改远端启动端口或切换服务模式需要停止此任务后重新启动，确定继续？"
+                tr("修改远端启动端口或切换服务模式需要停止此任务后重新启动，确定继续？")
             ):
                 n.server.boards[n.jobs.index(j)] = j.board = b
                 j.restart = True
@@ -1131,8 +1175,8 @@ class Window(QMainWindow):
             except VaultError:
                 QMessageBox.warning(
                     self,
-                    "无法读取登录凭据",
-                    "请检查系统账户或密钥环。可手动登录，成功后将更新凭据。",
+                    tr("无法读取登录凭据"),
+                    tr("请检查系统账户或密钥环。可手动登录，成功后将更新凭据。"),
                 )
         if n.server.auth == "inline":
             return PasteKeyDialog.request(self, n.server)
@@ -1146,9 +1190,9 @@ class Window(QMainWindow):
                 return ""
             except ValueError:
                 pass
-        prompt = "SSH 登录密码" if n.server.auth == "password" else "私钥口令"
+        prompt = tr("SSH 登录密码") if n.server.auth == "password" else tr("私钥口令")
         secret, ok = QInputDialog.getText(
-            self, "连接 " + n.server.display, prompt, QLineEdit.Password
+            self, tr("连接 ") + n.server.display, prompt, QLineEdit.Password
         )
         return secret if ok else None
 
@@ -1165,7 +1209,7 @@ class Window(QMainWindow):
             if (
                 not confirmed
                 and any(getattr(t, "busy", False) for t in n.tools.values())
-                and not self.ask("正在传输文件，确定取消传输并断开连接？")
+                and not self.ask(tr("正在传输文件，确定取消传输并断开连接？"))
             ):
                 return
             self.release_tools(n)
@@ -1231,7 +1275,7 @@ class Window(QMainWindow):
 
             conn = Connection(n.server, self.hosts, emit, confirm)
             n.conn = conn
-            self.log(n.server.name, "正在连接 SSH", n)
+            self.log(n.server.name, tr("正在连接 SSH"), n)
             # Avoid retaining an extra copy in the worker arguments.
             pending = [secret]
             del secret
@@ -1278,7 +1322,7 @@ class Window(QMainWindow):
                 reserved_remote=tuple(remote),
             )
             j.worker = n.conn.start(cfg, emit)
-            self.log(n.server.name + " / " + j.board.name, "启动监视任务", n)
+            self.log(n.server.name + " / " + j.board.name, tr("启动监视任务"), n)
         except RuntimeError as exc:
             n.resume.discard(j)
             j.state = "失败"
@@ -1328,7 +1372,9 @@ class Window(QMainWindow):
         if kind == "trust":
             event, host, typ, fp = v
             event.trusted = not n.conn.stop.is_set() and self.ask(
-                f"首次连接 {name}\n{host}  ·  {typ}\n\n{fp}\n\n请与管理员核实主机指纹。确认一致并信任此服务器？"
+                tr(
+                    "首次连接 {0}\n{1}  ·  {2}\n\n{3}\n\n请与管理员核实主机指纹。确认一致并信任此服务器？"
+                ).format(name, host, typ, fp)
             )
             event.set()
             return
@@ -1367,7 +1413,9 @@ class Window(QMainWindow):
                 n.retry_at = time.monotonic() + delay
                 n.state = "重连中"
                 n.error = (
-                    f"SSH 已断开，{delay} 秒后进行第 {n.failures} / {len(RETRY_DELAYS)} 次重连。"
+                    tr("SSH 已断开，{0} 秒后进行第 {1} / {2} 次重连。").format(
+                        delay, n.failures, len(RETRY_DELAYS)
+                    )
                     + n.error[:160]
                 )
                 for j in n.resume:
@@ -1376,15 +1424,15 @@ class Window(QMainWindow):
             else:
                 if lost:
                     message = (
-                        f"连续 {n.failures} 次重连失败"
+                        tr("连续 {0} 次重连失败").format(n.failures)
                         if n.failures >= len(RETRY_DELAYS)
-                        else "认证或配置异常，已停止重连"
+                        else tr("认证或配置异常，已停止重连")
                     )
                     alert(
                         self, n.server.display + "  ·  " + message, [n.error[:200]], n
                     )
                 self.forget_session(n)
-                self.log(name, "SSH 已断开", n)
+                self.log(name, tr("SSH 已断开"), n)
         elif kind == "error":
             n.error = v
             self.log(name, v, n)
@@ -1392,7 +1440,7 @@ class Window(QMainWindow):
             return
         elif kind == "connected":
             n.state = "在线"
-            self.log(name, "SSH 已连接", n)
+            self.log(name, tr("SSH 已连接"), n)
             first_login = not n.recover
             n.recover = True
             n.failures = 0
@@ -1421,7 +1469,7 @@ class Window(QMainWindow):
                     )
                 n.history.sample(n.host, n.server.watches, rows, t, error)
             if ended:
-                alert(self, name + "  ·  进程已退出", ended, n)
+                alert(self, name + tr("  ·  进程已退出"), ended, n)
             refresh_host(self, n)
             changed = not n.cpu.samples or error != n.proc_error
             n.cpu.add(t, cpu)
@@ -1448,14 +1496,14 @@ class Window(QMainWindow):
             n.host.network.append((time.time(), None, None))
             n.host.speed = (None, None)
             n.host.disks = []
-            n.proc_error = v or "无法读取 CPU 和进程数据。"
-            self.log("进程监视", n.proc_error, n)
+            n.proc_error = v or tr("无法读取 CPU 和进程数据。")
+            self.log(tr("进程监视"), n.proc_error, n)
         elif kind == "gpu_error":
             if not n.issue:
                 self.log(name, v, n)
                 n.devices.clear()
                 self.radar.sample(n)
-                n.issue = "GPU 数据暂不可用，稍后将重试。" + v[:180]
+                n.issue = tr("GPU 数据暂不可用，稍后将重试。") + v[:180]
             else:
                 return
         elif kind == "gpu":
@@ -1473,7 +1521,7 @@ class Window(QMainWindow):
                 d.add(t, row)
                 devices[idx] = d
             n.devices = devices
-            alert(self, name + "  ·  GPU 空闲", self.radar.sample(n), n)
+            alert(self, name + tr("  ·  GPU 空闲"), self.radar.sample(n), n)
             if not changed:
                 return
         self.dirty = True
@@ -1507,7 +1555,7 @@ class Window(QMainWindow):
             j.worker = None
             j.changing = None
             j.state = "失败" if j.error else "已停止"
-            self.log(name, "任务已结束", n)
+            self.log(name, tr("任务已结束"), n)
             if j.restart and n.active and not self.closing:
                 j.restart = False
                 self.start_job(n, j)
@@ -1522,13 +1570,18 @@ class Window(QMainWindow):
         elif kind == "choose":
             choices, event = v
             port, ok = QInputDialog.getItem(
-                self, "已有 TensorBoard 实例", name, [str(p) for p in choices], 0, False
+                self,
+                tr("已有 TensorBoard 实例"),
+                name,
+                [str(p) for p in choices],
+                0,
+                False,
             )
             event.choice = int(port) if ok else None
             event.set()
         elif kind == "rebind_failed":
             j.changing = None
-            QMessageBox.warning(self, "原端口映射已保留", v)
+            QMessageBox.warning(self, tr("原端口映射已保留"), v)
         elif kind == "error":
             j.error = v
             self.log(name, v, n)
@@ -1544,7 +1597,7 @@ class Window(QMainWindow):
             if n.archived:
                 self.save()
             j.instructions = guide(j.worker.cfg)
-            self.log(name, "已就绪  " + v, n)
+            self.log(name, tr("已就绪  ") + v, n)
         self.dirty = True
 
     def restore_window(self):
@@ -1585,12 +1638,12 @@ class Window(QMainWindow):
                     getattr(t, "busy", False)
                     for n in self.nodes
                     for t in n.tools.values()
-                ) and not self.ask("仍在传输文件，确定取消传输并退出？"):
+                ) and not self.ask(tr("仍在传输文件，确定取消传输并退出？")):
                     return
                 self.closing = True
                 self.cutoff = time.monotonic() + 9
                 self.centralWidget().setEnabled(False)
-                self.setWindowTitle("RemoteAnything  ·  正在断开所有会话…")
+                self.setWindowTitle(tr("RemoteAnything  ·  正在断开所有会话…"))
                 for n in self.nodes:
                     self.forget_session(n)
                     self.release_tools(n)
@@ -1615,6 +1668,7 @@ def application():
     identify_app()
     QApplication.setAttribute(Qt.AA_ShareOpenGLContexts)
     app = QApplication(sys.argv)
+    init_fonts()
     app.setApplicationName("RemoteAnything")
     app.setWindowIcon(QIcon(str(Path(__file__).with_name("app.ico"))))
     app.setStyle("Fusion")

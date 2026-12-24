@@ -1,5 +1,7 @@
 """Two-pane SSH file manager. Remote operations never run on the GUI thread."""
 
+from i18n import tr
+
 import os
 import posixpath
 import queue
@@ -87,22 +89,22 @@ class Pane(QFrame):
         self.dead = threading.Event()
         box = layout(self, True, 12, 8)
         head = frame(box, gap=3)
-        label(head, "远端目录" if self.remote else "本地电脑", 15, INK, 650, 1)
+        label(head, tr("远端目录") if self.remote else tr("本地电脑"), 15, INK, 650, 1)
         if not self.remote:
-            button(head, "", self.choose_folder, "icon", "folder", "选择磁盘或目录")
-        button(head, "", self.up, "icon", "up", "上一级")
+            button(head, "", self.choose_folder, "icon", "folder", tr("选择磁盘或目录"))
+        button(head, "", self.up, "icon", "up", tr("上一级"))
         if not compact:
-            button(head, "", self.mkdir, "icon", "add", "新建文件夹")
-        button(head, "", self.refresh, "icon", "refresh", "刷新")
+            button(head, "", self.mkdir, "icon", "add", tr("新建文件夹"))
+        button(head, "", self.refresh, "icon", "refresh", tr("刷新"))
         self.address = QLineEdit()
-        self.address.setPlaceholderText("输入路径后回车")
+        self.address.setPlaceholderText(tr("输入路径后回车"))
         self.address.returnPressed.connect(lambda: self.load(self.address.text()))
         box.addWidget(self.address)
         self.tree = QTreeWidget()
         self.tree.setRootIsDecorated(False)
         self.tree.setAlternatingRowColors(True)
         self.tree.setSelectionMode(QAbstractItemView.ExtendedSelection)
-        self.tree.setHeaderLabels(["名称", "大小", "修改时间"])
+        self.tree.setHeaderLabels([tr("名称"), tr("大小"), tr("修改时间")])
         self.tree.header().setSectionResizeMode(0, QHeaderView.Stretch)
         self.tree.header().setStretchLastSection(False)
         self.tree.setColumnWidth(1, 83)
@@ -110,7 +112,7 @@ class Pane(QFrame):
         self.tree.itemDoubleClicked.connect(self.enter)
         self.tree.itemSelectionChanged.connect(self.summary)
         box.addWidget(self.tree, 1)
-        self.status = label(box, "正在读取…", 12, GRAY, wrap=True)
+        self.status = label(box, tr("正在读取…"), 12, GRAY, wrap=True)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.poll)
         self.timer.start(100)
@@ -156,7 +158,7 @@ class Pane(QFrame):
                 self.publish((seq, children(c, path), None))
             except Exception as exc:
                 self.publish(
-                    (seq, None, str(exc) or "无法读取目录，请检查 SFTP 权限。")
+                    (seq, None, str(exc) or tr("无法读取目录，请检查 SFTP 权限。"))
                 )
             finally:
                 if c:
@@ -180,12 +182,12 @@ class Pane(QFrame):
         if self.remote and path == "~":
             path = "."
         if self.jobs.full():
-            self.status.setText("目录请求较多，请稍后刷新")
+            self.status.setText(tr("目录请求较多，请稍后刷新"))
             return
         self.seq += 1
         self.tree.clear()
         self.tree.setEnabled(False)
-        self.status.setText("读取中…")
+        self.status.setText(tr("读取中…"))
         self.jobs.put((self.seq, path, newdir))
 
     def poll(self):
@@ -219,7 +221,11 @@ class Pane(QFrame):
                 except (OSError, OverflowError, ValueError):
                     date = "—"
                 item = QTreeWidgetItem(
-                    [name, "链接" if link else "—" if isdir else fmt_size(size), date]
+                    [
+                        name,
+                        tr("链接") if link else "—" if isdir else fmt_size(size),
+                        date,
+                    ]
                 )
                 item.setIcon(0, folder if isdir else file)
                 item.setData(0, Qt.UserRole, isdir or link)
@@ -230,11 +236,13 @@ class Pane(QFrame):
 
     def summary(self):
         self.status.setText(
-            f"{self.tree.topLevelItemCount()} 项    ·    已选 {len(self.tree.selectedItems())} 项"
+            tr("{0} 项    ·    已选 {1} 项").format(
+                self.tree.topLevelItemCount(), len(self.tree.selectedItems())
+            )
         )
 
     def choose_folder(self):
-        path = QFileDialog.getExistingDirectory(self, "选择本地目录", self.path)
+        path = QFileDialog.getExistingDirectory(self, tr("选择本地目录"), self.path)
         if path:
             self.load(path)
 
@@ -254,12 +262,12 @@ class Pane(QFrame):
     def mkdir(self):
         if not self.path:
             return
-        text, ok = QInputDialog.getText(self, "新建文件夹", "文件夹名称")
+        text, ok = QInputDialog.getText(self, tr("新建文件夹"), tr("文件夹名称"))
         if ok:
             try:
                 self.load(self.path, safe_name(text.strip()))
             except ValueError as exc:
-                QMessageBox.warning(self, "名称无效", str(exc))
+                QMessageBox.warning(self, tr("名称无效"), str(exc))
 
 
 class Transfer(QFrame):
@@ -286,10 +294,10 @@ class Transfer(QFrame):
         col = layout(mid, True, gap=14)
         col.addStretch()
         self.send = button(
-            col, "", lambda: self.choose(True), "icon", "right", "上传至远端", BLUE
+            col, "", lambda: self.choose(True), "icon", "right", tr("上传至远端"), BLUE
         )
         self.receive = button(
-            col, "", lambda: self.choose(False), "icon", "left", "下载到本地", BLUE
+            col, "", lambda: self.choose(False), "icon", "left", tr("下载到本地"), BLUE
         )
         for arrow in (self.send, self.receive):
             arrow.setAccessibleName(arrow.toolTip())
@@ -305,17 +313,17 @@ class Transfer(QFrame):
         box.addWidget(split, 1)
         bottom = frame(box, "card", True, 14, 8)
         row = frame(bottom)
-        self.direction = label(row, "选择文件和传输方向", 13, INK, 600, 1, True)
-        self.start_btn = button(row, "开始传输", self.start, "primary", "play")
-        self.pause_btn = button(row, "暂停传输", self.pause)
-        self.current = label(bottom, "等待传输", 12, GRAY, wrap=True)
+        self.direction = label(row, tr("选择文件和传输方向"), 13, INK, 600, 1, True)
+        self.start_btn = button(row, tr("开始传输"), self.start, "primary", "play")
+        self.pause_btn = button(row, tr("暂停传输"), self.pause)
+        self.current = label(bottom, tr("等待传输"), 12, GRAY, wrap=True)
         self.progress = QProgressBar()
         self.progress.setRange(0, 1000)
         self.progress.setTextVisible(False)
         self.progress.setFixedHeight(8)
         self.progress.setValue(0)
         bottom.addWidget(self.progress)
-        self.status = label(bottom, "0 / 0 个文件   ·   0 B/s", 12, GRAY, wrap=True)
+        self.status = label(bottom, tr("0 / 0 个文件   ·   0 B/s"), 12, GRAY, wrap=True)
         self.stats = None
         for pane in (self.local, self.remote):
             pane.tree.itemSelectionChanged.connect(self.controls)
@@ -329,7 +337,7 @@ class Transfer(QFrame):
         self.upload = upload
         self.failed = False
         self.direction.setText(
-            "本地电脑  →  远端服务器" if upload else "远端服务器  →  本地电脑"
+            tr("本地电脑  →  远端服务器") if upload else tr("远端服务器  →  本地电脑")
         )
         for arrow, selected, glyph in [
             (self.send, upload, "right"),
@@ -349,9 +357,11 @@ class Transfer(QFrame):
             and bool(src.tree.selectedItems())
             and all(p.path and p.tree.isEnabled() for p in (self.local, self.remote))
         )
-        self.start_btn.setText("重新传输" if self.failed else "开始传输")
+        self.start_btn.setText(tr("重新传输") if self.failed else tr("开始传输"))
         self.pause_btn.setEnabled(self.busy)
-        self.pause_btn.setText("继续传输" if self.paused.is_set() else "暂停传输")
+        self.pause_btn.setText(
+            tr("继续传输") if self.paused.is_set() else tr("暂停传输")
+        )
 
     def pause(self):
         if self.busy:
@@ -373,9 +383,9 @@ class Transfer(QFrame):
         self.failed = False
         self.stats = None
         self.controls()
-        self.report(self.direction.text() + f"  {len(names)} 项")
-        self.current.setText(f"正在准备 {len(names)} 项")
-        self.status.setText("正在计算文件大小…")
+        self.report(self.direction.text() + tr("  {0} 项").format(len(names)))
+        self.current.setText(tr("正在准备 {0} 项").format(len(names)))
+        self.status.setText(tr("正在计算文件大小…"))
         self.progress.setValue(0)
         background(self.transfer, self.upload, src.path, dst.path, names)
 
@@ -393,24 +403,26 @@ class Transfer(QFrame):
         from PySide6.QtWidgets import QCheckBox
 
         box = QMessageBox(self)
-        box.setWindowTitle("文件已存在")
+        box.setWindowTitle(tr("文件已存在"))
         box.setTextFormat(Qt.PlainText)
-        box.setText(f"目标文件已存在，是否覆盖？\n{target}")
+        box.setText(tr("目标文件已存在，是否覆盖？\n{0}").format(target))
 
         def describe(attr):
             return f"{fmt_size(attr.st_size)}   ·   " + time.strftime(
                 "%Y-%m-%d %H:%M:%S", time.localtime(attr.st_mtime or 0)
             )
 
-        box.setInformativeText(f"源文件      {describe(a)}\n目标文件   {describe(b)}")
-        all_files = QCheckBox("对后续所有同名文件执行相同操作")
+        box.setInformativeText(
+            tr("源文件      {0}\n目标文件   {1}").format(describe(a), describe(b))
+        )
+        all_files = QCheckBox(tr("对后续所有同名文件执行相同操作"))
         box.setCheckBox(all_files)
         actions = {}
         for title, choice in [
-            ("覆盖", "overwrite"),
-            ("保留两者", "both"),
-            ("跳过", "skip"),
-            ("取消传输", "cancel"),
+            (tr("覆盖"), "overwrite"),
+            (tr("保留两者"), "both"),
+            (tr("跳过"), "skip"),
+            (tr("取消传输"), "cancel"),
         ]:
             actions[
                 box.addButton(
@@ -444,13 +456,15 @@ class Transfer(QFrame):
                     pause=self.paused,
                     resolve=self.resolve,
                 )
-            self.messages.put(("done", f"已传输 {n} 个文件", None))
+            self.messages.put(("done", tr("已传输 {0} 个文件").format(n), None))
         except Exception as exc:
-            self.messages.put(("error", str(exc)[:340] or "传输失败", None))
+            self.messages.put(("error", str(exc)[:340] or tr("传输失败"), None))
 
     def display(self):
         if not self.stats:
-            self.status.setText("已暂停" if self.paused.is_set() else "正在准备…")
+            self.status.setText(
+                tr("已暂停") if self.paused.is_set() else tr("正在准备…")
+            )
             return
         done, total, (name, count, number, skip, speed, written) = self.stats
         pct = done / total if total else 1
@@ -458,11 +472,26 @@ class Transfer(QFrame):
         self.current.setText(name)
         if self.paused.is_set():
             speed = 0
-            eta = "已暂停"
+            eta = tr("已暂停")
         else:
-            eta = f"剩余约 {int((total - done) / speed)} 秒" if speed else "完成"
+            eta = (
+                tr("剩余约 {0} 秒").format(int((total - done) / speed))
+                if speed
+                else tr("完成")
+            )
         self.status.setText(
-            f"{pct:.1%}    ·    {count} / {number} 个文件    ·    跳过 {skip}    ·    {fmt_size(written)} / {fmt_size(total)}    ·    {fmt_size(speed)}/s    ·    {eta}"
+            tr(
+                "{0:.1%}    ·    {1} / {2} 个文件    ·    跳过 {3}    ·    {4} / {5}    ·    {6}/s    ·    {7}"
+            ).format(
+                pct,
+                count,
+                number,
+                skip,
+                fmt_size(written),
+                fmt_size(total),
+                fmt_size(speed),
+                eta,
+            )
         )
 
     def poll(self):
@@ -480,7 +509,7 @@ class Transfer(QFrame):
                 self.current.setText(value)
                 self.report(value)
                 if self.failed:
-                    self.status.setText("传输已停止，已完成的文件会保留")
+                    self.status.setText(tr("传输已停止，已完成的文件会保留"))
                 else:
                     (self.remote if self.upload else self.local).refresh()
                 self.controls()

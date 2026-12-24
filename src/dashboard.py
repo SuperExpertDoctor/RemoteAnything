@@ -1,5 +1,7 @@
 """Connection entry, theme switching and live resource cards."""
 
+from i18n import tr
+
 import ipaddress
 import time
 from pathlib import Path
@@ -160,10 +162,10 @@ def switch_theme(w, btn):
     menu = QMenu(w)
     modes = ["云白", "深夜", "薄荷"]
     for title in modes:
-        menu.addAction(title)
+        menu.addAction(tr(title)).setData(title)
     action = menu.exec(btn.mapToGlobal(btn.rect().bottomLeft()))
     if action:
-        set_theme(w, action.text())
+        set_theme(w, action.data())
     menu.deleteLater()
 
 
@@ -204,15 +206,17 @@ class EntryForm(ServerEditor):
         self.w = w
         self.setWindowFlags(Qt.Widget)
         self.setObjectName("embedded")
-        self.box.itemAt(0).widget().setText("连接服务器")
-        self.box.itemAt(1).widget().setText("输入 SSH 信息。已连接的服务器会直接打开。")
+        self.box.itemAt(0).widget().setText(tr("连接服务器"))
+        self.box.itemAt(1).widget().setText(
+            tr("输入 SSH 信息。已连接的服务器会直接打开。")
+        )
         self.auto.hide()
         self.box.setSpacing(10)
         self.form.setVerticalSpacing(8)
         self.box.insertStretch(self.box.count() - 2, 1)
         action = self.box.itemAt(self.box.count() - 1).layout()
-        action.itemAt(1).widget().setText("清空")
-        action.itemAt(2).widget().setText("连接服务器")
+        action.itemAt(1).widget().setText(tr("清空"))
+        action.itemAt(2).widget().setText(tr("连接服务器"))
         self.setMinimumWidth(440)
         self.model = QStringListModel(self)
         self.suggestions = {}
@@ -273,6 +277,7 @@ class EntryForm(ServerEditor):
         self.key.setText(s.key)
         self.auth.setCurrentIndex(max(0, self.auth.findData(s.auth)))
         self.interval.setValue(s.interval)
+        self.fill_secrets(n)
 
     def clear_fields(self):
         self.clear_secrets()
@@ -310,7 +315,7 @@ class EntryForm(ServerEditor):
                 if (
                     same.archived
                     and same.server != s
-                    and not self.w.ask("是否更新这台服务器的 SSH 存档？")
+                    and not self.w.ask(tr("是否更新这台服务器的 SSH 存档？"))
                 ):
                     return
                 if not self.w.replace_server(same, s):
@@ -320,13 +325,17 @@ class EntryForm(ServerEditor):
                 node = self.w.new_node(s)
                 choice = QMessageBox.question(
                     self,
-                    "保存 SSH 存档",
+                    tr("保存 SSH 存档"),
                     (
-                        f"是否保存 {s.display} 的连接配置，并在登录成功后记住密码或私钥凭据？"
+                        tr(
+                            "是否保存 {0} 的连接配置，并在登录成功后记住密码或私钥凭据？"
+                        ).format(s.display)
                         if self.w.vault_enabled
-                        else f"是否保存 {s.display} 的连接配置？密码库已关闭，不保存密码和私钥。"
+                        else tr(
+                            "是否保存 {0} 的连接配置？密码库已关闭，不保存密码和私钥。"
+                        ).format(s.display)
                     )
-                    + "\n选择「否」仅本次使用。",
+                    + tr("\n选择「否」仅本次使用。"),
                     QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel,
                     QMessageBox.Yes,
                 )
@@ -340,17 +349,17 @@ class EntryForm(ServerEditor):
         except InterruptedError:
             return
         except ValueError as exc:
-            QMessageBox.warning(self, "检查连接信息", str(exc))
+            QMessageBox.warning(self, tr("检查连接信息"), str(exc))
 
 
 def cpu_card(w, n, box):
     line(box)
     row = frame(box)
     badge(row, "CPU", 2)
-    label(row, f"{n.cpu.cores} 个逻辑核心", 14, INK, 600, 1)
+    label(row, tr("{0} 个逻辑核心").format(n.cpu.cores), 14, INK, 600, 1)
     charts = frame(box, gap=24)
     parts = []
-    for title, col in [("CPU 利用率", TEAL), ("系统内存", VIOLET)]:
+    for title, col in [(tr("CPU 利用率"), TEAL), (tr("系统内存"), VIOLET)]:
         side = frame(charts, vertical=True, stretch=1)
         top = frame(side)
         label(top, title, 13, GRAY, 600)
@@ -393,14 +402,14 @@ class ProcessTable(QTreeWidget):
     def __init__(self, box):
         super().__init__()
         row = frame(box)
-        label(row, "GPU 进程", 15, INK, 650)
+        label(row, tr("GPU 进程"), 15, INK, 650)
         row.addStretch()
         self.when = label(row, "", 12, GRAY, 500)
         self.setRootIsDecorated(False)
         self.setUniformRowHeights(True)
         self.setAlternatingRowColors(True)
         self.setHeaderLabels(
-            ["PID", "进程名", "GPU 使用", "显存占用", "内存使用 (RSS)"]
+            ["PID", tr("进程名"), tr("GPU 使用"), tr("显存占用"), tr("内存使用 (RSS)")]
         )
         self.setTextElideMode(Qt.ElideMiddle)
         self.setSelectionMode(QAbstractItemView.ExtendedSelection)
@@ -415,7 +424,7 @@ class ProcessTable(QTreeWidget):
 
     def refresh(self, processes, stamp):
         self.when.setText(
-            "最近采样  " + time.strftime("%H:%M:%S", time.localtime(stamp))
+            tr("最近采样  ") + time.strftime("%H:%M:%S", time.localtime(stamp))
             if stamp
             else ""
         )
@@ -443,11 +452,16 @@ def monitoring(w, n, card):
             label(card, n.proc_error, 13, GRAY, wrap=True)
         return
     if not n.active:
-        label(card, "连接后显示 GPU 进程及其内存曲线。", 13, GRAY)
+        label(card, tr("连接后显示 GPU 进程及其内存曲线。"), 13, GRAY)
     elif n.proc_error:
         label(card, n.proc_error, 13, GRAY, wrap=True)
     elif not n.processes:
-        label(card, "暂无 GPU 进程。" if n.cpu.samples else "正在采集进程…", 13, GRAY)
+        label(
+            card,
+            tr("暂无 GPU 进程。") if n.cpu.samples else tr("正在采集进程…"),
+            13,
+            GRAY,
+        )
     else:
         line(card)
         table = ProcessTable(card)

@@ -1,5 +1,7 @@
 """A per-connection SSH PTY. The only page receiving a WebChannel is the bundled terminal."""
 
+from i18n import tr
+
 import codecs
 import queue
 import shlex
@@ -113,12 +115,12 @@ class ShellView(QFrame):
         split.addWidget(self.web)
         split.setSizes([280, 710])
         row = frame(box, "card", pad=(10, 7, 10, 7))
-        self.info = label(row, "正在打开终端…", 12, GRAY, stretch=1)
-        button(row, "复制选区", lambda: self.bridge.copyRequest.emit())
-        button(row, "粘贴", self.paste)
-        button(row, "清屏", lambda: self.bridge.clearScreen.emit())
-        button(row, "切到左侧目录", self.change_dir)
-        self.restart = button(row, "重开", self.restart_shell)
+        self.info = label(row, tr("正在打开终端…"), 12, GRAY, stretch=1)
+        button(row, tr("复制选区"), lambda: self.bridge.copyRequest.emit())
+        button(row, tr("粘贴"), self.paste)
+        button(row, tr("清屏"), lambda: self.bridge.clearScreen.emit())
+        button(row, tr("切到左侧目录"), self.change_dir)
+        self.restart = button(row, tr("重开"), self.restart_shell)
         self.restart.setEnabled(False)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.poll)
@@ -153,7 +155,7 @@ class ShellView(QFrame):
                 and self.outgoing.qsize() > 4
             )
         ):
-            self.info.setText("终端输入积压或内容太大，本次输入未发送")
+            self.info.setText(tr("终端输入积压或内容太大，本次输入未发送"))
             return
         self.outgoing.put_nowait(data)
 
@@ -162,7 +164,7 @@ class ShellView(QFrame):
         if not text:
             return
         if len(text) > 1024 * 1024:
-            QMessageBox.warning(self, "内容太长", "请使用文件传输。")
+            QMessageBox.warning(self, tr("内容太长"), tr("请使用文件传输。"))
             return
         if any(c in text for c in "\n\r\x1b"):
             if (
@@ -231,10 +233,10 @@ class ShellView(QFrame):
                 break
             if text is None:
                 self.running = False
-                self.info.setText("终端已退出")
-                self.report("终端会话已结束")
+                self.info.setText(tr("终端已退出"))
+                self.report(tr("终端会话已结束"))
                 self.restart.setEnabled(True)
-                parts.append("\r\n[终端已退出]\r\n")
+                parts.append(tr("\r\n[终端已退出]\r\n"))
             else:
                 parts.append(text)
         if parts:

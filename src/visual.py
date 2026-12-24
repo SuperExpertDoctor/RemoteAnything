@@ -1,5 +1,7 @@
 """Qt controls and plots. No web view or external font dependencies."""
 
+from i18n import tr
+
 import time
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt
@@ -191,7 +193,7 @@ def badge(box, text, code=0):
         (BLUE, "#EAF0FF"),
         (RED, "#FDEBED"),
     ][code]
-    w = label(box, text)
+    w = label(box, tr(text))
     w.setStyleSheet(
         f"color:{color};font-size:12px;font-weight:600;background:{bg};border-radius:6px;padding:4px 9px"
     )
@@ -281,7 +283,7 @@ class Plot(QWidget):
         def tick(x):
             if self.scalar:
                 return f"{x:.0f}"
-            return time.strftime("%H:%M:%S", time.localtime(max(0,x)))
+            return time.strftime("%H:%M:%S", time.localtime(max(0, x)))
 
         for i in range(3):
             y = top + (bottom - top) * i / 2
@@ -312,7 +314,7 @@ class Plot(QWidget):
         )
         if self.traces == []:
             p.setPen(QColor(tone(GRAY)))
-            p.drawText(self.rect(), Qt.AlignCenter, "暂无监视数据")
+            p.drawText(self.rect(), Qt.AlignCenter, tr("暂无监视数据"))
         for tag, ink, group in groups:
             color = QColor(tone(ink))
             grad = QLinearGradient(0, top, 0, bottom)

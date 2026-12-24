@@ -1,5 +1,7 @@
 """Browser-style tabs. SSH workers belong to nodes, not to the visible panel."""
 
+from i18n import tr
+
 from dataclasses import dataclass, field
 
 from PySide6.QtCore import QSignalBlocker, Qt
@@ -32,11 +34,11 @@ class SessionTabs(QTabBar):
         row = frame(outer, "bar", pad=(12, 5, 12, 5), gap=7)
         self.manager = button(
             row,
-            " 服务器管理",
+            tr(" 服务器管理"),
             window.manage,
             "manager",
             "server",
-            "返回服务器管理",
+            tr("返回服务器管理"),
             BLUE,
         )
         self.manager.setCheckable(True)
@@ -48,7 +50,7 @@ class SessionTabs(QTabBar):
         self.press = None
         self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
         row.addWidget(self)
-        button(row, "", window.new_connection, "icon", "add", "新建 SSH 连接")
+        button(row, "", window.new_connection, "icon", "add", tr("新建 SSH 连接"))
         row.addStretch()
         self.currentChanged.connect(self.changed)
         self.tabBarClicked.connect(self.clicked)
@@ -125,7 +127,7 @@ class SessionTabs(QTabBar):
             close.setObjectName("tabClose")
             close.setFixedSize(24, 24)
             close.setText("×")
-            close.setToolTip("关闭标签页，SSH 保持连接")
+            close.setToolTip(tr("关闭标签页，SSH 保持连接"))
             close.clicked.connect(lambda: self.close_tab(self.index(key)))
             self.setTabButton(index, QTabBar.RightSide, holder)
             self.describe(index, key)
@@ -134,14 +136,18 @@ class SessionTabs(QTabBar):
     def describe(self, i, key):
         if key in ("fleet", "records"):
             text, glyph = (
-                ("全部监视", "all") if key == "fleet" else ("存档管理", "archive")
+                (tr("全部监视"), "all")
+                if key == "fleet"
+                else (tr("存档管理"), "archive")
             )
             self.setTabText(i, text)
             self.setTabIcon(i, icon(glyph, BLUE))
             return
         s = key.server
         self.setTabText(i, s.name.replace("&", "&&"))
-        self.setTabToolTip(i, f"{s.display}  ·  {key.state}  ·  点击当前标签重命名")
+        self.setTabToolTip(
+            i, tr("{0}  ·  {1}  ·  点击当前标签重命名").format(s.display, tr(key.state))
+        )
         self.setTabIcon(i, icon("dot", state_color(key), 15))
 
     def sync(self):
