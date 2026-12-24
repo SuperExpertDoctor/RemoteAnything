@@ -131,8 +131,8 @@ class WorkspaceTests(unittest.TestCase):
         self.assertNotIn("password", self.w.file.read_text(encoding="utf8"))
         for field, part in [
             (self.form.host, "pu.l"),
-            (self.form.name, "训练"),
-            (self.form.user, "LIC"),
+            (self.form.name, "训练主机"),
+            (self.form.user, "LICE"),
         ]:
             c = field.completer()
             c.setCompletionPrefix(part)
@@ -159,14 +159,17 @@ class WorkspaceTests(unittest.TestCase):
         self.w.show()
         for field, part in [
             (self.form.name, "pu.l"),
-            (self.form.host, "PU"),
-            (self.form.user, "lic"),
+            (self.form.host, "PU.L"),
+            (self.form.user, "lice"),
         ]:
             self.form.clear_fields()
             field.setFocus()
             QTest.qWait(60)
-            QTest.keyClicks(field, part)
+            QTest.mouseClick(field, Qt.LeftButton)
+            QTest.keyClicks(field, part[:3])
             popup = field.completer().popup()
+            self.assertFalse(popup.isVisible())
+            QTest.keyClicks(field, part[3:])
             self.assertTrue(popup.isVisible())
             self.assertEqual(popup.model().rowCount(), 1)
             QTest.keyClick(popup, Qt.Key_Down)

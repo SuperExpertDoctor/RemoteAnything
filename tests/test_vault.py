@@ -131,6 +131,25 @@ class RememberTests(unittest.TestCase):
             self.w.node_event(self.n, "error", "authentication rejected")
         self.w.node_event(self.n, "offline", None)
 
+    def test_disabled_vault_neither_reads_nor_overwrites(self):
+        w, n = self.w, self.n
+        self.assertTrue(w.vault_enabled)
+        self.login("saved")
+        w.form.load_server(n)
+        w.set_vault_enabled(False)
+        self.assertFalse(w.form.saved_node())
+        with (
+            patch.object(w.vault, "read") as read,
+            patch.object(w.vault, "save") as save,
+        ):
+            with patch("app.QInputDialog.getText", return_value=("manual", True)):
+                self.assertEqual(w.credentials(n), "manual")
+            self.login("replacement")
+            read.assert_not_called()
+            save.assert_not_called()
+        w.set_vault_enabled(True)
+        self.assertEqual(w.credentials(n).value, "saved")
+
     def test_only_after_success_then_reload_and_forget(self):
         w, n = self.w, self.n
         self.login("wrong", False)

@@ -35,7 +35,8 @@ from dashboard import (
     switch_theme,
     theme,
 )
-from desktop import Tray, data_root
+from desktop import Tray, data_root, connection_icon
+from instance import Instance
 from dialogs import BoardEditor, PasteKeyDialog, ServerEditor
 from files import Transfer
 from tasks.task_panel import task_panel, port_dialog
@@ -114,7 +115,7 @@ class Node:
     def __init__(self, server):
         self.server = server
         self.task_page = 0
-        self.port_values = ['', '']
+        self.port_values = ["", ""]
         self.history = ProcessHistory()
         self.archived = True
         self.jobs = [Job(b) for b in server.boards]
@@ -150,7 +151,10 @@ class Window(QMainWindow):
         super().__init__()
         self.tray = None
         self.setWindowTitle("RemoteAnything  ·  SSH 工作区")
-        self.setWindowIcon(QIcon(str(Path(__file__).with_name("app.ico"))))
+        self.normal_icon = QIcon(str(Path(__file__).with_name("app.ico")))
+        self.pending_icon = connection_icon(self.normal_icon)
+        self.is_connecting = False
+        self.setWindowIcon(self.normal_icon)
         screen = QApplication.primaryScreen().availableGeometry()
         self.resize(min(1260, screen.width() - 30), min(845, screen.height() - 58))
         self.setMinimumSize(860, 580)
@@ -461,10 +465,24 @@ class Window(QMainWindow):
     def visible(self):
         return [self.filter] if self.filter else self.nodes
 
+    def update_connection_icon(self):
+        pending = any(n.state in ("连接中", "重连中") for n in self.nodes)
+        if pending == self.is_connecting:
+            return
+        self.is_connecting = pending
+        image = self.pending_icon if pending else self.normal_icon
+        self.setWindowIcon(image)
+        self.brand_icon.setPixmap(image.pixmap(22, 22))
+        if self.tray:
+            self.tray.setIcon(image)
+        if not pending:
+            set_native_icon(self)
+
     def render(self, keep=True):
         if self.closing:
             return
         self.dirty = False
+        self.update_connection_icon()
         if self.tray:
             self.tray.refresh()
         self.tabs.sync()
@@ -518,7 +536,9 @@ class Window(QMainWindow):
                 button(self.top, "添加日志目录", self.add_task, "primary", "add")
             self.hint.setText("任务就绪后，点击「在本地浏览器打开」查看 TensorBoard。")
         elif self.page == 7:
-            self.hint.setText("释放端口可能会结束对应进程。请先核对服务器、PID 和工作目录。")
+            self.hint.setText(
+                "释放端口可能会结束对应进程。请先核对服务器、PID 和工作目录。"
+            )
         elif self.page == 2:
             button(self.top, "立即采集", self.refresh, "", "refresh").setEnabled(
                 any(n.active for n in nodes)
@@ -1010,7 +1030,18 @@ class Window(QMainWindow):
         ) and self.erase_login(n):
             self.save()
 
+    @property
+    def vault_enabled(self):
+        return self.preferences.value("vaultEnabled", True, type=bool)
+
+    def set_vault_enabled(self, enabled):
+        self.preferences.setValue("vaultEnabled", enabled)
+        self.preferences.sync()
+        self.form.refresh_hint()
+
     def remember_login(self, n):
+        if not self.vault_enabled:
+            return
         if not n.archived or n.secret is None or n.server.auth == "agent":
             return
         if n.server.auth == "key" and not n.secret:
@@ -1087,7 +1118,12 @@ class Window(QMainWindow):
         )
 
     def credentials(self, n):
-        if n.archived and n.server.credential_id and not n.skip_vault:
+        if (
+            self.vault_enabled
+            and n.archived
+            and n.server.credential_id
+            and not n.skip_vault
+        ):
             try:
                 stored = self.vault.read(n.server)
                 if stored is not None:
@@ -1279,8 +1315,13 @@ class Window(QMainWindow):
             if not any(n.conn for n in self.nodes) or time.monotonic() > self.cutoff:
                 self.timer.stop()
                 self.close()
-        elif self.dirty and (not self.tray or self.isVisible()):
-            self.render()
+        elif self.dirty:
+            if self.tray and not self.isVisible():
+                self.update_connection_icon()
+                self.tray.refresh()
+                self.dirty = False
+            else:
+                self.render()
 
     def node_event(self, n, kind, v):
         name = n.server.display
@@ -1506,6 +1547,16 @@ class Window(QMainWindow):
             self.log(name, "已就绪  " + v, n)
         self.dirty = True
 
+    def restore_window(self):
+        if self.closing:
+            return
+        if not self.isVisible() or self.isMinimized():
+            self.showMaximized() if self.isMaximized() else self.showNormal()
+            self.render()
+        target = QApplication.activeModalWidget() or self
+        target.raise_()
+        target.activateWindow()
+
     def exit_app(self):
         self.exit_requested = True
         self.close()
@@ -1584,6 +1635,14 @@ def application():
 
 if __name__ == "__main__":
     qapp = application()
+    try:
+        instance = Instance()
+        if not instance.start():
+            sys.exit(0)
+    except OSError as exc:
+        QMessageBox.warning(None, "RemoteAnything", str(exc))
+        sys.exit(1)
+    qapp.aboutToQuit.connect(instance.close)
     window = Window()
     set_native_icon(window)
     if Tray.isSystemTrayAvailable():
@@ -1591,4 +1650,5 @@ if __name__ == "__main__":
         qapp.setQuitOnLastWindowClosed(False)
     if not window.tray or "--tray" not in sys.argv:
         window.show()
+    instance.ready(window.restore_window)
     sys.exit(qapp.exec())

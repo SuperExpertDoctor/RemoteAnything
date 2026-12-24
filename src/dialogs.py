@@ -161,6 +161,8 @@ class ServerEditor(Editor):
         self.refresh_hint()
 
     def saved_node(self):
+        if not self.owner.vault_enabled:
+            return None
         mode = self.auth.currentData()
         fields = (
             self.host.text().strip(),

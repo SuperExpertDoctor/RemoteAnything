@@ -192,6 +192,12 @@ def identity(server):
     return endpoint(server.host, server.ssh), server.user
 
 
+class ProfileCompleter(QCompleter):
+    def splitPath(self, text):
+        # QLineEdit asks for completions on every edit, including backspace.
+        return [text.strip() if len(text.strip()) > 3 else "\uffff"]
+
+
 class EntryForm(ServerEditor):
     def __init__(self, w):
         super().__init__(w, [])
@@ -210,15 +216,30 @@ class EntryForm(ServerEditor):
         self.setMinimumWidth(440)
         self.model = QStringListModel(self)
         self.suggestions = {}
-        for field in (self.host, self.name, self.user):
-            completer = QCompleter(self.model, field)
+        self.paths = QStringListModel(self)
+        for field in (self.host, self.name, self.user, self.key, self.ssh.lineEdit()):
+            completer = ProfileCompleter(
+                self.paths if field is self.key else self.model, field
+            )
+            completer.setMaxVisibleItems(7)
             completer.setCaseSensitivity(Qt.CaseInsensitive)
             completer.setFilterMode(Qt.MatchContains)
             completer.setCompletionMode(QCompleter.PopupCompletion)
-            field.setCompleter(completer)
+            if field is self.ssh.lineEdit():
+                # A spin box accepts only numeric text. Keep the display label
+                # out of its editor and apply the selected profile ourselves.
+                self.port_matches = completer
+                completer.setWidget(field)
+                field.textEdited.connect(self.suggest_port)
+            else:
+                field.setCompleter(completer)
             # QLineEdit inserts the display string during activation. Apply the
             # individual values after that insertion, including after refocus.
             completer.activated[str].connect(self.fill_profile, Qt.QueuedConnection)
+
+    def suggest_port(self, text):
+        self.port_matches.setCompletionPrefix(text)
+        self.port_matches.complete()
 
     def suggest(self):
         self.suggestions = {
@@ -228,9 +249,16 @@ class EntryForm(ServerEditor):
         }
         if list(self.suggestions) != self.model.stringList():
             self.model.setStringList(list(self.suggestions))
+        self.key_suggestions = {
+            f"{title}    ·    {n.server.key}": n
+            for title, n in self.suggestions.items()
+            if n.server.auth == "key" and n.server.key
+        }
+        if list(self.key_suggestions) != self.paths.stringList():
+            self.paths.setStringList(list(self.key_suggestions))
 
     def fill_profile(self, title):
-        n = self.suggestions.get(title)
+        n = self.suggestions.get(title) or self.key_suggestions.get(title)
         if n is None:
             return
         self.load_server(n)
@@ -293,7 +321,12 @@ class EntryForm(ServerEditor):
                 choice = QMessageBox.question(
                     self,
                     "保存 SSH 存档",
-                    f"是否保存 {s.display} 的连接配置，并在登录成功后记住密码或私钥凭据？\n选择「否」仅本次使用。",
+                    (
+                        f"是否保存 {s.display} 的连接配置，并在登录成功后记住密码或私钥凭据？"
+                        if self.w.vault_enabled
+                        else f"是否保存 {s.display} 的连接配置？密码库已关闭，不保存密码和私钥。"
+                    )
+                    + "\n选择「否」仅本次使用。",
                     QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel,
                     QMessageBox.Yes,
                 )

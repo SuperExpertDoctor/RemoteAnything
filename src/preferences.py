@@ -15,7 +15,7 @@ from desktop import autorun
 from titlebar import TitleBar
 from visual import GRAY, INK, button, frame, label, layout, line
 
-VERSION = "1.1.0"
+VERSION = "1.1.1"
 MODES = {
     "ask": "每次询问",
     "tray": "最小化到系统托盘",
@@ -97,6 +97,11 @@ def settings(w):
         lambda *_: w.preferences.setValue("close", mode.currentData())
     )
     row.addWidget(mode)
+    vault = QCheckBox("允许密码库保存并自动使用 SSH 密码、私钥和口令")
+    vault.setChecked(w.vault_enabled)
+    vault.toggled.connect(w.set_vault_enabled)
+    box.addWidget(vault)
+    label(box, "关闭后保留已有凭据。可在存档管理中单独忘记。", 12, GRAY)
     startup = QCheckBox("开机自动启动并最小化到系统托盘")
     startup.setEnabled(bool(getattr(sys, "frozen", False)))
     if startup.isEnabled():
@@ -153,7 +158,7 @@ def setup_menus(w):
     brand.setAttribute(Qt.WA_TransparentForMouseEvents)
     brand.setObjectName("applicationBrand")
     strip = layout(brand, pad=(14, 0, 14, 0), gap=7)
-    logo = label(strip, "")
+    w.brand_icon = logo = label(strip, "")
     logo.setPixmap(w.windowIcon().pixmap(22, 22))
     label(strip, "RemoteAnything", 14, INK, 700)
     brand.setMinimumHeight(28)

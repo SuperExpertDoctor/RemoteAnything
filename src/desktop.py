@@ -4,7 +4,8 @@ import os
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QSettings
+from PySide6.QtCore import QSettings, Qt
+from PySide6.QtGui import QIcon, QColor, QPainter, QPen
 from PySide6.QtWidgets import QMenu, QSystemTrayIcon
 from visual import icon, RED, TEAL
 
@@ -70,6 +71,26 @@ def autorun(enable=None):
     return matches
 
 
+def connection_icon(base):
+    image = QIcon()
+    for size in (16, 22, 24, 32, 48, 64, 128, 256):
+        pix = base.pixmap(size, size)
+        if pix.isNull():
+            continue
+        with QPainter(pix) as painter:
+            painter.setRenderHint(QPainter.Antialiasing)
+            painter.setPen(QPen(Qt.white, max(1, size / 24)))
+            painter.setBrush(QColor("#EF334E"))
+            painter.drawEllipse(
+                round(size * 0.60),
+                round(size * 0.60),
+                round(size * 0.35),
+                round(size * 0.35),
+            )
+        image.addPixmap(pix)
+    return image
+
+
 class Tray(QSystemTrayIcon):
     def __init__(self, w):
         super().__init__(w.windowIcon(), w)
@@ -106,13 +127,7 @@ class Tray(QSystemTrayIcon):
         self.setToolTip("RemoteAnything  ·  " + text)
 
     def restore(self):
-        w = self.w
-        if w.closing:
-            return
-        w.showMaximized() if w.isMaximized() else w.showNormal()
-        w.raise_()
-        w.activateWindow()
-        w.render()
+        self.w.restore_window()
 
     def park(self):
         if not self.isSystemTrayAvailable():
