@@ -254,6 +254,31 @@ class WorkspaceTests(unittest.TestCase):
         self.app.processEvents()
         return nodes
 
+    def test_management_only_connect_disconnect(self):
+        from PySide6.QtWidgets import QPushButton
+
+        w = self.w
+        a, b, c = self.sample_nodes()
+        a.conn = Mock()
+        a.state = "在线"
+        c.state = "重连中"
+        c.retry_at = time.monotonic() + 60
+        w.manage()
+        self.app.processEvents()
+        for n in (a, b, c):
+            row = w.manager.rows[n][0]
+            buttons = w.manager.table.itemWidget(row, 5).findChildren(QPushButton)
+            self.assertEqual([btn.text() for btn in buttons], ["连接", "断开"])
+            self.assertTrue(all(btn.isVisible() for btn in buttons))
+            self.assertEqual(buttons[1].isEnabled(), n is not b)
+        w.manager.rows[a][1].click()
+        self.assertIs(w.filter, a)
+        w.connect_node.assert_not_called()
+        w.manage()
+        w.manager.disconnects[c].click()
+        self.assertFalse(c.retry_at)
+        self.assertFalse(w.manager.disconnects[c].isEnabled())
+
     def test_multi_select_and_credential_cancel(self):
         a, b, c = self.sample_nodes()
         w = self.w

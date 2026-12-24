@@ -43,6 +43,12 @@ PAGES = [
     ("文件传输助手", "files"),
 ]
 EXTRA_CSS = """
+QPushButton#connect,QPushButton#disconnect {min-height:26px;padding:0 8px;font-size:13px;border-radius:6px;}
+QPushButton#connect:enabled {color:#304EC4;background:#EDF2FF;border-color:#D9E0EC;}
+QPushButton#connect:hover {background:#DFE8FF;}
+QPushButton#disconnect:enabled {color:#AE3540;}
+QPushButton#disconnect:hover {border-color:#BB3D49;}
+QPushButton#disconnect:disabled {background:#F0F3F8;color:#8B9BB2;border-color:#E1E6EF;}
 QPushButton#rename {text-align:left;background:transparent;border:none;font-size:14px;font-weight:650;min-height:23px;padding:0 3px;}
 QPushButton#rename:hover {color:#304EC4;background:#E9EFFF;}
 QToolButton#tabClose {border:0;background:transparent;color:#607490;font-size:17px;border-radius:6px;}

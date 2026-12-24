@@ -443,7 +443,7 @@ class Manager(QWidget):
         self.table.setAlternatingRowColors(True)
         head = self.table.header()
         head.setStretchLastSection(False)
-        for col, width in enumerate([0, 0, 84, 118, 0, 215]):
+        for col, width in enumerate([0, 0, 84, 118, 0, 168]):
             head.setSectionResizeMode(
                 col, QHeaderView.Interactive if width else QHeaderView.Stretch
             )
@@ -515,13 +515,10 @@ class Manager(QWidget):
             item.setToolTip(4, s.name + " · 点击重命名")
             item.setIcon(4, icon("edit", GRAY, 14))
             tools = QWidget()
-            box = layout(tools, gap=0)
-            action = button(box, "连接", lambda n=n: self.w.enter(n), "link", "right")
+            box = layout(tools, pad=(3, 1, 3, 1), gap=6)
+            action = button(box, "连接", lambda n=n: self.w.enter(n), "connect")
 
-            stop = button(
-                box, "断开", lambda n=n: self.w.toggle(n), "stop", "power", color=RED
-            )
-            menu_button(self.w, box, n)
+            stop = button(box, "断开", lambda n=n: self.w.toggle(n), "disconnect")
             self.table.setItemWidget(item, 5, tools)
             self.rows[n] = (item, action)
             self.disconnects[n] = stop
@@ -546,7 +543,13 @@ class Manager(QWidget):
             self.empty.setVisible(not self.order)
             self.hint.setVisible(bool(self.order))
             self.empty.setText("暂无服务器\n\n点击「新建连接」添加 SSH 服务器")
-        status = (visual.DARK, tuple((n.state, bool(n.error)) for n in self.order))
+        status = (
+            visual.DARK,
+            tuple(
+                (n.state, bool(n.error), bool(n.conn), bool(n.retry_at))
+                for n in self.order
+            ),
+        )
         if self.status_signature == status:
             return
         self.status_signature = status
@@ -558,17 +561,18 @@ class Manager(QWidget):
                 item.setText(3, n.state)
                 item.setIcon(3, icon("dot", state_color(n), 14))
                 item.setForeground(3, QColor(visual.tone(state_color(n))))
-                action.setText("进入" if n.conn or n.retry_at else "连接")
                 action.setEnabled(n.state != "断开中")
+                action.setToolTip(
+                    "切回已有工作区" if n.conn or n.retry_at else "连接服务器"
+                )
                 stop = self.disconnects[n]
-                stop.setVisible(bool(n.conn or n.retry_at))
-                stop.setEnabled(n.state != "断开中")
-                stop.setText(
+                stop.setEnabled(bool(n.conn or n.retry_at) and n.state != "断开中")
+                stop.setToolTip(
                     "停止重连"
                     if n.retry_at
-                    else "取消"
+                    else "取消本次连接"
                     if n.state == "连接中"
-                    else "断开"
+                    else "断开 SSH 连接"
                 )
                 self.map.caption(self.map.leaves[n])
         self.map.update()
