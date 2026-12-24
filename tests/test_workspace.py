@@ -685,32 +685,46 @@ class WorkspaceTests(unittest.TestCase):
         self.assertTrue(a_path.read_bytes().endswith(b"1599\n"))
         self.assertIn(b"beta", b_path.read_bytes())
 
-    def test_close_minimize_remember_and_cancel(self):
+    def test_close_tray_remember_and_cancel(self):
         from PySide6.QtCore import QTimer
+        from PySide6.QtWidgets import QCheckBox, QPushButton
 
         w = self.w
         w.show()
+        choices = []
 
         def click(text):
             def handle():
                 dlg = QApplication.activeModalWidget()
-                dlg.checkBox().setChecked(True)
-                next(b for b in dlg.buttons() if b.text() == text).click()
+                dlg.findChild(QCheckBox).setChecked(True)
+                buttons = {b.text(): b for b in dlg.findChildren(QPushButton)}
+                choices.append(set(buttons))
+                if text in buttons:
+                    buttons[text].click()
+                else:
+                    dlg.reject()
 
             QTimer.singleShot(20, handle)
 
-        click("取消")
+        w.preferences.setValue("close", "minimize")
+        click(None)
         self.assertFalse(w.close())
         self.assertTrue(w.isVisible())
-        self.assertEqual(w.preferences.value("close", "ask"), "ask")
-        click("最小化")
-        self.assertFalse(w.close())
-        self.assertTrue(w.isMinimized())
-        self.assertTrue(w.timer.isActive())
-        self.assertEqual(w.preferences.value("close"), "minimize")
-        w.showNormal()
-        self.assertFalse(w.close())
-        w.showNormal()
+        self.assertEqual(choices, [{"最小化到系统托盘", "直接退出"}])
+        w.tray = Mock()
+        w.tray.park.side_effect = w.hide
+        try:
+            click("最小化到系统托盘")
+            self.assertFalse(w.close())
+            self.assertFalse(w.isVisible())
+            self.assertTrue(w.timer.isActive())
+            self.assertEqual(w.preferences.value("close"), "tray")
+            w.show()
+            self.assertFalse(w.close())
+            self.assertEqual(w.tray.park.call_count, 2)
+        finally:
+            w.tray = None
+        w.show()
         w.preferences.setValue("close", "ask")
         click("直接退出")
         self.assertTrue(w.close())

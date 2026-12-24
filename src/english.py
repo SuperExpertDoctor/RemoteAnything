@@ -1,6 +1,7 @@
 """English translations of interface text. User data is never translated."""
 
 MESSAGES = {
+    "最小化到系统托盘会保留 SSH 连接和监视任务。直接退出会断开所有连接。": "Minimizing to the system tray keeps SSH sessions and monitors running. Quitting disconnects all sessions.",
     "已停止": "Stopped",
     "未连接": "Offline",
     "启动中": "Starting",

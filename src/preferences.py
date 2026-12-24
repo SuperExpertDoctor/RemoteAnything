@@ -17,11 +17,10 @@ from desktop import autorun
 from titlebar import TitleBar
 from visual import GRAY, INK, button, frame, label, layout, line
 
-VERSION = "1.2.0"
+VERSION = "1.2.1"
 MODES = {
     "ask": "每次询问",
     "tray": "最小化到系统托盘",
-    "minimize": "最小化到任务栏",
     "exit": "直接退出",
 }
 
@@ -51,31 +50,31 @@ def split_layout(w, key, box, sizes, vertical=False):
 
 def choose_close(w):
     action = w.preferences.value("close", "ask")
-    if action in ("tray", "minimize", "exit"):
+    if action in ("tray", "exit"):
         return action
-    dlg = QMessageBox(w)
+    dlg = QDialog(w)
     dlg.setWindowTitle(tr("关闭 RemoteAnything"))
-    dlg.setText(tr("关闭窗口后如何处理？"))
-    dlg.setInformativeText(tr("最小化会保留连接和监视任务。退出会断开所有 SSH 会话。"))
-    remember = QCheckBox(tr("记住我的选择"))
-    dlg.setCheckBox(remember)
-    tray = dlg.addButton(tr("最小化到托盘"), QMessageBox.AcceptRole)
-    tray.setEnabled(bool(w.tray))
-    minimize = dlg.addButton(tr("最小化"), QMessageBox.AcceptRole)
-    quit_btn = dlg.addButton(tr("直接退出"), QMessageBox.DestructiveRole)
-    cancel = dlg.addButton(tr("取消"), QMessageBox.RejectRole)
-    dlg.setDefaultButton(tray if w.tray else minimize)
-    dlg.setEscapeButton(cancel)
-    dlg.exec()
-    result = (
-        "tray"
-        if dlg.clickedButton() is tray
-        else "minimize"
-        if dlg.clickedButton() is minimize
-        else "exit"
-        if dlg.clickedButton() is quit_btn
-        else None
+    dlg.setMinimumWidth(425)
+    box = layout(dlg, True, 22, 14)
+    label(box, tr("关闭窗口后如何处理？"), 18, INK, 650)
+    label(
+        box,
+        tr("最小化到系统托盘会保留 SSH 连接和监视任务。直接退出会断开所有连接。"),
+        13,
+        GRAY,
+        wrap=True,
     )
+    if not w.tray:
+        label(box, tr("系统托盘不可用，将最小化到任务栏。"), 12, GRAY)
+    remember = QCheckBox(tr("记住我的选择"))
+    box.addWidget(remember)
+    row = frame(box, gap=10)
+    row.addStretch()
+    tray = button(row, tr("最小化到系统托盘"), lambda: dlg.done(1), "primary")
+    button(row, tr("直接退出"), lambda: dlg.done(2), "stop", "power")
+    tray.setDefault(True)
+    # Esc and the dialog's close button dismiss it without changing preferences.
+    result = {1: "tray", 2: "exit"}.get(dlg.exec())
     if result and remember.isChecked():
         w.preferences.setValue("close", result)
         w.preferences.sync()

@@ -152,6 +152,8 @@ class Window(QMainWindow):
     def __init__(self, data=DATA, legacy=LEGACY):
         super().__init__()
         self.preferences = QSettings(str(data / "preferences.ini"), QSettings.IniFormat)
+        if self.preferences.value("close") == "minimize":
+            self.preferences.setValue("close", "ask")
         select_language(self.preferences.value("language", "zh"))
         self.tray = None
         self.setWindowTitle(tr("RemoteAnything  ·  SSH 工作区"))
@@ -1626,7 +1628,7 @@ class Window(QMainWindow):
                 event.ignore()
                 if action == "tray" and self.tray:
                     self.tray.park()
-                elif action in ("minimize", "tray"):
+                elif action == "tray":
                     self.showMinimized()
                 return
         self.exit_requested = False
