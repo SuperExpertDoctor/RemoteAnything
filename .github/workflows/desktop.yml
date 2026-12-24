@@ -69,6 +69,9 @@ jobs:
         shell: pwsh
         run: |
           $exe = (Resolve-Path tests/work/build/dist/RemoteAnything.exe).Path
+          $profiles = Join-Path (Split-Path $exe) 'archive/profiles'
+          New-Item -ItemType Directory -Path $profiles -Force | Out-Null
+          @('[General]', 'close=exit') | Set-Content (Join-Path $profiles 'preferences.ini') -Encoding utf8
           $launcher = Start-Process -FilePath $exe -WindowStyle Hidden -PassThru
           try {
             foreach ($i in 1..60) {

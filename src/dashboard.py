@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
 import visual
 from dialogs import ServerEditor
 from inspector import host_panel, watch_panel
+from preferences import settings, split_layout
 from visual import (
     BLUE,
     GRAY,
@@ -144,14 +145,17 @@ def switch_theme(w, btn):
         menu.addAction(title)
     action = menu.exec(btn.mapToGlobal(btn.rect().bottomLeft()))
     if action:
-        mode = action.text()
-        theme(mode)
-        try:
-            w.theme_file.write_text(mode, encoding="utf8")
-        except OSError as err:
-            w.log("主题", str(err))
-        w.render()
+        set_theme(w, action.text())
     menu.deleteLater()
+
+
+def set_theme(w, mode):
+    theme(mode)
+    try:
+        w.theme_file.write_text(mode, encoding="utf8")
+    except OSError as err:
+        w.log("主题", str(err))
+    w.render()
 
 
 def endpoint(host, port):
@@ -301,7 +305,6 @@ def entry(w):
     label(top, "").setPixmap(w.windowIcon().pixmap(40, 40))
     label(top, "RemoteAnything", 23, INK, 750)
     top.addStretch()
-    button(top, "存档中心", lambda: w.view(5), "", "archive")
     theme_btn = button(top, "主题", lambda: switch_theme(w, theme_btn), "", "theme")
     row = frame(outer, gap=22, stretch=1)
     side = frame(row, "entry", True, 20, 12, stretch=4)
@@ -312,7 +315,10 @@ def entry(w):
     )
     w.saved_tree = ServerTree(w, True)
     side.addWidget(w.saved_tree, 1)
-    button(side, "进入全部服务器", lambda: w.enter(None), "", "all")
+    bottom = frame(side)
+    button(bottom, "设置", lambda: settings(w), "link", "settings")
+    bottom.addStretch()
+    button(bottom, "进入全部服务器", lambda: w.enter(None), "", "all")
     form = frame(row, "entry", True, gap=0, stretch=6)
     scroll = QScrollArea()
     scroll.setWidgetResizable(True)
@@ -320,6 +326,7 @@ def entry(w):
     w.form = EntryForm(w)
     scroll.setWidget(w.form)
     form.addWidget(scroll, 1)
+    w.entry_split = split_layout(w, "entry", row, [440, 690])
     return page
 
 
@@ -487,6 +494,7 @@ def pair_card(w, n, box, target, key=None):
         plot.setFixedHeight(125)
         side.addWidget(plot)
         parts.append((val, plot))
+    split_layout(w, "process" if key else "cpu", charts, [460, 460])
     w.series[target] = (n, parts, key is not None)
     refresh_pair(w, target)
 

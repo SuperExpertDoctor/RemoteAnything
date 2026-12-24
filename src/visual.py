@@ -69,11 +69,18 @@ QScrollBar::handle:vertical {background:#CDD6E5;border-radius:4px;min-height:36p
 QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical {height:0;}
 QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical {background:transparent;}
 QToolTip {color:white;background:#182743;padding:6px;border:none;}
+QMenuBar {background:white; padding:3px 8px;border-bottom:1px solid #DFE5EF;}
+QMenuBar::item {padding:4px 13px;border-radius:4px;}
+QMenuBar::item:selected {background:#EDF2FF;}
+QSplitter::handle:horizontal {background:#DFE5EF;margin:0 3px;}
+QSplitter::handle:vertical {background:#DFE5EF;margin:3px 0;}
+QSplitter::handle:hover,QSplitter::handle:pressed {background:#5474E9;}
 QMenu {background:white;padding:5px;border:1px solid #D9E0EC;}
 QMenu::item {padding:7px 19px;}
 QMenu::item:selected {background:#EDF2FF;}
 """
 PATHS = {
+    "settings": "M10 2h4l.6 2.4 2 .9 2.2-1.2 2.5 3-1.4 2.2.6 1.5 2 .8v3l-2 .6-.8 1.7 1.1 2-2.8 2.6-2.1-1.1-1.7.6-.6 2H10l-.7-2-1.9-.7-2.2 1.1-2.6-2.7 1.2-2.1-.8-1.8-2-.7v-3.3l2-.6.8-1.9-1-2.1 2.6-2.7 2.1 1.1 1.9-.7z M15.5 12a3.5 3.5 0 1 0-7 0 3.5 3.5 0 1 0 7 0",
     "radar": "M12 2a10 10 0 1 0 10 10 M12 6a6 6 0 1 0 6 6 M12 12l8-8 M12 11a1 1 0 1 0 .1 0",
     "up": "M5 11l7-7 7 7M12 4v16",
     "right": "M4 12h16m-7-7 7 7-7 7",

@@ -1,6 +1,8 @@
 """One bounded UTF-8 session file and a separate, short viewer cache."""
 
+import hashlib
 import json
+import re
 import threading
 from collections import deque
 from dataclasses import dataclass
@@ -56,7 +58,7 @@ class Snapshot:
 
 
 class History:
-    """One byte budget for all servers. Workers append in memory; the UI batches disk writes."""
+    """One byte budget for one connection. Batch writes between GUI refreshes."""
 
     def __init__(self, kib=DEFAULT_KIB, path=None):
         if not valid_limit(kib):
@@ -90,20 +92,14 @@ class History:
         if self.path is None:
             return
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        # A rollover truncates first. Never write an over-limit file, even temporarily.
-        if (
-            replace
-            or not self._written
-            or not self.path.exists()
-            or self.path.stat().st_size != self._written
-        ):
+        actual = self.path.stat().st_size if self.path.exists() else 0
+        if replace or actual != self._written:
+            # A rollover first removes the expired prefix. Never grow past the cap.
             with self.path.open("wb") as f:
                 f.write(self._data)
         else:
-            with self.path.open("r+b") as f:
-                f.seek(self._written)
+            with self.path.open("ab") as f:
                 f.write(memoryview(self._data)[self._written :])
-                f.truncate()
         self._written = len(self._data)
 
     def flush(self):
@@ -174,3 +170,69 @@ class History:
             used, limit, dropped = len(self._data), self._limit, self._dropped
         lines = tuple(r.decode("utf-8", "replace") for r in raw)
         return Snapshot(cursor, count, used, limit, dropped, replace, lines)
+
+
+def server_log_key(identity):
+    (host, port), user = identity
+    value = f"{host}_{user}_{port}"
+    readable = re.sub(r"[^A-Za-z0-9._-]", "_", value)[:70]
+    digest = hashlib.sha256(json.dumps(identity).encode()).hexdigest()[:16]
+    return f"server-{readable}-{digest}"
+
+
+class Journals:
+    """Separate capped files per SSH connection, independent of display names."""
+
+    def __init__(self, folder, settings, system):
+        self.folder = folder
+        self.settings = settings
+        self.items = {"session": system}
+        self.enabled = system.path is not None
+        self.lock = threading.RLock()
+        self.errors = {}
+
+    def limit_path(self, key):
+        return (
+            self.settings
+            if key == "session"
+            else self.settings.parent / "log_limits" / (key + ".json")
+        )
+
+    def history(self, key):
+        with self.lock:
+            if key not in self.items:
+                path = self.limit_path(key)
+                limit = load_limit(path if path.is_file() else self.settings)
+                try:
+                    self.items[key] = History(
+                        limit, self.folder / (key + ".log") if self.enabled else None
+                    )
+                except OSError as exc:
+                    self.errors[key] = str(exc)
+                    self.items[key] = History(limit)
+            return self.items[key]
+
+    def append(self, key, text):
+        with self.lock:
+            self.history(key).append(text)
+
+    def flush(self, retain):
+        with self.lock:
+            for key, item in list(self.items.items()):
+                if item.path is None:
+                    continue
+                try:
+                    item.flush()
+                    self.errors.pop(key, None)
+                    if key != "session" and key not in retain:
+                        del self.items[key]
+                except OSError as exc:
+                    self.errors[key] = str(exc)
+
+    def choices(self, nodes):
+        choices = dict(nodes)
+        for path in sorted(self.folder.glob("server-*.log")):
+            if not path.is_symlink():
+                choices.setdefault(path.stem, path.name)
+        choices["session"] = "应用事件与旧版日志"
+        return choices

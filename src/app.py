@@ -8,7 +8,7 @@ import time
 from collections import deque
 from pathlib import Path
 
-from PySide6.QtCore import QLockFile, Qt, QTimer
+from PySide6.QtCore import QLockFile, QSettings, Qt, QTimer
 from PySide6.QtGui import QColor, QIcon, QPalette
 from PySide6.QtWidgets import (
     QApplication,
@@ -44,9 +44,10 @@ from inspector import alert, refresh_host, refresh_watch, show_radar
 from log_dialog import LogDialog
 from monitor import CPU, update_processes
 from native_icon import identify_app, set_native_icon
+from preferences import choose_close, settings, setup_menus, split_layout
 from records import record_list, save_record
 from session import background
-from session_log import History, load_limit
+from session_log import History, Journals, load_limit, server_log_key
 from shell_view import ShellView
 from telemetry import Host, Radar
 from visual import (
@@ -188,6 +189,7 @@ class Window(QMainWindow):
         except OSError as exc:
             self.log_error = str(exc)
             self.logs = History(limit)
+        self.journals = Journals(folder, self.log_settings, self.logs)
         self.logbox = None
         self.closing = False
         self.cutoff = 0
@@ -210,7 +212,10 @@ class Window(QMainWindow):
         except Exception as exc:
             self.log("系统", str(exc))
             QMessageBox.warning(self, "配置读取失败", f"{exc}\n请检查 {self.file}。")
+        self.preferences = QSettings(str(data / "preferences.ini"), QSettings.IniFormat)
+        self.exit_requested = False
         self.shell()
+        setup_menus(self)
         self.render(False)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.events)
@@ -228,28 +233,31 @@ class Window(QMainWindow):
         self.screens.addWidget(root)
         row = layout(root, gap=0)
         left = frame(row, "sidebar", True, (12, 16, 12, 12), 4)
-        left.parentWidget().setFixedWidth(231)
+        left.parentWidget().setMinimumWidth(223)
         brand = frame(left, pad=(4, 0, 0, 0), gap=7)
         logo = label(brand, "")
         logo.setPixmap(self.windowIcon().pixmap(30, 30))
         label(brand, "RemoteAnything", 18, INK, 750)
         brand.addStretch()
         left.addSpacing(13)
-        self.nav = frame(left, vertical=True, gap=5)
-        left.addSpacing(6)
-        line(left)
-        head = frame(left, pad=(10, 9, 3, 0))
+        middle = frame(left, vertical=True, gap=0, stretch=1)
+        self.nav_scroll, self.nav = self.scroll_area(middle, 5)
+        self.nav_scroll.setMinimumHeight(90)
+        self.nav_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        tree = frame(middle, vertical=True, gap=4)
+        tree.parentWidget().setMinimumHeight(96)
+        head = frame(tree, pad=(10, 7, 3, 0))
         label(head, "服务器", 12, GRAY, 600)
         head.addStretch()
-        self.listbox = frame(left, vertical=True, gap=0)
+        self.listbox = frame(tree, vertical=True, gap=0)
         self.hostscroll = ServerTree(self, False)
-        left.addWidget(self.hostscroll, 1)
+        tree.addWidget(self.hostscroll, 1)
+        self.nav_split = split_layout(self, "sidebar", middle, [286, 330], True)
         button(left, "添加或切换服务器", lambda: self.home(True), "", "add")
         left.addSpacing(6)
         line(left)
-        button(left, "   存档中心", lambda: self.view(5), "nav", "archive")
         tools = frame(left, gap=4)
-        button(tools, "会话日志", self.show_logs, "link", "log")
+        button(tools, "设置", lambda: settings(self), "link", "settings")
         tools.addStretch()
         style = button(
             tools, "主题", lambda: switch_theme(self, style), "link", "theme"
@@ -267,6 +275,7 @@ class Window(QMainWindow):
         self.footer = frame(main, pad=(26, 3, 26, 12))
         self.hint = label(self.footer, "", 12, GRAY, stretch=1)
         self.timestamp = label(self.footer, "", 12, GRAY)
+        self.workspace_split = split_layout(self, "workspace", row, [236, 980])
         self.gateway = entry(self)
         self.screens.addWidget(self.gateway)
         self.home(True)
@@ -320,6 +329,12 @@ class Window(QMainWindow):
             self.workspaces.show()
             if self.page not in n.tools:
                 tool = (ShellView if self.page == 3 else Transfer)(n.conn.transport)
+                self.log("终端" if self.page == 3 else "文件传输", "打开工作区", n)
+                tool.report = (
+                    lambda text, section="终端" if self.page == 3 else "文件传输": (
+                        self.log(section, text, n)
+                    )
+                )
                 self.workspaces.addWidget(tool)
                 n.tools[self.page] = tool
             self.workspaces.setCurrentWidget(n.tools[self.page])
@@ -356,27 +371,31 @@ class Window(QMainWindow):
         self.form.suggest()
         self.render()
 
-    def log(self, name, text):
+    @staticmethod
+    def log_key(n):
+        return server_log_key(identity(n.server))
+
+    def log(self, name, text, node=None):
         msg = f"{time.strftime('%Y-%m-%d %H:%M:%S')}   [{name}]  {text}"
-        self.logs.append(msg)
+        self.journals.append(self.log_key(node) if node else "session", msg)
 
     def flush_logs(self):
-        if self.logs.path is None:
-            return
-        try:
-            self.logs.flush()
-            self.log_error = ""
-        except OSError as exc:
-            self.log_error = str(exc)
-
-    def show_logs(self):
+        keep = {self.log_key(n) for n in self.nodes if n.conn or n.retry_at}
         if self.logbox is not None:
+            keep.add(self.logbox.key)
+        self.journals.flush(keep)
+
+    def show_logs(self, n=None):
+        target = n or self.filter
+        selected = self.log_key(target) if target else None
+        self.flush_logs()
+        if self.logbox is not None:
+            self.logbox.populate(selected)
             self.logbox.showNormal()
             self.logbox.raise_()
             self.logbox.activateWindow()
             return
-        self.flush_logs()
-        self.logbox = LogDialog(self, self.logs, self.log_settings)
+        self.logbox = LogDialog(self, selected)
         self.logbox.finished.connect(lambda _: setattr(self, "logbox", None))
         self.logbox.show()
 
@@ -660,6 +679,7 @@ class Window(QMainWindow):
             graph.setFixedHeight(140)
             side.addWidget(graph)
             entries.append((val, graph))
+        split_layout(self, "gpu", charts, [480, 480])
         self.views[dev] = (extra, entries, n)
         self.update_gpu(dev)
 
@@ -720,23 +740,26 @@ class Window(QMainWindow):
         menu = button(
             row, "", lambda: self.board_menu(n, j, menu), "icon", "more", "管理监视任务"
         )
-        info = frame(card, gap=10)
-        badge(info, b.env[:20] if b.mode == "launch" else "仅转发")
-        label(
-            info,
-            b.logdir if b.mode == "launch" else "已有 TensorBoard 服务",
-            13,
-            GRAY,
-            400,
-            1,
-        )
         cfg = j.worker.cfg if ready else b
-        label(
-            info,
-            f"远端 {cfg.remote or '自动'}   →   本地 {cfg.local or '自动'}",
-            12,
-            GRAY,
-        )
+        info = frame(card, vertical=True, gap=6)
+        status = "在线" if ready and n.active else j.state if n.active else "离线"
+        fields = [
+            ("TensorBoard 路径", b.env if b.mode == "launch" else "仅转发现有实例"),
+            (
+                "端口映射",
+                f"{cfg.remote or '自动'}（远端） → {cfg.local or '自动'}（本地）",
+            ),
+            ("日志目录", b.logdir if b.mode == "launch" else "由远端实例管理"),
+            ("进程状态", status),
+        ]
+        for title, value in fields:
+            detail = frame(info, gap=6)
+            label(detail, title + "：", 13, GRAY, 500).setFixedWidth(138)
+            field = label(
+                detail, value, 13, TEAL if value == "在线" else INK, 550, wrap=True
+            )
+            field.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            detail.setStretch(detail.count() - 1, 1)
         if j.error:
             label(card, j.error, 13, RED, wrap=True)
         if ready:
@@ -881,7 +904,7 @@ class Window(QMainWindow):
         elif result == edit and not n.conn:
             self.edit_server(n)
         elif result == logs:
-            self.show_logs()
+            self.show_logs(n)
         elif (
             result == remove
             and not n.conn
@@ -910,7 +933,7 @@ class Window(QMainWindow):
         elif result == copy and j.worker:
             QApplication.clipboard().setText(j.worker.cfg.url)
         elif result == logs:
-            self.show_logs()
+            self.show_logs(n)
         elif (
             result == remove
             and not j.worker
@@ -1075,7 +1098,7 @@ class Window(QMainWindow):
 
             conn = Connection(n.server, self.hosts, emit, confirm)
             n.conn = conn
-            self.log(n.server.name, "正在连接 SSH")
+            self.log(n.server.name, "正在连接 SSH", n)
             # Avoid retaining an extra copy in the worker arguments.
             pending = [secret]
             del secret
@@ -1106,13 +1129,13 @@ class Window(QMainWindow):
         def emit(kind, value):
             # Log bursts must not accumulate in the unbounded UI event queue.
             if kind == "log":
-                self.log(source, value)
+                self.log(source, value, n)
             else:
                 self.q.put((n, gen, j, kind, value))
 
         try:
             j.worker = n.conn.start(n.server.config(j.board), emit)
-            self.log(source, "启动监视任务")
+            self.log(source, "启动监视任务", n)
         except RuntimeError as exc:
             n.resume.discard(j)
             j.state = "失败"
@@ -1195,7 +1218,7 @@ class Window(QMainWindow):
                 )
                 for j in n.resume:
                     j.state = "等待重连"
-                self.log(name, n.error)
+                self.log(name, n.error, n)
             else:
                 if lost:
                     message = (
@@ -1203,17 +1226,19 @@ class Window(QMainWindow):
                         if n.failures >= len(RETRY_DELAYS)
                         else "认证或配置异常，已停止重连"
                     )
-                    alert(self, n.server.display + "  ·  " + message, [n.error[:200]])
+                    alert(
+                        self, n.server.display + "  ·  " + message, [n.error[:200]], n
+                    )
                 self.forget_session(n)
-                self.log(name, "SSH 已断开")
+                self.log(name, "SSH 已断开", n)
         elif kind == "error":
             n.error = v
-            self.log(name, v)
+            self.log(name, v, n)
         elif n.conn.stop.is_set():
             return
         elif kind == "connected":
             n.state = "在线"
-            self.log(name, "SSH 已连接")
+            self.log(name, "SSH 已连接", n)
             n.recover = True
             n.failures = 0
             for j in n.jobs:
@@ -1224,7 +1249,7 @@ class Window(QMainWindow):
             t, (cpu, rows, error, extra) = v
             ended = n.host.update(extra, n.server.watches, t)
             if ended:
-                alert(self, name + "  ·  进程已退出", ended)
+                alert(self, name + "  ·  进程已退出", ended, n)
             refresh_watch(self, n)
             refresh_host(self, n)
             changed = not n.cpu.samples or error != n.proc_error
@@ -1250,9 +1275,10 @@ class Window(QMainWindow):
             n.host.speed = (None, None)
             n.host.disks = []
             n.proc_error = v or "无法读取 CPU 和进程数据。"
+            self.log("进程监视", n.proc_error, n)
         elif kind == "gpu_error":
             if not n.issue:
-                self.log(name, v)
+                self.log(name, v, n)
                 n.devices.clear()
                 self.radar.sample(n)
                 n.issue = "GPU 数据暂不可用，稍后将重试。" + v[:180]
@@ -1273,7 +1299,7 @@ class Window(QMainWindow):
                 d.add(t, row)
                 devices[idx] = d
             n.devices = devices
-            alert(self, name + "  ·  GPU 空闲", self.radar.sample(n))
+            alert(self, name + "  ·  GPU 空闲", self.radar.sample(n), n)
             if not changed:
                 return
         self.dirty = True
@@ -1293,16 +1319,16 @@ class Window(QMainWindow):
                 n.resume.discard(j)
             j.worker = None
             j.state = "失败" if j.error else "已停止"
-            self.log(name, "任务已结束")
+            self.log(name, "任务已结束", n)
         elif kind == "error":
             j.error = v
-            self.log(name, v)
+            self.log(name, v, n)
         elif j.worker.stop.is_set():
             return
         elif kind == "ready":
             j.state = "运行中"
             j.instructions = guide(j.worker.cfg)
-            self.log(name, "已就绪  " + v)
+            self.log(name, "已就绪  " + v, n)
         elif kind in ("metrics", "metrics_error"):
             if kind == "metrics":
                 j.pairs, j.selected, j.points = v
@@ -1315,7 +1341,25 @@ class Window(QMainWindow):
             return
         self.dirty = True
 
+    def exit_app(self):
+        self.exit_requested = True
+        self.close()
+
     def closeEvent(self, event):
+        if (
+            not self.closing
+            and not self.exit_requested
+            and self.timer.isActive()
+            and self.isVisible()
+        ):
+            action = choose_close(self)
+            if action != "exit":
+                event.ignore()
+                if action == "minimize":
+                    self.showMinimized()
+                return
+        self.exit_requested = False
+        self.preferences.sync()
         if self.timer.isActive() and any(n.conn for n in self.nodes):
             event.ignore()
             if not self.closing:
@@ -1339,6 +1383,7 @@ class Window(QMainWindow):
                 self.forget_session(n)
                 self.release_tools(n)
             self.clock.stop()
+            self.timer.stop()
             self.flush_logs()
             if self.log_lock.isLocked():
                 self.log_lock.unlock()

@@ -383,6 +383,7 @@ class Transfer(QFrame):
     def __init__(self, transport):
         super().__init__()
         self.transport = transport
+        self.report = lambda text: None
         self.local = Pane(None)
         self.remote = Pane(transport)
         box = layout(self, True, gap=12)
@@ -428,6 +429,7 @@ class Transfer(QFrame):
         if not names or not dst.tree.isEnabled() or not dst.path:
             self.status.setText("请在来源面板选择文件，并确认目标目录已打开。")
             return
+        self.report(("上传" if upload else "下载") + f" {len(names)} 项")
         self.busy = True
         self.abort.clear()
         self.send.setEnabled(False)
@@ -469,6 +471,7 @@ class Transfer(QFrame):
                 self.receive.setEnabled(True)
                 self.cancel.setEnabled(False)
                 self.status.setText(m[1][:340])
+                self.report(m[1][:340])
                 self.local.refresh()
                 self.remote.refresh()
 

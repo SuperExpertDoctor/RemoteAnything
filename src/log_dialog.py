@@ -1,16 +1,16 @@
 """Session log viewer with an editable capacity and a live usage summary."""
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import QDialog, QMessageBox, QPlainTextEdit, QSpinBox
+from PySide6.QtWidgets import QComboBox, QDialog, QMessageBox, QPlainTextEdit, QSpinBox
 
 from session_log import KIB, MAX_KIB, MAX_RECORDS, MIN_KIB, save_limit
 from visual import BLUE, GRAY, INK, button, frame, label, layout
 
 
 class LogDialog(QDialog):
-    def __init__(self, parent, history, path):
+    def __init__(self, parent, selected):
         super().__init__(parent)
-        self.history, self.path = history, path
+        self.store = parent.journals
         self.cursor = None
         self.setAttribute(Qt.WA_DeleteOnClose)
         self.setWindowTitle("会话日志 · RemoteAnything")
@@ -18,7 +18,11 @@ class LogDialog(QDialog):
         self.setMinimumWidth(680)
         box = layout(self, True, 18, 12)
         head = frame(box)
-        label(head, "会话日志", 20, INK, 700)
+        label(head, "日志管理", 20, INK, 700)
+        self.source = QComboBox()
+        self.source.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.source.setMinimumContentsLength(26)
+        head.addWidget(self.source, 1)
         head.addStretch()
         button(head, "清空日志", self.clear_log, "stop")
         settings = frame(box, "card", True, (16, 12, 16, 12), 8)
@@ -37,7 +41,7 @@ class LogDialog(QDialog):
         self.usage = label(row, "", 13, BLUE, 600)
         label(
             settings,
-            f"可设置 {MIN_KIB}–{MAX_KIB} KiB。所有服务器共用一个文件，写入前自动移除超出上限的最旧记录。",
+            f"每个连接的各项功能共用一份日志。容量可设为 {MIN_KIB}–{MAX_KIB} KiB，达到上限后保留最新记录。",
             12,
             GRAY,
             wrap=True,
@@ -51,17 +55,37 @@ class LogDialog(QDialog):
         box.addWidget(self.viewer, 1)
         foot = frame(box)
         self.file_info = label(foot, "", 12, GRAY, stretch=1)
-        if self.history.path is None:
-            self.limit.setEnabled(False)
         foot.addStretch()
         self.count = label(foot, "", 12, GRAY)
-        self.refresh()
-        self.limit.setValue(self.active_kib)
+        self.populate(selected)
+        self.source.currentIndexChanged.connect(self.switch)
         self.limit.valueChanged.connect(self.check_changed)
         self.check_changed()
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.refresh)
         self.timer.start(300)
+
+    def populate(self, selected):
+        w = self.parent()
+        choices = self.store.choices((w.log_key(n), n.server.display) for n in w.nodes)
+        self.source.blockSignals(True)
+        self.source.clear()
+        for key, text in choices.items():
+            self.source.addItem(text, key)
+        self.source.setCurrentIndex(max(0, self.source.findData(selected)))
+        self.source.blockSignals(False)
+        self.switch()
+
+    def switch(self, *_):
+        self.key = self.source.currentData()
+        self.path = self.store.limit_path(self.key)
+        self.history = self.store.history(self.key)
+        self.limit.setEnabled(self.history.path is not None)
+        self.cursor = None
+        self.viewer.clear()
+        self.refresh()
+        self.limit.setValue(self.active_kib)
+        self.check_changed()
 
     def check_changed(self):
         self.apply_button.setEnabled(
@@ -69,11 +93,11 @@ class LogDialog(QDialog):
         )
 
     def refresh(self):
-        issue = self.parent().log_error
+        issue = self.store.errors.get(self.key) or self.parent().log_error
         self.file_info.setText(
             "暂未写入文件  ·  " + issue
             if issue
-            else f"logs/session.log  ·  窗口显示最近 {MAX_RECORDS} 条"
+            else f"logs/{self.key}.log  ·  最近 {MAX_RECORDS} 条"
         )
         self.file_info.setToolTip(issue or str(self.history.path))
         state = self.history.snapshot(self.cursor)
@@ -115,7 +139,7 @@ class LogDialog(QDialog):
             QMessageBox.question(
                 self,
                 "清空会话日志",
-                "清空本地会话日志文件和窗口中的记录？服务器上的训练文件不受影响。"
+                "清空当前所选日志的全部记录？其他服务器日志和远端文件会保留。"
                 if self.history.path
                 else "清空窗口中的记录？",
                 QMessageBox.Yes | QMessageBox.No,

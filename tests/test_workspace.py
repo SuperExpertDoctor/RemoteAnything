@@ -35,7 +35,7 @@ class WorkspaceTests(unittest.TestCase):
     def tearDown(self):
         for n in self.w.nodes:
             n.conn = None
-        self.w.close()
+        self.w.exit_app()
         self.w.deleteLater()
         self.app.processEvents()
         self.folder.cleanup()
@@ -304,6 +304,112 @@ class WorkspaceTests(unittest.TestCase):
         self.assertFalse(hasattr(self.form, "conda"))
         self.assertFalse(hasattr(self.form, "reconnect"))
         self.assertFalse(hasattr(self.form, "group"))
+
+    def test_experiment_parent_and_override(self):
+        from dialogs import BoardEditor
+
+        old = Board(
+            "默认实验",
+            16006,
+            6006,
+            env="agentopsd",
+            logdir="/training/GeoOPSD/tf-logs/",
+        )
+        self.assertEqual(old.name, "GeoOPSD")
+        self.assertTrue(old.auto_name)
+        server = Server("node", "test", "alice", boards=[old])
+        editor = BoardEditor(self.w, [server], server, old)
+        editor.path.setText("/training/GeoOPSD2/tf-logs")
+        self.assertEqual(editor.read().name, "GeoOPSD2")
+        editor.name.setText("Custom")
+        custom = editor.read()
+        self.assertEqual(custom.name, "Custom")
+        self.assertFalse(custom.auto_name)
+        self.assertEqual(server.config(custom).env, "agentopsd")
+
+    def test_independent_append_logs_and_viewer(self):
+        from app import Node
+
+        w = self.w
+        a = Node(Server("same", "gpu.lab", "a"))
+        b = Node(Server("same", "gpu.lab", "b"))
+        w.nodes.extend((a, b))
+        w.log("SSH", "alpha", a)
+        w.log("SSH", "beta", b)
+        w.flush_logs()
+        root = Path(self.folder.name) / "logs"
+        a_path = root / (w.log_key(a) + ".log")
+        b_path = root / (w.log_key(b) + ".log")
+        before = a_path.read_bytes()
+        w.log("TensorBoard", "train", a)
+        w.log("终端", "open", a)
+        w.flush_logs()
+        self.assertTrue(a_path.read_bytes().startswith(before))
+        self.assertIn("train", a_path.read_text(encoding="utf8"))
+        self.assertNotIn("beta", a_path.read_text(encoding="utf8"))
+        self.assertNotIn("train", b_path.read_text(encoding="utf8"))
+        self.assertEqual(len(list(root.glob("server-*.log"))), 2)
+        w.show_logs(a)
+        box = w.logbox
+        self.assertEqual(box.history.path, a_path)
+        box.limit.setValue(64)
+        box.apply_limit()
+        self.assertEqual(box.active_kib, 64)
+        box.source.setCurrentIndex(box.source.findData(w.log_key(b)))
+        self.assertEqual(box.active_kib, 1024)
+        box.close()
+        for i in range(1600):
+            w.log("监视", "日志记录" * 10 + str(i), a)
+        w.flush_logs()
+        self.assertLessEqual(a_path.stat().st_size, 65536)
+        self.assertTrue(a_path.read_bytes().endswith(b"1599\n"))
+        self.assertIn(b"beta", b_path.read_bytes())
+
+    def test_close_minimize_remember_and_cancel(self):
+        from PySide6.QtCore import QTimer
+
+        w = self.w
+        w.show()
+
+        def click(text):
+            def handle():
+                dlg = QApplication.activeModalWidget()
+                dlg.checkBox().setChecked(True)
+                next(b for b in dlg.buttons() if b.text() == text).click()
+
+            QTimer.singleShot(20, handle)
+
+        click("取消")
+        self.assertFalse(w.close())
+        self.assertTrue(w.isVisible())
+        self.assertEqual(w.preferences.value("close", "ask"), "ask")
+        click("最小化")
+        self.assertFalse(w.close())
+        self.assertTrue(w.isMinimized())
+        self.assertTrue(w.timer.isActive())
+        self.assertEqual(w.preferences.value("close"), "minimize")
+        w.showNormal()
+        self.assertFalse(w.close())
+        w.showNormal()
+        w.preferences.setValue("close", "ask")
+        click("直接退出")
+        self.assertTrue(w.close())
+        self.assertEqual(w.preferences.value("close"), "exit")
+
+    def test_menus_and_splitter(self):
+        w = self.w
+        w.show()
+        self.app.processEvents()
+        self.assertEqual(
+            [a.text() for a in w.menuBar().actions()], ["设置", "视图", "帮助"]
+        )
+        for split in (w.entry_split, w.workspace_split, w.nav_split):
+            self.assertEqual(split.count(), 2)
+            self.assertFalse(split.childrenCollapsible())
+        left = w.entry_split.sizes()[0]
+        w.entry_split.moveSplitter(left + 55, 1)
+        self.assertNotEqual(w.entry_split.sizes()[0], left)
+        self.assertTrue(w.preferences.contains("split/entry"))
 
     def test_snapshot_only_current_samples(self):
         self.submit(QMessageBox.No)

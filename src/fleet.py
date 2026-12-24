@@ -6,6 +6,7 @@ import threading
 import time
 from dataclasses import asdict, dataclass, field, replace
 from itertools import islice
+from pathlib import PurePosixPath
 from urllib.parse import urlencode
 
 import paramiko
@@ -25,6 +26,12 @@ from session import (
 from telemetry import sample_code
 
 
+def experiment_name(logdir):
+    folder = PurePosixPath(logdir)
+    parent = folder.parent.name
+    return (parent if parent and parent != "~" else folder.name) or "TensorBoard"
+
+
 @dataclass
 class Board:
     name: str
@@ -34,6 +41,14 @@ class Board:
     logdir: str = "~/runs"
     mode: str = "launch"
     conda: str | None = None
+    auto_name: bool = False
+
+    def __post_init__(self):
+        if self.mode == "launch" and (self.auto_name or self.name in ("", "默认实验")):
+            self.auto_name = True
+            self.name = experiment_name(self.logdir)
+        if not self.name:
+            self.name = "TensorBoard"
 
 
 @dataclass
@@ -66,7 +81,11 @@ class Server:
         }
         if task:
             kw.update(
-                {k: v for k, v in asdict(task).items() if k != "name" and v is not None}
+                {
+                    k: v
+                    for k, v in asdict(task).items()
+                    if k in Config.__dataclass_fields__ and v is not None
+                }
             )
         else:
             kw["mode"] = "gpu"

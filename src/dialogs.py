@@ -1,6 +1,6 @@
 """Connection and experiment editors."""
 
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
 from PySide6.QtWidgets import (
     QApplication,
@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
     QSpinBox,
 )
 
-from fleet import Board, Server, ports
+from fleet import Board, Server, experiment_name, ports
 from key_input import BAD_KEY, MAX_INPUT, signer
 from visual import GRAY, button, label, layout, line
 
@@ -321,7 +321,9 @@ class BoardEditor(Editor):
         self.server = server
         self.local_used, self.remote_used = ports(servers, server, current)
         b = current or Board("", 0, 0)
-        self.name = field(b.name, "例如 基线实验，留空时使用目录名")
+        self.name = field(
+            "" if b.auto_name else b.name, "选填，默认用日志目录的父目录名"
+        )
         self.mode = choice(
             [
                 ("启动并转发 TensorBoard", "launch"),
@@ -357,6 +359,11 @@ class BoardEditor(Editor):
             self.env.setEnabled(self.mode.currentData() == "launch")
             self.conda.setEnabled(self.env.isEnabled())
             self.path.setEnabled(self.env.isEnabled())
+            self.name.setPlaceholderText(
+                "自动 · " + experiment_name(self.path.text().strip())
+                if self.env.isEnabled()
+                else "TensorBoard"
+            )
             self.remote.setPlaceholderText(
                 "自动选择"
                 if self.env.isEnabled()
@@ -364,6 +371,7 @@ class BoardEditor(Editor):
             )
 
         self.mode.currentIndexChanged.connect(update)
+        self.path.textChanged.connect(update)
         update()
         self.auto = QCheckBox("保存后启动此任务")
         self.auto.setChecked(not current)
@@ -373,11 +381,8 @@ class BoardEditor(Editor):
     def read(self):
         mode = self.mode.currentData()
         path = self.path.text().strip()
-        name = self.name.text().strip() or (
-            PurePosixPath(path).name if mode == "launch" else ""
-        )
         b = Board(
-            name or "TensorBoard",
+            self.name.text().strip(),
             int(self.local.text().strip() or 0),
             int(self.remote.text().strip() or 0),
             self.env.text().strip(),

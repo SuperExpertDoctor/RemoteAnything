@@ -21,13 +21,13 @@ from curves import number
 from visual import BLUE, GRAY, INK, TEAL, badge, button, frame, label, layout, line
 
 
-def alert(w, title, lines):
+def alert(w, title, lines, node=None):
     if not lines or w.closing:
         return
     text = title + "\n" + "\n".join(lines[:10])
     if len(lines) > 10:
         text += f"\n另有 {len(lines) - 10} 条"
-    w.log("提醒", text)
+    w.log("提醒", text, node)
     if w.notice is None:
         box = QMessageBox(
             QMessageBox.Information, "RemoteAnything · 监视提醒", "", QMessageBox.Ok, w

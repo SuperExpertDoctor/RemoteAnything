@@ -86,6 +86,7 @@ class ShellView(QFrame):
         super().__init__()
         self.transport = transport
         self.running = False
+        self.report = lambda text: None
         self.closed = threading.Event()
         self.outgoing = queue.Queue(maxsize=128)
         self.pending = 0
@@ -231,6 +232,7 @@ class ShellView(QFrame):
             if text is None:
                 self.running = False
                 self.info.setText("终端已退出")
+                self.report("终端会话已结束")
                 self.restart.setEnabled(True)
                 parts.append("\r\n[终端已退出]\r\n")
             else:
