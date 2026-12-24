@@ -54,7 +54,7 @@ QTabBar[paused="true"]::tab:selected {background:#F3F6FB;color:#607490;font-weig
 QTabBar::tab:hover {background:#EDF2FF;}
 QTreeWidget {background:#FFFFFF;alternate-background-color:#F6F8FC;border:0;outline:0;}
 QTreeWidget::item{min-height:30px;padding:0 3px;}
-QTreeWidget#connections::item {min-height:68px;border-bottom:1px solid #E7EBF2;}
+QTreeWidget#connections::item {min-height:66px;padding:2px 0;border:none;}
 QTreeWidget::item:selected{background:#DFE8FF;color:#173999;}
 QHeaderView::section{background:#EFF3FA;color:#607490;text-align:left;border:0;padding:7px;}
 QProgressBar{border:none;background:#E8EDF6;border-radius:3px;}

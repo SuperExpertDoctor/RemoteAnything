@@ -1,7 +1,14 @@
 """Desktop menus, persistent layout and close-button preference."""
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QCheckBox, QComboBox, QDialog, QMessageBox, QSplitter
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QDialog,
+    QMessageBox,
+    QSplitter,
+    QWidget,
+)
 
 from visual import GRAY, INK, button, frame, label, layout, line
 
@@ -111,6 +118,14 @@ def reset_layout(w):
 def setup_menus(w):
     bar = w.menuBar()
     bar.setNativeMenuBar(False)
+    brand = QWidget(bar)
+    brand.setObjectName("applicationBrand")
+    strip = layout(brand, pad=(6, 0, 14, 0), gap=7)
+    logo = label(strip, "")
+    logo.setPixmap(w.windowIcon().pixmap(22, 22))
+    label(strip, "RemoteAnything", 14, INK, 700)
+    brand.setMinimumHeight(28)
+    bar.setCornerWidget(brand, Qt.TopLeftCorner)
     options = bar.addMenu("设置")
     options.addAction("偏好设置", lambda: settings(w))
     options.addAction("日志管理", lambda: w.show_logs())

@@ -1,11 +1,13 @@
 """Server management with a shared selection across the tree and endpoint list."""
 
-from PySide6.QtCore import QPointF, QSignalBlocker, Qt
+from PySide6.QtCore import QPointF, QRectF, QSignalBlocker, Qt
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
+    QAbstractButton,
     QApplication,
     QCheckBox,
     QHeaderView,
+    QMessageBox,
     QScrollArea,
     QSizePolicy,
     QTreeWidget,
@@ -160,6 +162,99 @@ def menu_button(w, box, node):
     )
 
 
+class ConnectionSwitch(QAbstractButton):
+    """SSH events own the checked state. Clicking only requests a transition."""
+
+    def __init__(self, w, node):
+        super().__init__()
+        self.w = w
+        self.node = node
+        self.setCheckable(True)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFixedSize(110, 40)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.clicked.connect(self.request)
+
+    def nextCheckState(self):
+        # Never optimistically report a successful login.
+        pass
+
+    def request(self):
+        n = self.node
+        if n not in self.w.nodes or n.state == "断开中":
+            return
+        if n.conn or n.retry_at:
+            self.w.toggle(n)
+        else:
+            f = self.w.form
+            if (
+                n.server.auth == f.auth.currentData()
+                and (
+                    (n.server.auth == "password" and f.password.text())
+                    or (n.server.auth == "inline" and f.inline_key.text())
+                )
+                and f.host.text().strip() == n.server.host
+                and f.user.text().strip() == n.server.user
+                and f.ssh.value() == n.server.ssh
+            ):
+                try:
+                    secret = f.form_secret()
+                except InterruptedError:
+                    return
+                except ValueError as exc:
+                    QMessageBox.warning(self.w, "检查连接信息", str(exc))
+                    return
+                f.clear_secrets()
+                self.w.connect_node(n, secret=secret)
+            else:
+                self.w.connect_node(n)
+        self.sync()
+
+    def sync(self):
+        n = self.node
+        self.setChecked(n.active)
+        self.setEnabled(n.state != "断开中")
+        state = n.state if n.conn or n.retry_at else "未连接"
+        action = (
+            "断开连接" if n.active else "取消连接" if n.conn or n.retry_at else "连接"
+        )
+        self.setText(state)
+        self.setAccessibleName(action + " " + n.server.display)
+        self.setToolTip(
+            f"{n.server.display} · 点击{action}" + ("\n" + n.error if n.error else "")
+        )
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        x = self.width() - 48
+        y = (self.height() - 22) / 2
+        pending = self.node.conn or self.node.retry_at
+        on = self.isChecked()
+        color = (
+            TEAL
+            if on
+            else BLUE
+            if pending
+            else ("#596C88" if visual.DARK else "#BCC8DB")
+        )
+        p.setBrush(QColor(color).lighter(108 if self.underMouse() else 100))
+        p.drawRoundedRect(QRectF(x, y, 40, 22), 11, 11)
+        p.setBrush(QColor("white"))
+        p.drawEllipse(QRectF(x + (21 if on else 3), y + 3, 16, 16))
+        if self.hasFocus():
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(QColor(visual.tone(BLUE)), 1))
+            p.drawRoundedRect(QRectF(x - 3, y - 3, 46, 28), 14, 14)
+        p.setPen(QColor(visual.tone(TEAL if on else BLUE if pending else GRAY)))
+        p.drawText(
+            0, 0, x - 9, self.height(), Qt.AlignVCenter | Qt.AlignRight, self.text()
+        )
+        p.end()
+
+
 class Login(QWidget):
     """One clickable row per endpoint. Grouping lives only in the manager."""
 
@@ -167,18 +262,14 @@ class Login(QWidget):
         super().__init__()
         self.w = w
         self.signature = None
+        self.switches = {}
         outer = layout(self, True, (26, 16, 26, 18), 12)
-        top = frame(outer)
-        label(top, "").setPixmap(w.windowIcon().pixmap(36, 36))
-        label(top, "RemoteAnything", 22, INK, 750)
-        top.addStretch()
-        style = button(top, "主题", lambda: switch_theme(w, style), "", "theme")
         row = frame(outer, gap=0, stretch=1)
         side = frame(row, "entry", True, 18, 12)
         label(side, "我的服务器", 19, INK, 700)
         label(
             side,
-            "点击名称重命名，点击下方连接信息进入或填入配置。",
+            "点击名称改名，点击地址填入配置或进入工作区。",
             13,
             GRAY,
             wrap=True,
@@ -190,20 +281,17 @@ class Login(QWidget):
         self.listing.setHeaderHidden(True)
         self.listing.setRootIsDecorated(False)
         self.listing.setUniformRowHeights(True)
-        self.listing.setColumnCount(3)
+        self.listing.setColumnCount(1)
         self.listing.setObjectName("connections")
         header = self.listing.header()
         header.setStretchLastSection(False)
         header.setSectionResizeMode(0, QHeaderView.Stretch)
-        header.setSectionResizeMode(1, QHeaderView.Fixed)
-        header.setSectionResizeMode(2, QHeaderView.Fixed)
-        self.listing.setColumnWidth(1, 80)
-        self.listing.setColumnWidth(2, 36)
         self.listing.itemClicked.connect(self.open_row)
         self.listing.itemActivated.connect(self.keyboard_open)
         side.addWidget(self.listing, 1)
         bottom = frame(side)
         button(bottom, "设置", lambda: settings(w), "link", "settings")
+        style = button(bottom, "主题", lambda: switch_theme(w, style), "link", "theme")
         bottom.addStretch()
         button(bottom, "全部监视", lambda: w.activate("fleet"), "", "all")
         panel = frame(row, "entry", True, gap=0)
@@ -219,7 +307,7 @@ class Login(QWidget):
             self.open_row(item, col)
 
     def open_row(self, item, col):
-        if col == 2:
+        if col != 0:
             return
         n = item.data(0, Qt.UserRole)
         if n.conn or n.retry_at or n.server.auth in ("agent", "key"):
@@ -239,6 +327,8 @@ class Login(QWidget):
             y = self.listing.verticalScrollBar().value()
             self.listing.clear()
             self.items = {}
+            self.switches = {}
+            self.colors = {}
             for n in w.nodes:
                 s = n.server
                 text = f"IP：{s.host}   User：{s.user}   Port：{s.ssh}"
@@ -248,8 +338,9 @@ class Login(QWidget):
                     0, text + "   ·   " + s.name + ("" if n.archived else "（临时）")
                 )
                 row = QWidget()
-                row.setAutoFillBackground(True)
-                box = layout(row, True, (2, 4, 0, 5), 0)
+                row.setObjectName("endpointRow")
+                strip = layout(row, pad=(6, 4, 2, 5), gap=4)
+                box = frame(strip, vertical=True, gap=0, stretch=1)
                 key = button(
                     box,
                     s.name.replace("&", "&&"),
@@ -270,16 +361,37 @@ class Login(QWidget):
                     "text-align:left;padding-left:2px;min-height:25px;"
                 )
                 details.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+                self.switches[n] = ConnectionSwitch(w, n)
+                strip.addWidget(self.switches[n])
+                menu_button(w, strip, n)
                 self.listing.setItemWidget(item, 0, row)
-                tools = QWidget()
-                menu_button(w, layout(tools, gap=0), n)
-                self.listing.setItemWidget(item, 2, tools)
                 self.items[n] = item
             self.listing.verticalScrollBar().setValue(y)
-        for n, item in self.items.items():
-            item.setText(1, n.state)
-            item.setForeground(1, QColor(visual.tone(state_color(n))))
-            item.setTextAlignment(1, Qt.AlignCenter)
+        self.sync_states()
+
+    def sync_states(self):
+        for n, switch in self.switches.items():
+            state = (
+                visual.DARK,
+                n.state,
+                n.server.name,
+                n.error,
+                bool(n.conn),
+                bool(n.retry_at),
+            )
+            if self.colors.get(n) == state:
+                continue
+            self.colors[n] = state
+            switch.sync()
+            row = self.items[n]
+            bg = (
+                ("#173D40" if visual.DARK else "#E4F7F1")
+                if n.active
+                else ("#192438" if visual.DARK else "#FFFFFF")
+            )
+            self.listing.itemWidget(row, 0).setStyleSheet(
+                "QWidget#endpointRow{border-radius:8px;background:" + bg + ";}"
+            )
 
 
 class Manager(QWidget):
@@ -353,7 +465,7 @@ class Manager(QWidget):
         button(foot, "设置", lambda: settings(w), "link", "settings")
         style = button(foot, "主题", lambda: switch_theme(w, style), "link", "theme")
         foot.addStretch()
-        label(foot, "RemoteAnything", 13, GRAY, 600)
+
         self.sync()
 
     def open_selected(self):

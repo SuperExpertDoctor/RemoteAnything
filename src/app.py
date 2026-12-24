@@ -241,12 +241,6 @@ class Window(QMainWindow):
         row = layout(root, gap=0)
         left = frame(row, "sidebar", True, (12, 16, 12, 12), 4)
         left.parentWidget().setMinimumWidth(223)
-        brand = frame(left, pad=(4, 0, 0, 0), gap=7)
-        logo = label(brand, "")
-        logo.setPixmap(self.windowIcon().pixmap(30, 30))
-        label(brand, "RemoteAnything", 18, INK, 750)
-        brand.addStretch()
-        left.addSpacing(13)
         middle = frame(left, vertical=True, gap=0, stretch=1)
         self.nav_scroll, self.nav = self.scroll_area(middle, 5)
         self.nav_scroll.setMinimumHeight(90)
@@ -477,6 +471,8 @@ class Window(QMainWindow):
         self.dirty = False
         self.tabs.sync()
         self.status.sync(self)
+        if self.screens.currentWidget() is not self.gateway:
+            self.gateway.sync_states()
         if self.screens.currentWidget() is not self.root:
             self.screens.currentWidget().sync()
             return

@@ -367,6 +367,62 @@ class WorkspaceTests(unittest.TestCase):
         a.conn.cancel.assert_not_called()
         w.connect_node.assert_not_called()
 
+    def test_switch_waits_for_authentication_and_resets_after_failure(self):
+        w = self.w
+        a, b, c = self.sample_nodes()
+        ctrl = w.gateway.switches[a]
+        self.assertGreaterEqual(ctrl.height(), 32)
+        self.assertTrue(ctrl.isVisible())
+        row = w.gateway.listing.itemWidget(w.gateway.items[a], 0)
+        initial = row.styleSheet()
+        w.gateway.open_row(w.gateway.items[a], 0)
+        w.form.password.setText("synthetic-pass")
+        QTest.mouseClick(ctrl, Qt.LeftButton)
+        w.connect_node.assert_called_once_with(a, secret="synthetic-pass")
+        self.assertFalse(w.form.password.text())
+        self.assertFalse(ctrl.isChecked())
+        a.conn = Mock()
+        a.conn.stop.is_set.return_value = False
+        a.state = "连接中"
+        w.render()
+        self.assertFalse(ctrl.isChecked())
+        self.assertEqual(ctrl.text(), "连接中")
+        w.node_event(a, "error", "failed test")
+        w.node_event(a, "offline", None)
+        w.render()
+        self.assertFalse(ctrl.isChecked())
+        self.assertEqual(ctrl.text(), "未连接")
+        self.assertEqual(row.styleSheet(), initial)
+        self.assertIn("failed test", ctrl.toolTip())
+        a.conn = Mock()
+        a.conn.stop.is_set.return_value = False
+        a.error = ""
+        w.node_event(a, "connected", None)
+        w.render()
+        self.assertTrue(ctrl.isChecked())
+        self.assertNotEqual(row.styleSheet(), initial)
+        self.assertFalse(w.gateway.switches[b].isChecked())
+        ctrl.click()
+        a.conn.cancel.assert_called_once()
+        self.assertFalse(ctrl.isChecked())
+        w.node_event(a, "offline", None)
+        w.render()
+        self.assertEqual(row.styleSheet(), initial)
+
+    def test_app_brand_stays_on_left(self):
+        w = self.w
+        self.sample_nodes()
+        brand = w.menuBar().cornerWidget(Qt.TopLeftCorner)
+        self.assertEqual(brand.objectName(), "applicationBrand")
+        for navigate in (w.manage, lambda: w.activate("fleet"), w.home):
+            navigate()
+            self.app.processEvents()
+            self.assertTrue(brand.isVisible())
+            self.assertLess(
+                brand.geometry().right() - brand.layout().contentsMargins().right(),
+                w.menuBar().actionGeometry(w.menuBar().actions()[0]).left(),
+            )
+
     def test_name_migration_and_temporary_rename(self):
         import json
 
