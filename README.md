@@ -1,8 +1,23 @@
-# RemoteAnything
+<p align="center">
+  <img src="ico/科技感插画.png" alt="RemoteAnything · 多台设备连接远程服务器" width="100%">
+</p>
 
-从 Windows 或 Linux 桌面连接一台或多台 Linux 训练服务器。在同一个 SSH 工作区查看 CPU、GPU 曲线和进程表格，打开 TensorBoard，使用终端和 SFTP 传输文件。
+<p align="center">
+  <a href="https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest"><img alt="最新版本" src="https://img.shields.io/github/v/release/SuperExpertDoctor/RemoteAnything?label=Release&amp;color=0C907F"></a>
+  <a href="https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-windows-x86_64.zip"><img alt="下载 Windows x64 快速启动版" src="https://img.shields.io/badge/Windows-x64%20%C2%B7%20ZIP-3163C6"></a>
+  <a href="https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-linux-x86_64.tar.gz"><img alt="下载 Linux x86_64 快速启动版" src="https://img.shields.io/badge/Linux-x86__64%20%C2%B7%20tar.gz-465CA0"></a>
+</p>
 
-[最新版本](https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest) · [Windows 快速启动版](https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-windows-x86_64.zip) · [Linux 快速启动版](https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-linux-x86_64.tar.gz)
+<p align="center">
+  通过 SSH 管理多台 Linux 训练服务器，在同一工作区监视 CPU、GPU 和进程，打开 TensorBoard，使用终端和 SFTP 传输文件。
+</p>
+
+<p align="center">
+  <a href="#第一次使用">快速上手</a> ·
+  <a href="#工作区">工作区</a> ·
+  <a href="#tensorboard-连接">TensorBoard 连接</a> ·
+  <a href="https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest">全部下载</a>
+</p>
 
 **推荐快速启动版。** 解压一次，保留可执行文件旁的 `_runtime` 目录。将应用放在可写目录，升级时先退出应用，使用同一版本的可执行文件和运行库，保留原有 `archive` 和 `logs`。单文件便携版仍可在发行页下载，每次启动时会先解包。
 
