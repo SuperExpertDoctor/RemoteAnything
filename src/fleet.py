@@ -33,6 +33,7 @@ class Board:
     env: str = "base"
     logdir: str = "~/runs"
     mode: str = "launch"
+    conda: str | None = None
 
 
 @dataclass
@@ -46,9 +47,17 @@ class Server:
     interval: int = 3
     conda: str = ""
     boards: list[Board] = field(default_factory=list)
-    group: str = ""
-    reconnect: bool = True
     watches: list = field(default_factory=list)
+
+    @property
+    def default_name(self):
+        return f"{self.host}@{self.user}"
+
+    @property
+    def display(self):
+        if self.name == self.default_name:
+            return f"{self.name}  ·  {self.ssh}"
+        return f"{self.name}  ·  {self.user}@{self.host}:{self.ssh}"
 
     def config(self, task=None):
         kw = {
@@ -56,7 +65,9 @@ class Server:
             for k in ("host", "user", "ssh", "auth", "key", "interval", "conda")
         }
         if task:
-            kw.update({k: v for k, v in asdict(task).items() if k != "name"})
+            kw.update(
+                {k: v for k, v in asdict(task).items() if k != "name" and v is not None}
+            )
         else:
             kw["mode"] = "gpu"
         return Config(**kw)
@@ -89,14 +100,19 @@ def load_profiles(file, legacy=None):
         result = []
         for item in raw["servers"]:
             tasks = [Board(**b) for b in item.pop("boards")]
-            result.append(Server(**item, boards=tasks))
+            item.pop("group", None)
+            item.pop("reconnect", None)
+            server = Server(**item, boards=tasks)
+            if not server.name or server.name == server.host:
+                server.name = server.default_name
+            result.append(server)
         return result
     if legacy and legacy.is_file():
         raw = json.loads(legacy.read_text(encoding="utf-8"))
         old = Config(**{k: raw[k] for k in raw if k in Config.__dataclass_fields__})
         if old.host:
             server = Server(
-                old.host,
+                f"{old.host}@{old.user}",
                 old.host,
                 old.user,
                 old.ssh,

@@ -8,10 +8,13 @@ from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import (
     QApplication,
     QCompleter,
+    QHeaderView,
     QLabel,
     QMenu,
     QMessageBox,
     QScrollArea,
+    QTreeWidget,
+    QTreeWidgetItem,
     QWidget,
 )
 
@@ -22,13 +25,14 @@ from visual import (
     BLUE,
     GRAY,
     INK,
+    RED,
     TEAL,
     VIOLET,
     Plot,
     badge,
     button,
-    clear,
     frame,
+    icon,
     label,
     layout,
     line,
@@ -162,6 +166,10 @@ def endpoint(host, port):
     return (host, port)
 
 
+def identity(server):
+    return endpoint(server.host, server.ssh), server.user
+
+
 class EntryForm(ServerEditor):
     def __init__(self, w):
         super().__init__(w, [])
@@ -210,13 +218,10 @@ class EntryForm(ServerEditor):
         s = n.server
         self.host.setText(s.host)
         self.user.setText(s.user)
-        self.name.setText(s.name)
+        self.name.setText("" if s.name == s.default_name else s.name)
         self.ssh.setValue(s.ssh)
-        self.group.setText(s.group)
-        self.reconnect.setChecked(s.reconnect)
         self.key.setText(s.key)
         self.auth.setCurrentIndex(max(0, self.auth.findData(s.auth)))
-        self.conda.setText(s.conda)
         self.interval.setValue(s.interval)
 
     def open_saved(self, n):
@@ -232,12 +237,9 @@ class EntryForm(ServerEditor):
             self.name,
             self.host,
             self.user,
-            self.conda,
             self.key,
-            self.group,
         ):
             field.clear()
-        self.reconnect.setChecked(True)
         self.ssh.setValue(22)
         self.auth.setCurrentIndex(0)
         self.interval.setValue(3)
@@ -246,9 +248,9 @@ class EntryForm(ServerEditor):
         self.w.home(False)
 
     def submit(self):
-        key = endpoint(self.host.text(), self.ssh.value())
+        key = endpoint(self.host.text(), self.ssh.value()), self.user.text().strip()
         same = next(
-            (n for n in self.w.nodes if endpoint(n.server.host, n.server.ssh) == key),
+            (n for n in self.w.nodes if identity(n.server) == key),
             None,
         )
         if same and (same.conn or same.retry_at):
@@ -257,22 +259,11 @@ class EntryForm(ServerEditor):
             return
         try:
             s = self.read()
-            if any(n.server.name == s.name and n is not same for n in self.w.nodes):
-                if self.name.text().strip():
-                    raise ValueError("此名称已使用，请换一个显示名称。")
-                s.name += f":{s.ssh}"
-                if any(n.server.name == s.name and n is not same for n in self.w.nodes):
-                    raise ValueError("请设置不同的显示名称。")
             secret = self.form_secret()
             if same:
-                if same.server.user != s.user and not self.w.ask(
-                    "此主机和端口已有配置。更换登录账户并保留已有任务？"
-                ):
-                    return
+                s.conda = same.server.conda
                 s.boards = same.server.boards
                 s.watches = same.server.watches
-                if not self.name.text().strip():
-                    s.name = same.server.name
                 if (
                     same.archived
                     and same.server != s
@@ -286,7 +277,7 @@ class EntryForm(ServerEditor):
                 choice = QMessageBox.question(
                     self,
                     "保存 SSH 存档",
-                    f"是否将 {s.name} 的连接信息存入存档中心？\n保存地址、用户名、登录方式和私钥文件路径。密码、口令和私钥内容不存档。\n选「否」仅在本次运行中使用。",
+                    f"是否保存 {s.display} 的连接配置？",
                     QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel,
                     QMessageBox.No,
                 )
@@ -316,7 +307,11 @@ def entry(w):
     side = frame(row, "entry", True, 20, 12, stretch=4)
     label(side, "我的服务器", 19, INK, 700)
     label(side, "选择已保存的服务器，或添加新的连接。", 13, GRAY, wrap=True)
-    w.saved_scroll, w.saved = w.scroll_area(side, 10)
+    w.saved_empty = label(
+        side, "还没有连接记录，连接时可选择存档。", 13, GRAY, wrap=True
+    )
+    w.saved_tree = ServerTree(w, True)
+    side.addWidget(w.saved_tree, 1)
     button(side, "进入全部服务器", lambda: w.enter(None), "", "all")
     form = frame(row, "entry", True, gap=0, stretch=6)
     scroll = QScrollArea()
@@ -328,45 +323,143 @@ def entry(w):
     return page
 
 
+class ServerTree(QTreeWidget):
+    """Persistent host / account / port tree, shared by the entry page and sidebar."""
+
+    def __init__(self, window, welcome):
+        super().__init__()
+        self.w = window
+        self.welcome = welcome
+        self.signature = None
+        self.setHeaderHidden(True)
+        self.setIndentation(16 if welcome else 12)
+        self.setColumnCount(3 if welcome else 2)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setRootIsDecorated(True)
+        self.setUniformRowHeights(True)
+        self.header().setStretchLastSection(False)
+        self.header().setMinimumSectionSize(20)
+        self.header().setSectionResizeMode(0, QHeaderView.Stretch)
+        self.header().setSectionResizeMode(1, QHeaderView.Fixed)
+        self.setColumnWidth(1, 65 if welcome else 50)
+        if welcome:
+            self.header().setSectionResizeMode(2, QHeaderView.Fixed)
+            self.setColumnWidth(2, 34)
+        self.itemClicked.connect(self.activate_node)
+        self.itemActivated.connect(self.keyboard_select)
+        self.setExpandsOnDoubleClick(False)
+        self.setStyleSheet(
+            "QTreeWidget{border:none;background:transparent;} QTreeWidget::item{min-height:34px; padding:0px;}"
+        )
+        self.menu_buttons = {}
+
+    def keyboard_select(self, item, col):
+        if self.hasFocus() and not QApplication.mouseButtons():
+            self.activate_node(item, col)
+
+    def activate_node(self, item, col):
+        node = item.data(0, Qt.UserRole)
+        if node is None:
+            item.setExpanded(not item.isExpanded())
+        elif self.welcome:
+            self.w.form.open_saved(node)
+        else:
+            self.w.select(node)
+
+    def sync(self):
+        w = self.w
+        sig = (
+            visual.DARK,
+            tuple(
+                (n, identity(n.server), n.server.name, n.state, n.archived)
+                for n in w.nodes
+            ),
+        )
+        if sig != self.signature:
+            scroll = self.verticalScrollBar().value()
+            collapsed = set()
+            for i in range(self.topLevelItemCount()):
+                host = self.topLevelItem(i)
+                if not host.isExpanded():
+                    collapsed.add((host.text(0),))
+                for j in range(host.childCount()):
+                    user = host.child(j)
+                    if not user.isExpanded():
+                        collapsed.add((host.text(0), user.text(0)))
+            self.clear()
+            self.menu_buttons = {}
+            self.leaves = {}
+            self.signature = sig
+            groups = {}
+            for n in w.nodes:
+                s = n.server
+                host = endpoint(s.host, s.ssh)[0]
+                groups.setdefault(host, {}).setdefault(s.user, []).append(n)
+            for address, users in sorted(groups.items()):
+                host = QTreeWidgetItem(self, [address])
+                host.setIcon(0, icon("server", BLUE))
+                host.setFirstColumnSpanned(True)
+                host.setToolTip(0, address)
+                font = host.font(0)
+                font.setBold(True)
+                host.setFont(0, font)
+                for user, nodes in sorted(users.items()):
+                    account = QTreeWidgetItem(host, [user])
+                    account.setFirstColumnSpanned(True)
+                    account.setToolTip(0, user)
+                    account.setForeground(0, QColor(visual.tone(BLUE)))
+                    for n in sorted(nodes, key=lambda n: n.server.ssh):
+                        s = n.server
+                        color = (
+                            TEAL
+                            if n.active
+                            else RED
+                            if n.error
+                            else BLUE
+                            if n.conn
+                            else GRAY
+                        )
+                        name = str(s.ssh)
+                        if self.welcome or s.name != s.default_name:
+                            name += "  ·  " + s.name
+                        if not n.archived:
+                            name += "  ·  临时"
+                        leaf = QTreeWidgetItem(account, [name, n.state])
+                        leaf.setData(0, Qt.UserRole, n)
+                        leaf.setToolTip(0, s.display)
+                        leaf.setForeground(1, QColor(visual.tone(color)))
+                        leaf.setTextAlignment(1, Qt.AlignCenter)
+                        leaf.setIcon(0, icon("dot", color))
+                        self.leaves[n] = leaf
+                        if self.welcome:
+                            tools = QWidget()
+                            box = layout(tools, gap=0)
+                            b = button(
+                                box,
+                                "",
+                                lambda n=n: self.w.server_menu(n, self.menu_buttons[n]),
+                                "icon",
+                                "more",
+                                "管理服务器",
+                            )
+                            self.menu_buttons[n] = b
+                            self.setItemWidget(leaf, 2, tools)
+                    account.setExpanded((address, user) not in collapsed)
+                host.setExpanded((address,) not in collapsed)
+            self.verticalScrollBar().setValue(scroll)
+        if not self.welcome:
+            if w.filter in self.leaves:
+                target = self.leaves[w.filter]
+                if self.currentItem() is not target:
+                    self.setCurrentItem(target)
+            else:
+                self.clearSelection()
+
+
 def saved_rows(w):
-    clear(w.saved)
     w.form.suggest()
-    for n in w.nodes:
-        card = frame(w.saved, "card", True, 12, 6)
-        row = frame(card)
-        label(
-            row,
-            (n.server.group + "  /  " if n.server.group else "")
-            + n.server.name
-            + ("" if n.archived else "  ·  临时"),
-            15,
-            INK,
-            600,
-            1,
-        )
-        badge(row, n.state, 1 if n.active else 3 if n.error else 0)
-        row = frame(card)
-        s = n.server
-        label(row, f"{s.user}@{s.host}:{s.ssh}", 12, GRAY, 400, 1)
-        button(
-            row,
-            "进入" if n.conn else "连接",
-            lambda n=n: w.form.open_saved(n),
-            "link",
-            "right",
-        )
-        b = button(row, "", lambda: None, "icon", "more", "管理此服务器")
-        b.clicked.connect(lambda checked=False, n=n, b=b: w.server_menu(n, b))
-    if not w.nodes:
-        label(w.saved, "还没有连接记录", 15, GRAY, 600)
-        label(
-            w.saved,
-            "存档后可从这里快速连接，输入主机名、显示名称或用户名时也会自动推荐。",
-            13,
-            GRAY,
-            wrap=True,
-        )
-    w.saved.addStretch()
+    w.saved_empty.setVisible(not w.nodes)
+    w.saved_tree.sync()
 
 
 def pair_card(w, n, box, target, key=None):

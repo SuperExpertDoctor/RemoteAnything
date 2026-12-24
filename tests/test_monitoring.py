@@ -16,7 +16,6 @@ class Monitoring(unittest.TestCase):
                 "node",
                 "gpu.lab",
                 "user",
-                group="vision",
                 boards=[Board("exp", 0, 0, logdir="~/runs/exp01")],
                 watches=[["name", "train.py"], ["cwd", "~/model"]],
             )

@@ -184,7 +184,7 @@ class RadarView(QFrame):
         self.summary = label(box, "", 14, INK, 600)
         self.table = t = QTableWidget(0, 7)
         t.setHorizontalHeaderLabels(
-            ["分组 / 别名", "GPU", "型号", "利用率", "可用 GiB", "总量 GiB", "状态"]
+            ["服务器 / 端口", "GPU", "型号", "利用率", "可用 GiB", "总量 GiB", "状态"]
         )
         t.verticalHeader().hide()
         t.setAlternatingRowColors(True)
@@ -245,7 +245,7 @@ class RadarView(QFrame):
             row = d.row
             idle, free = w.radar.data(row)
             text = [
-                (n.server.group or "未分组") + " / " + n.server.name,
+                n.server.display,
                 i,
                 row[1],
                 row[2] + "%" if number(row[2]) is not None else "—",

@@ -28,8 +28,9 @@ from board_view import guide, show_board, show_guide
 from curves import number
 from dashboard import (
     PAGES,
-    endpoint,
+    ServerTree,
     entry,
+    identity,
     monitoring,
     refresh_pair,
     saved_rows,
@@ -111,6 +112,9 @@ class Job:
         self.points = []
         self.note = "正在读取标量…"
         self.updated = ""
+
+
+RETRY_DELAYS = (3, 6, 12, 24, 48)
 
 
 class Node:
@@ -237,7 +241,9 @@ class Window(QMainWindow):
         head = frame(left, pad=(10, 9, 3, 0))
         label(head, "服务器", 12, GRAY, 600)
         head.addStretch()
-        self.hostscroll, self.listbox = self.scroll_area(left, 5)
+        self.listbox = frame(left, vertical=True, gap=0)
+        self.hostscroll = ServerTree(self, False)
+        left.addWidget(self.hostscroll, 1)
         button(left, "添加或切换服务器", lambda: self.home(True), "", "add")
         left.addSpacing(6)
         line(left)
@@ -436,40 +442,7 @@ class Window(QMainWindow):
             "picked" if self.filter is None else "server",
             "all",
         )
-        group = None
-        for node in sorted(self.nodes, key=lambda n: n.server.group.casefold()):
-            s = node.server
-            if group != s.group:
-                group = s.group
-                label(
-                    self.listbox,
-                    "   "
-                    + self.fontMetrics().elidedText(
-                        group or "未分组", Qt.ElideRight, 169
-                    ),
-                    12,
-                    GRAY,
-                    600,
-                )
-            col = (
-                TEAL
-                if node.active
-                else RED
-                if node.error
-                else BLUE
-                if node.conn
-                else "#ACB7C8"
-            )
-            title = self.fontMetrics().elidedText(s.name, Qt.ElideRight, 84)
-            button(
-                self.listbox,
-                "  " + title.replace("&", "&&") + "  ·  " + node.state,
-                lambda n=node: self.select(n),
-                "picked" if self.filter is node else "server",
-                "dot",
-                f"{s.name}  ·  {s.user}@{s.host}:{s.ssh}",
-                col,
-            )
+        self.hostscroll.sync()
         title = (
             PAGES[self.page][0]
             if self.page < 5
@@ -495,8 +468,9 @@ class Window(QMainWindow):
             return
         button(self.top, "保存记录", lambda: save_record(self), "", "save")
         if self.page == 1:
-            if nodes:
-                button(self.top, "全部启动", self.start_all, "", "play")
+            if any(n.active for n in nodes):
+                if any(n.jobs and n.active for n in nodes):
+                    button(self.top, "全部启动", self.start_all, "", "play")
                 button(self.top, "添加日志目录", self.add_task, "primary", "add")
             self.hint.setText(
                 "每 10 秒读取标量  ·  点击「软件内打开」查看完整界面和连接教程"
@@ -611,7 +585,7 @@ class Window(QMainWindow):
         ).setToolTip(s.name)
         badge(header, n.state, 1 if n.active else 3 if n.error else 2 if n.conn else 0)
         label(header, f"{s.user}@{s.host}:{s.ssh}", 12, GRAY, 400, 1)
-        if self.page == 1:
+        if self.page == 1 and n.active:
             button(header, "添加目录", lambda: self.edit_task(n), "link", "add")
         else:
             label(header, f"{s.interval} 秒采样", 12, GRAY)
@@ -636,6 +610,10 @@ class Window(QMainWindow):
         if self.page == 2:
             return
         if self.page == 1:
+            if not n.active:
+                line(card)
+                label(card, "请先连接 SSH，再管理 TensorBoard 任务。", 13, GRAY)
+                return
             if not n.jobs:
                 line(card)
                 label(
@@ -871,9 +849,7 @@ class Window(QMainWindow):
         dlg.deleteLater()
         if n:
             for other in self.nodes:
-                if n is not other and endpoint(
-                    other.server.host, other.server.ssh
-                ) == endpoint(dlg.value.host, dlg.value.ssh):
+                if n is not other and identity(other.server) == identity(dlg.value):
                     self.enter(other)
                     return
             n.server = dlg.value
@@ -894,7 +870,6 @@ class Window(QMainWindow):
         menu = QMenu(self)
         edit = menu.addAction("编辑服务器")
         edit.setEnabled(not n.conn and not n.retry_at)
-        add = menu.addAction("添加 TensorBoard 目录")
         logs = menu.addAction("会话日志")
         archive = menu.addAction("保存 SSH 存档") if not n.archived else None
         remove = menu.addAction("移除服务器")
@@ -905,10 +880,6 @@ class Window(QMainWindow):
             self.save()
         elif result == edit and not n.conn:
             self.edit_server(n)
-        elif result == add:
-            self.filter = n
-            self.view(1)
-            self.edit_task(n)
         elif result == logs:
             self.show_logs()
         elif (
@@ -952,9 +923,11 @@ class Window(QMainWindow):
         menu.deleteLater()
 
     def add_task(self):
-        nodes = self.visible()
+        nodes = [n for n in self.visible() if n.active]
+        if self.page != 1 or not nodes:
+            return
         if len(nodes) > 1:
-            names = [n.server.name for n in nodes]
+            names = [n.server.display for n in nodes]
             chosen, ok = QInputDialog.getItem(
                 self, "添加日志目录", "选择服务器", names, 0, False
             )
@@ -970,11 +943,19 @@ class Window(QMainWindow):
         self.save()
 
     def edit_task(self, n, j=None):
+        if (
+            self.page != 1
+            or not n.active
+            or self.screens.currentWidget() is not self.root
+        ):
+            return
         dlg = BoardEditor(
             self, [a.server for a in self.nodes], n.server, j.board if j else None
         )
-        if not dlg.exec():
+        if not dlg.exec() or not n.active or self.page != 1:
+            dlg.deleteLater()
             return
+        dlg.deleteLater()
         b = dlg.value
         new = Job(b)
         if j:
@@ -1061,8 +1042,7 @@ class Window(QMainWindow):
                 if (
                     other is not n
                     and other.conn
-                    and endpoint(n.server.host, n.server.ssh)
-                    == endpoint(other.server.host, other.server.ssh)
+                    and identity(n.server) == identity(other.server)
                 ):
                     self.filter = other
                     self.view(0)
@@ -1074,8 +1054,7 @@ class Window(QMainWindow):
             n.retry_at = 0
             if secret is None:
                 return
-            if n.server.reconnect:
-                n.secret = secret
+            n.secret = secret
             n.generation += 1
             gen = n.generation
             n.state = "连接中"
@@ -1113,7 +1092,7 @@ class Window(QMainWindow):
 
     def start_all(self):
         for n in self.visible():
-            if n.jobs:
+            if n.jobs and n.active:
                 self.connect_node(n, n.jobs)
 
     def start_job(self, n, j):
@@ -1174,7 +1153,7 @@ class Window(QMainWindow):
             self.render()
 
     def node_event(self, n, kind, v):
-        name = n.server.name
+        name = n.server.display
         if kind == "trust":
             event, host, typ, fp = v
             event.trusted = not n.conn.stop.is_set() and self.ask(
@@ -1186,13 +1165,8 @@ class Window(QMainWindow):
             n.host.latency = v
             return
         if kind == "offline":
-            again = (
-                n.recover
-                and n.conn.retryable
-                and n.server.reconnect
-                and bool(n.error)
-                and not self.closing
-            )
+            lost = n.recover and bool(n.error) and not self.closing
+            again = lost and n.conn.retryable and n.failures < len(RETRY_DELAYS)
             self.release_tools(n)
             n.host = Host()
             n.cpu = CPU()
@@ -1211,15 +1185,25 @@ class Window(QMainWindow):
                     j.state = "已停止"
             self.radar.sample(n)
             if again:
-                delay = min(60, 3 * 2 ** min(n.failures, 5))
-                n.failures = min(6, n.failures + 1)
+                delay = RETRY_DELAYS[n.failures]
+                n.failures += 1
                 n.retry_at = time.monotonic() + delay
                 n.state = "重连中"
-                n.error = f"SSH 已断开，{delay} 秒后自动重试。" + n.error[:160]
+                n.error = (
+                    f"SSH 已断开，{delay} 秒后进行第 {n.failures} / {len(RETRY_DELAYS)} 次重连。"
+                    + n.error[:160]
+                )
                 for j in n.resume:
                     j.state = "等待重连"
                 self.log(name, n.error)
             else:
+                if lost:
+                    message = (
+                        f"连续 {n.failures} 次重连失败"
+                        if n.failures >= len(RETRY_DELAYS)
+                        else "认证或配置异常，已停止重连"
+                    )
+                    alert(self, n.server.display + "  ·  " + message, [n.error[:200]])
                 self.forget_session(n)
                 self.log(name, "SSH 已断开")
         elif kind == "error":
@@ -1230,7 +1214,7 @@ class Window(QMainWindow):
         elif kind == "connected":
             n.state = "在线"
             self.log(name, "SSH 已连接")
-            n.recover = n.server.reconnect
+            n.recover = True
             n.failures = 0
             for j in n.jobs:
                 if j in n.waiting or j in n.resume:

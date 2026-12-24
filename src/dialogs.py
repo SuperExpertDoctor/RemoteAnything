@@ -84,17 +84,11 @@ class ServerEditor(Editor):
         )
         self.servers, self.current = servers, current
         s = current or Server("", "", "")
-        self.name = field(s.name, "例如 训练机 A，留空时使用主机名")
-        self.group = field(s.group, "例如 视觉组、实验室，留空为未分组")
-        self.group.setMaxLength(45)
-        self.reconnect = QCheckBox("意外断线后自动重连")
-        self.reconnect.setChecked(s.reconnect)
-        self.reconnect.setToolTip(
-            "仅在本次会话的内存中保留认证信息，手动断开或退出即释放。"
+        self.name = field(
+            "" if s.name == s.default_name else s.name, "选填，默认使用 IP@用户名"
         )
         self.host = field(s.host, "主机名或 IP 地址")
         self.ssh = spin(s.ssh)
-        self.ssh.setMaximumWidth(100)
         self.user = field(s.user, "SSH 用户名")
         self.auth = choice(
             [
@@ -111,17 +105,13 @@ class ServerEditor(Editor):
             secret.setEchoMode(QLineEdit.Password)
             secret.setClearButtonEnabled(True)
         self.inline_key.setMaxLength(MAX_INPUT + 1)
-        self.conda = field(s.conda, "自动查找，或填 ~/miniconda3/bin/conda")
         self.interval = spin(s.interval, 300)
         self.interval.setSuffix("  秒")
         f = self.form
-        f.addRow("服务器别名", self.name)
-        f.addRow("服务器分组", self.group)
-        row = QHBoxLayout()
-        row.addWidget(self.host, 1)
-        row.addWidget(self.ssh)
-        f.addRow("地址与端口", row)
+        f.addRow("服务器名称（选填）", self.name)
+        f.addRow("地址", self.host)
         f.addRow("用户名", self.user)
+        f.addRow("SSH 端口", self.ssh)
         f.addRow("登录方式", self.auth)
         f.addRow("SSH 登录密码", self.password)
         row = QHBoxLayout()
@@ -132,11 +122,7 @@ class ServerEditor(Editor):
         row.addWidget(self.inline_key, 1)
         self.paste_button = button(row, "粘贴", self.paste_key)
         f.addRow("密钥内容", row)
-        f.addRow("Conda 路径", self.conda)
         f.addRow("采样间隔", self.interval)
-        f.addRow("", self.reconnect)
-
-        hint = label(self.box, "", 12, GRAY, wrap=True)
 
         def update():
             mode = self.auth.currentData()
@@ -154,7 +140,6 @@ class ServerEditor(Editor):
                 )
             self.browse.setEnabled(mode == "key")
             self.paste_button.setEnabled(mode == "inline")
-            hint.setText("密码、私钥正文和口令不存档。加密私钥会另行询问解锁口令。")
 
         for widget in (self.password, self.key, self.inline_key):
             widget.setProperty("prompt", widget.placeholderText())
@@ -224,7 +209,10 @@ class ServerEditor(Editor):
             self.key.setText(path)
 
     def read(self):
-        name = self.name.text().strip() or self.host.text().strip()
+        name = (
+            self.name.text().strip()
+            or f"{self.host.text().strip()}@{self.user.text().strip()}"
+        )
         s = Server(
             name,
             self.host.text().strip(),
@@ -233,18 +221,14 @@ class ServerEditor(Editor):
             self.auth.currentData(),
             self.key.text().strip() if self.auth.currentData() == "key" else "",
             self.interval.value(),
-            self.conda.text().strip(),
+            self.current.conda if self.current else "",
             self.current.boards if self.current else [],
-            self.group.text().strip(),
-            self.reconnect.isChecked(),
             self.current.watches if self.current else [],
         )
         s.config().validate()
         for other in self.servers:
             if other is self.current:
                 continue
-            if other.name == s.name:
-                raise ValueError("此显示名称已使用，请为服务器设置不同名称。")
             if (other.host.lower(), other.ssh, other.user) == (
                 s.host.lower(),
                 s.ssh,
@@ -290,13 +274,6 @@ class PasteKeyDialog(QDialog):
         self.pw = field(placeholder="未加密的私钥请留空")
         self.pw.setEchoMode(QLineEdit.Password)
         box.addWidget(self.pw)
-        label(
-            box,
-            "私钥和口令仅用于本次连接，不写入配置、日志或临时文件。",
-            12,
-            GRAY,
-            wrap=True,
-        )
         line(box)
         actions = QHBoxLayout()
         box.addLayout(actions)
@@ -352,6 +329,10 @@ class BoardEditor(Editor):
             ],
             b.mode,
         )
+        self.conda = field(
+            server.conda if b.conda is None else b.conda,
+            "留空自动查找，或填 ~/miniconda3/bin/conda",
+        )
         self.env = field(b.env, "环境名或绝对路径")
         self.path = field(b.logdir, "/data/experiment/runs")
         self.remote = field(str(b.remote or ""), "自动选择")
@@ -364,6 +345,7 @@ class BoardEditor(Editor):
         for caption, widget in [
             ("任务名称", self.name),
             ("启动方式", self.mode),
+            ("Conda 路径", self.conda),
             ("Conda 环境", self.env),
             ("远端日志目录", self.path),
             ("远端服务端口", self.remote),
@@ -373,6 +355,7 @@ class BoardEditor(Editor):
 
         def update():
             self.env.setEnabled(self.mode.currentData() == "launch")
+            self.conda.setEnabled(self.env.isEnabled())
             self.path.setEnabled(self.env.isEnabled())
             self.remote.setPlaceholderText(
                 "自动选择"
@@ -400,6 +383,7 @@ class BoardEditor(Editor):
             self.env.text().strip(),
             path,
             mode,
+            self.conda.text().strip(),
         )
         self.server.config(b).validate()
         if b.local and b.local in self.local_used:

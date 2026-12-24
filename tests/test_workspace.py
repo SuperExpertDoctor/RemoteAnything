@@ -185,6 +185,7 @@ class WorkspaceTests(unittest.TestCase):
         n.conn = object()
         self.w.home(True)
         self.form.host.setText("gpu.LAB.")
+        self.form.user.setText("alice")
         self.form.ssh.setValue(2201)
         with patch.object(QMessageBox, "question") as prompt:
             self.form.submit()
@@ -200,6 +201,109 @@ class WorkspaceTests(unittest.TestCase):
         remove_profile(self.w, self.w.nodes[0])
         self.assertFalse(self.w.nodes)
         self.assertEqual(load_profiles(self.w.file), [])
+
+    def test_ip_user_port_tree_and_repeat(self):
+        w, f = self.w, self.form
+        for user, port in [("root", 22), ("alice", 2222), ("alice", 22)]:
+            f.host.setText("192.0.2.40")
+            f.user.setText(user)
+            f.ssh.setValue(port)
+            f.password.setText("mock")
+            with patch.object(QMessageBox, "question", return_value=QMessageBox.Yes):
+                f.submit()
+        w.home(True)
+        tree = w.saved_tree
+        self.assertEqual(len(w.nodes), 3)
+        self.assertEqual(tree.topLevelItemCount(), 1)
+        host = tree.topLevelItem(0)
+        self.assertEqual(host.childCount(), 2)
+        self.assertEqual(host.child(0).text(0), "alice")
+        self.assertEqual(host.child(0).childCount(), 2)
+        self.assertEqual(w.nodes[2].server.name, "192.0.2.40@alice")
+        for n in w.nodes:
+            n.conn = object()
+        f.host.setText("192.0.2.40")
+        f.user.setText("alice")
+        f.ssh.setValue(22)
+        f.submit()
+        self.assertIs(w.filter, w.nodes[2])
+        self.assertEqual(w.connect_node.call_count, 3)
+
+    def test_reconnect_stops_after_five_failures(self):
+        from app import Node
+
+        n = Node(Server("a", "host", "test"))
+        self.w.nodes.append(n)
+        n.recover = True
+        n.secret = "mock"
+        with patch("app.alert") as notify:
+            for i in range(5):
+                n.conn = Mock(retryable=True)
+                n.error = "connection lost"
+                self.w.node_event(n, "offline", None)
+                self.assertGreater(n.retry_at, 0)
+                self.assertEqual(n.failures, i + 1)
+                notify.assert_not_called()
+            n.conn = Mock(retryable=True)
+            n.error = "connection lost"
+            self.w.node_event(n, "offline", None)
+            notify.assert_called_once()
+            self.assertIn("5 次", notify.call_args.args[1])
+            self.assertFalse(n.retry_at)
+            self.assertIsNone(n.secret)
+
+    def test_directory_actions_require_active_tensorboard_page(self):
+        from PySide6.QtWidgets import QPushButton
+
+        from app import Node
+
+        w = self.w
+        n = Node(Server("a", "host", "test"))
+        w.nodes.append(n)
+        w.show()
+
+        def add_actions():
+            self.app.processEvents()
+            return [
+                b.text()
+                for b in w.findChildren(QPushButton)
+                if b.isVisible() and "目录" in b.text()
+            ]
+
+        self.assertFalse(add_actions())
+        w.view(1)
+        self.assertFalse(add_actions())
+        with patch("app.BoardEditor") as dialog:
+            w.edit_task(n)
+            dialog.assert_not_called()
+            n.state = "在线"
+            n.conn = object()
+            w.view(0)
+            w.edit_task(n)
+            dialog.assert_not_called()
+            w.view(1)
+            self.assertIn("添加日志目录", add_actions())
+            dialog.return_value.exec.return_value = False
+            w.add_task()
+            dialog.assert_called_once()
+        w.home(True)
+        self.assertFalse(add_actions())
+
+    def test_conda_path_follows_board_and_legacy_defaults(self):
+        from dialogs import BoardEditor
+
+        s = Server("node", "host", "test", conda="/opt/conda")
+        legacy = Board("train", 0, 0)
+        self.assertEqual(s.config(legacy).conda, "/opt/conda")
+        editor = BoardEditor(self.w, [s], s, legacy)
+        self.assertEqual(editor.conda.text(), "/opt/conda")
+        editor.conda.setText("~/miniforge/bin/conda")
+        self.assertEqual(s.config(editor.read()).conda, "~/miniforge/bin/conda")
+        editor.conda.clear()
+        self.assertEqual(s.config(editor.read()).conda, "")
+        self.assertFalse(hasattr(self.form, "conda"))
+        self.assertFalse(hasattr(self.form, "reconnect"))
+        self.assertFalse(hasattr(self.form, "group"))
 
     def test_snapshot_only_current_samples(self):
         self.submit(QMessageBox.No)
