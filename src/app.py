@@ -147,7 +147,7 @@ class Window(QMainWindow):
         self.resize(min(1260, screen.width() - 30), min(845, screen.height() - 58))
         self.setMinimumSize(860, 580)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        self.setWindowFlag(Qt.WindowMaximizeButtonHint, True)
+        self.setWindowFlag(Qt.FramelessWindowHint, True)
         self.new_node = Node
         self.record_dir = (
             HOME / "archive" / "records" if data == DATA else data / "records"

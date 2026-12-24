@@ -10,9 +10,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from titlebar import TitleBar
 from visual import GRAY, INK, button, frame, label, layout, line
 
-VERSION = "1.0.5"
+VERSION = "1.0.6"
 MODES = {"ask": "每次询问", "minimize": "最小化到任务栏", "exit": "直接退出"}
 
 
@@ -116,11 +117,12 @@ def reset_layout(w):
 
 
 def setup_menus(w):
-    bar = w.menuBar()
-    bar.setNativeMenuBar(False)
+    bar = TitleBar(w)
+    w.setMenuBar(bar)
     brand = QWidget(bar)
+    brand.setAttribute(Qt.WA_TransparentForMouseEvents)
     brand.setObjectName("applicationBrand")
-    strip = layout(brand, pad=(6, 0, 14, 0), gap=7)
+    strip = layout(brand, pad=(14, 0, 14, 0), gap=7)
     logo = label(strip, "")
     logo.setPixmap(w.windowIcon().pixmap(22, 22))
     label(strip, "RemoteAnything", 14, INK, 700)

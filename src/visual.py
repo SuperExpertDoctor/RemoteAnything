@@ -69,8 +69,8 @@ QScrollBar::handle:vertical {background:#CDD6E5;border-radius:4px;min-height:36p
 QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical {height:0;}
 QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical {background:transparent;}
 QToolTip {color:white;background:#182743;padding:6px;border:none;}
-QMenuBar {background:white; padding:3px 8px;border-bottom:1px solid #DFE5EF;}
-QMenuBar::item {padding:4px 13px;border-radius:4px;}
+QMenuBar {background:white; padding:0;border-bottom:1px solid #DFE5EF;}
+QMenuBar::item {padding:8px 13px;border-radius:4px;}
 QMenuBar::item:selected {background:#EDF2FF;}
 QSplitter::handle:horizontal {background:#DFE5EF;margin:0 3px;}
 QSplitter::handle:vertical {background:#DFE5EF;margin:3px 0;}

@@ -460,6 +460,54 @@ class WorkspaceTests(unittest.TestCase):
         w.render()
         self.assertEqual(row.styleSheet(), initial)
 
+    def test_window_buttons_share_menu_row(self):
+        w = self.w
+        w.show()
+        self.app.processEvents()
+        bar = w.menuBar()
+        self.assertTrue(w.windowFlags() & Qt.FramelessWindowHint)
+        buttons = bar.cornerWidget(Qt.TopRightCorner)
+        self.assertGreater(buttons.x(), bar.actionGeometry(bar.actions()[-1]).right())
+        self.assertEqual(buttons.geometry().right(), w.width() - 1)
+        self.assertEqual(
+            [b.accessibleName() for b in (bar.minimize, bar.maximize, bar.close_button)],
+            ["最小化", "最大化", "关闭"],
+        )
+        QTest.mouseClick(bar.maximize, Qt.LeftButton)
+        self.app.processEvents()
+        self.assertTrue(w.isMaximized())
+        self.assertEqual(bar.maximize.toolTip(), "还原")
+        self.assertFalse(any(h.isVisible() for h in bar.handles))
+        QTest.mouseDClick(bar, Qt.LeftButton, pos=QPoint(480, 16))
+        self.app.processEvents()
+        self.assertFalse(w.isMaximized())
+        self.assertEqual(bar.maximize.toolTip(), "最大化")
+        self.assertTrue(all(h.isVisible() for h in bar.handles))
+        QTest.mouseClick(bar.minimize, Qt.LeftButton)
+        self.assertTrue(w.isMinimized())
+        w.showNormal()
+        with patch("app.choose_close", return_value=None) as ask:
+            QTest.mouseClick(bar.close_button, Qt.LeftButton)
+            ask.assert_called_once_with(w)
+        self.assertTrue(w.isVisible())
+
+    def test_title_drag_and_resize_use_system_operations(self):
+        w = self.w
+        w.show()
+        self.app.processEvents()
+        bar = w.menuBar()
+        handle = w.windowHandle()
+        with patch.object(handle, "startSystemMove") as move:
+            QTest.mousePress(bar, Qt.LeftButton, pos=QPoint(465, 14))
+            QTest.mouseMove(bar, QPoint(502, 16))
+            QTest.mouseRelease(bar, Qt.LeftButton, pos=QPoint(502, 16))
+            move.assert_called_once()
+        with patch.object(handle, "startSystemResize") as resize:
+            for grip in bar.handles:
+                QTest.mouseClick(grip, Qt.LeftButton)
+                resize.assert_called_with(grip.edges)
+            self.assertEqual(resize.call_count, 8)
+
     def test_app_brand_stays_on_left(self):
         w = self.w
         self.sample_nodes()
