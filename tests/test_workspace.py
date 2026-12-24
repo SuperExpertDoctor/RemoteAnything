@@ -1,0 +1,150 @@
+import os
+import time
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import Mock, patch
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtWidgets import QApplication, QMessageBox
+
+from app import Window, application
+from dashboard import endpoint
+from files import safe_name
+from fleet import Board, Server, load_profiles
+from monitor import CPU, existing_port, update_processes
+from records import load_record, persist, remove_profile, snapshot
+
+
+class WorkspaceTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or application()
+
+    def setUp(self):
+        self.folder = TemporaryDirectory()
+        root = Path(self.folder.name)
+        self.w = Window(root, root)
+        self.w.connect_node = Mock()
+        self.w.ask = Mock(return_value=True)
+        self.form = self.w.form
+
+    def tearDown(self):
+        for n in self.w.nodes:
+            n.conn = None
+        self.w.close()
+        self.w.deleteLater()
+        self.app.processEvents()
+        self.folder.cleanup()
+
+    def submit(self, choice):
+        self.form.name.setText("训练主机")
+        self.form.host.setText("GPU.lab")
+        self.form.ssh.setValue(2201)
+        self.form.user.setText("alice")
+        self.form.auth.setCurrentIndex(self.form.auth.findData("inline"))
+        with patch.object(QMessageBox, "question", return_value=choice) as prompt:
+            self.form.submit()
+            prompt.assert_called_once()
+
+    def test_saved_completion_and_forget_connected(self):
+        self.submit(QMessageBox.Yes)
+        (n,) = self.w.nodes
+        (stored,) = load_profiles(self.w.file)
+        self.assertEqual((stored.auth, stored.key), ("inline", ""))
+        self.assertNotIn("password", self.w.file.read_text(encoding="utf8"))
+        for field, part in [
+            (self.form.host, "pu.l"),
+            (self.form.name, "训练"),
+            (self.form.user, "LIC"),
+        ]:
+            c = field.completer()
+            c.setCompletionPrefix(part)
+            self.assertEqual(c.completionCount(), 1)
+            c.activated[str].emit(c.currentCompletion())
+            self.assertEqual(self.form.host.text(), "GPU.lab")
+            self.assertEqual(self.form.name.text(), "训练主机")
+            self.assertEqual(self.form.ssh.value(), 2201)
+            self.assertEqual(self.form.user.text(), "alice")
+            self.assertEqual(self.form.auth.currentData(), "inline")
+        n.conn = object()
+        self.w.view(5)
+        remove_profile(self.w, n)
+        self.assertIsNotNone(n.conn)
+        self.assertFalse(n.archived)
+        self.w.save()
+        self.assertEqual(self.form.model.rowCount(), 0)
+        self.assertEqual(load_profiles(self.w.file), [])
+
+    def test_temporary_connection_and_duplicate_jump(self):
+        self.submit(QMessageBox.No)
+        self.assertEqual(load_profiles(self.w.file), [])
+        self.assertEqual(self.form.model.rowCount(), 0)
+        (n,) = self.w.nodes
+        n.conn = object()
+        self.w.home(True)
+        self.form.host.setText("gpu.LAB.")
+        self.form.ssh.setValue(2201)
+        with patch.object(QMessageBox, "question") as prompt:
+            self.form.submit()
+            prompt.assert_not_called()
+        self.assertIs(self.w.filter, n)
+        self.w.connect_node.assert_called_once_with(n)
+
+    def test_cancel_and_delete_offline(self):
+        self.submit(QMessageBox.Cancel)
+        self.assertFalse(self.w.nodes)
+        self.w.connect_node.assert_not_called()
+        self.submit(QMessageBox.Yes)
+        remove_profile(self.w, self.w.nodes[0])
+        self.assertFalse(self.w.nodes)
+        self.assertEqual(load_profiles(self.w.file), [])
+
+    def test_snapshot_only_current_samples(self):
+        self.submit(QMessageBox.No)
+        n = self.w.nodes[0]
+        n.state = "在线"
+        now = time.time()
+        n.cpu.add(now - 80, [500, 200, 8, 5, 16])
+        n.cpu.add(now, [600, 220, 8, 6, 16])
+        rec = snapshot([n], "test", 60)
+        loaded = load_record(persist(self.w.record_dir, rec))
+        self.assertEqual(loaded["servers"][0]["cpu"], [[now, 80, 6]])
+        self.assertNotIn("alice", str(loaded))
+
+
+class MonitoringTests(unittest.TestCase):
+    def test_cpu_first_sample_and_counter_reset(self):
+        cpu = CPU()
+        for t, total in enumerate([20, 10, 30]):
+            cpu.add(t, [total, 3, 8, 2, 8])
+        self.assertEqual([p[1] for p in cpu.samples], [None, None, 100])
+
+    def test_process_per_gpu_and_pid_reuse(self):
+        row = [0, 43, "train", 100, 110, 7]
+        current = update_processes({}, 1, [row, [1, *row[1:]]])
+        self.assertEqual(len(current), 2)
+        current = update_processes(current, 2, [row])
+        self.assertEqual(len(current[0, 43, 7, "train"].samples), 2)
+        current = update_processes(current, 3, [[0, 43, "train", 10, None, 8]])
+        self.assertEqual(list(current[0, 43, 8, "train"].samples), [(3, 10, None)])
+        self.assertEqual(update_processes(current, 4, []), {})
+
+    def test_auto_ports_and_multi_instance(self):
+        Server("a", "gpu.lab", "test").config(Board("run", 0, 0)).validate()
+        with patch("monitor.run_json", side_effect=[[7123], [], [6007, 7001]]):
+            self.assertEqual(existing_port(None), 7123)
+            self.assertEqual(existing_port(None), 6006)
+            with self.assertRaises(ValueError):
+                existing_port(None)
+
+    def test_equivalent_hosts(self):
+        self.assertEqual(endpoint("2001:0db8::1", 22), endpoint("2001:db8::1", 22))
+        self.assertNotEqual(endpoint("gpu.lab", 2201), endpoint("gpu.lab", 22))
+
+    def test_sftp_rejects_unsafe_names(self):
+        for name in ["..", "/etc", r"a\b", "a:b", "../a", ""]:
+            with self.assertRaises(ValueError):
+                safe_name(name)
+        self.assertEqual(safe_name("模型 1"), "模型 1")

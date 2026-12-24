@@ -1,0 +1,122 @@
+"""Linux process samples. A missing measurement is never a zero."""
+
+import json
+import shlex
+import time
+from collections import deque
+
+from session import read_available
+
+PROCESS_SCRIPT = r"""
+import subprocess,xml.etree.ElementTree as ET,os,json,re
+from pathlib import Path
+stats=[int(i) for i in Path('/proc/stat').read_text().splitlines()[0].split()[1:9]]
+mem={s.split(':')[0]:int(s.split()[1]) for s in Path('/proc/meminfo').read_text().splitlines() if ':' in s}
+total=mem['MemTotal']
+avail=mem.get('MemAvailable',mem.get('MemFree',0))
+cpu=[sum(stats),sum(stats[3:5]),os.cpu_count(),(total-avail)/1048576,total/1048576]
+result=[]
+issue=''
+try:
+    root=ET.fromstring(subprocess.check_output(['nvidia-smi','-q','-x'],timeout=9))
+    result=[]
+    for idx,device in enumerate(root.findall('gpu')):
+        for proc in device.findall('processes/process_info'):
+            pid=proc.findtext('pid','')
+            if not pid.isdigit(): continue
+            name=proc.findtext('process_name') or '—'
+            mem=proc.findtext('used_memory') or ''
+            gpu=float(mem.split()[0]) if re.match(r'^\d+(\.\d+)?\s+MiB',mem) else None
+            rss=start=None
+            try:
+                with open('/proc/'+pid+'/stat') as f:
+                    parts=f.read().rsplit(')',1)[1].split()
+                    start=int(parts[19])
+                    rss=int(parts[21])*os.sysconf('SC_PAGE_SIZE')/1048576
+            except (OSError,IndexError,ValueError): pass
+            result.append([idx,int(pid),name,gpu,rss,start])
+except Exception:
+    issue='无法读取 NVIDIA 进程，请检查 nvidia-smi 和驱动。'
+print('RA_RESULT '+json.dumps([cpu,result,issue]))
+"""
+DISCOVER = r"""
+import json,os,glob
+ports=set()
+for fn in glob.glob(os.path.expanduser('~/.tensorboard-info/pid-*.info')):
+    try:
+        with open(fn) as f: info=json.load(f)
+        os.kill(int(info['pid']),0)
+        port=int(info['port'])
+        if 0<port<65536: ports.add(port)
+    except (ValueError,TypeError,KeyError,OSError): pass
+print('RA_RESULT '+json.dumps(sorted(ports)))
+"""
+
+
+def run_json(transport, code):
+    with transport.open_session(timeout=8) as ch:
+        ch.set_combine_stderr(True)
+        ch.exec_command("LC_ALL=C python3 -c " + shlex.quote(code))
+        deadline = time.monotonic() + 14
+        data = bytearray()
+        while True:
+            data.extend(read_available(ch))
+            if len(data) > 4 * 1024 * 1024 or time.monotonic() > deadline:
+                raise TimeoutError("远端查询超时或结果过大")
+            if ch.exit_status_ready() and not ch.recv_ready():
+                break
+            time.sleep(0.05)
+    for line in reversed(data.decode("utf8", "replace").splitlines()):
+        if line.startswith("RA_RESULT "):
+            return json.loads(line[10:])
+    raise ValueError("进程采集需要远端 python3 和 nvidia-smi。")
+
+
+def existing_port(transport):
+    try:
+        ports = run_json(transport, DISCOVER)
+    except Exception:
+        ports = []
+    if len(ports) > 1:
+        raise ValueError("发现多个已有实例，请在任务中明确远端端口。")
+    return ports[0] if ports else 6006
+
+
+class Process:
+    def __init__(self):
+        self.samples = deque(maxlen=3900)
+
+
+def update_processes(previous, t, rows):
+    current = {}
+    for gpu, pid, name, vram, rss, start in rows:
+        key = (gpu, pid, start, name)
+        item = current.get(key) or previous.get(key) or Process()
+        if key in current:
+            old = item.samples.pop()[1]
+            vram = old + vram if old is not None and vram is not None else None
+        item.samples.append((t, vram, rss))
+        while item.samples[0][0] < t - 3610:
+            item.samples.popleft()
+        current[key] = item
+    return current
+
+
+class CPU:
+    def __init__(self):
+        self.prev = None
+        self.samples = deque(maxlen=3900)
+        self.total = 0
+        self.cores = 0
+
+    def add(self, t, data):
+        ticks, idle, self.cores, used, self.total = data
+        util = None
+        if self.prev and ticks > self.prev[0]:
+            util = max(
+                0, min(100, 100 * (1 - (idle - self.prev[1]) / (ticks - self.prev[0])))
+            )
+        self.prev = ticks, idle
+        self.samples.append((t, util, used))
+        while self.samples[0][0] < t - 3610:
+            self.samples.popleft()

@@ -1,0 +1,4 @@
+paramiko==5.1.0
+PySide6-Essentials==6.12.1
+PySide6-Addons==6.12.1
+PySide6-WebEngine==6.12.1.140

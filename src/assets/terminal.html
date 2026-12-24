@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh"><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' qrc: 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src data:; font-src data:;">
+<link rel="stylesheet" href="xterm.css">
+<style>body {background:#0f192e;margin:0;padding:0} #shell{position:absolute;inset:12px 5px 12px 14px}</style>
+<div id="shell"></div>
+<script src="qrc:///qtwebchannel/qwebchannel.js"></script>
+<script src="xterm.js"></script><script src="addon-fit.js"></script>
+<script>
+const term=new Terminal({fontSize:14,fontFamily:'Consolas,"Microsoft YaHei UI",monospace',
+    cursorBlink:true,scrollback:4000,allowProposedApi:true,theme:{
+      background:'#0f192e',foreground:'#e1e9f8',cursor:'#65dfc6',blue:'#86afff',green:'#64dbbc',brightBlue:'#89b1ff'}});
+const fit=new FitAddon.FitAddon();
+term.loadAddon(fit);
+term.open(document.getElementById('shell'));
+new QWebChannel(qt.webChannelTransport,channel=>{
+  const api=channel.objects.shell;
+  term.onData(data=>api.input(data));
+  term.onResize(({cols,rows})=>api.resize(cols,rows));
+  term.parser.registerOscHandler(777, data=>{
+    if(data.startsWith('RA;')) api.directory(data.slice(3));
+    return true;
+  });
+  api.output.connect(text=>term.write(text));
+  api.focusTerm.connect(()=>term.focus());
+  api.clearScreen.connect(()=>term.clear());
+  api.copyRequest.connect(()=>api.selection(term.getSelection()));
+  window.addEventListener("resize",()=>fit.fit());
+  fit.fit();
+  api.ready(term.cols,term.rows);
+  term.focus();
+});
+</script></html>

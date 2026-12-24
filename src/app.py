@@ -1,0 +1,1245 @@
+"""RemoteAnything · GPU and TensorBoard monitoring."""
+
+import os
+import queue
+import sys
+import threading
+import time
+from collections import deque
+from pathlib import Path
+
+from PySide6.QtCore import QLockFile, Qt, QTimer
+from PySide6.QtGui import QColor, QIcon, QPalette
+from PySide6.QtWidgets import (
+    QApplication,
+    QComboBox,
+    QInputDialog,
+    QLineEdit,
+    QMainWindow,
+    QMenu,
+    QMessageBox,
+    QScrollArea,
+    QSizePolicy,
+    QStackedWidget,
+    QWidget,
+)
+
+from board_view import guide, show_board, show_guide
+from curves import number
+from dashboard import (
+    PAGES,
+    endpoint,
+    entry,
+    monitoring,
+    refresh_pair,
+    saved_rows,
+    switch_theme,
+    theme,
+)
+from dialogs import BoardEditor, PasteKeyDialog, ServerEditor
+from files import Transfer
+from fleet import Connection, load_profiles, save_profiles
+from log_dialog import LogDialog
+from monitor import CPU, update_processes
+from records import record_list, save_record
+from session import background
+from session_log import History, load_limit
+from shell_view import ShellView
+from visual import (
+    BLUE,
+    CSS,
+    GRAY,
+    INK,
+    RED,
+    TEAL,
+    VIOLET,
+    Plot,
+    badge,
+    button,
+    clear,
+    frame,
+    icon,
+    label,
+    layout,
+    line,
+)
+
+HOME = (
+    Path(sys.executable).parent
+    if getattr(sys, "frozen", False)
+    else Path(__file__).resolve().parent.parent
+)
+DATA = HOME / "archive" / "profiles"
+LEGACY = Path(os.environ.get("LOCALAPPDATA", Path.home() / ".config")) / "TensorDesk"
+
+
+class Device:
+    def __init__(self):
+        self.samples = deque(maxlen=3900)
+        self.row = None
+
+    def add(self, t, row):
+        self.row = row
+        util, used = number(row[2]), number(row[3])
+        self.samples.append(
+            (
+                t,
+                util if util is not None and 0 <= util <= 100 else None,
+                used / 1024 if used is not None and used >= 0 else None,
+            )
+        )
+        while self.samples and self.samples[0][0] < t - 3610:
+            self.samples.popleft()
+
+
+class Job:
+    def __init__(self, board):
+        self.board = board
+        self.viewer = None
+        self.instructions = ""
+        self.worker = None
+        self.state = "已停止"
+        self.error = ""
+        self.reset()
+
+    def reset(self):
+        self.pairs = []
+        self.selected = None
+        self.points = []
+        self.note = "正在读取标量…"
+        self.updated = ""
+
+
+class Node:
+    def __init__(self, server):
+        self.server = server
+        self.archived = True
+        self.jobs = [Job(b) for b in server.boards]
+        self.conn = None
+        self.state = "未连接"
+        self.devices = {}
+        self.cpu = CPU()
+        self.processes = {}
+        self.proc_error = ""
+        self.tools = {}
+        self.waiting = []
+        self.issue = ""
+        self.error = ""
+        self.last = 0
+        self.generation = 0
+
+    @property
+    def active(self):
+        return self.state == "在线"
+
+
+class Window(QMainWindow):
+    def __init__(self, data=DATA, legacy=LEGACY):
+        super().__init__()
+        self.setWindowTitle("RemoteAnything  ·  SSH 工作区")
+        self.setWindowIcon(QIcon(str(Path(__file__).with_name("app.ico"))))
+        screen = QApplication.primaryScreen().availableGeometry()
+        self.resize(min(1260, screen.width() - 30), min(845, screen.height() - 58))
+        self.setMinimumSize(920, 550)
+        self.new_node = Node
+        self.record_dir = (
+            HOME / "archive" / "records" if data == DATA else data / "records"
+        )
+        folder = HOME / "logs" if data == DATA else data / "logs"
+        self.theme_file = data / "theme.txt"
+        try:
+            mode = self.theme_file.read_text(encoding="utf8").strip()
+        except OSError:
+            mode = "云白"
+        theme(mode)
+        self.file = data / "servers.json"
+        self.hosts = data / "known_hosts"
+        self.q = queue.Queue()
+        self.log_settings = data / "log_limits.json"
+        self.log_lock = QLockFile(str(folder / "session.lock"))
+        self.log_error = ""
+        limit = load_limit(self.log_settings)
+        try:
+            data.mkdir(exist_ok=True, parents=True)
+            folder.mkdir(exist_ok=True, parents=True)
+            if not self.log_lock.tryLock(0):
+                raise OSError("日志文件被占用或目录不可写")
+            self.logs = History(limit, folder / "session.log")
+        except OSError as exc:
+            self.log_error = str(exc)
+            self.logs = History(limit)
+        self.logbox = None
+        self.closing = False
+        self.cutoff = 0
+        self.page = 0
+        self.filter = None
+        self.seconds = 60
+        self.views = {}
+        self.cards = {}
+        self.scrolls = [0] * 6
+        self.nodes = []
+        self.dirty = False
+        try:
+            servers = load_profiles(self.file, legacy / "settings.json")
+            self.nodes = [Node(s) for s in servers]
+            if servers and not self.file.exists():
+                save_profiles(self.file, servers)
+            if not self.hosts.exists() and (legacy / "known_hosts").is_file():
+                data.mkdir(exist_ok=True, parents=True)
+                self.hosts.write_bytes((legacy / "known_hosts").read_bytes())
+        except Exception as exc:
+            self.log("系统", str(exc))
+            QMessageBox.warning(self, "配置读取失败", f"{exc}\n请检查 {self.file}。")
+        self.shell()
+        self.render(False)
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.events)
+        self.timer.start(120)
+        self.clock = QTimer(self)
+        self.clock.timeout.connect(self.tick)
+        self.clock.timeout.connect(self.flush_logs)
+        self.clock.start(1000)
+
+    def shell(self):
+        root = QWidget()
+        self.root = root
+        self.screens = QStackedWidget()
+        self.setCentralWidget(self.screens)
+        self.screens.addWidget(root)
+        row = layout(root, gap=0)
+        left = frame(row, "sidebar", True, (12, 16, 12, 12), 4)
+        left.parentWidget().setFixedWidth(231)
+        brand = frame(left, pad=(4, 0, 0, 0), gap=7)
+        logo = label(brand, "")
+        logo.setPixmap(self.windowIcon().pixmap(30, 30))
+        label(brand, "RemoteAnything", 18, INK, 750)
+        brand.addStretch()
+        left.addSpacing(13)
+        self.nav = frame(left, vertical=True, gap=5)
+        left.addSpacing(6)
+        line(left)
+        head = frame(left, pad=(10, 9, 3, 0))
+        label(head, "服务器", 12, GRAY, 600)
+        head.addStretch()
+        self.hostscroll, self.listbox = self.scroll_area(left, 5)
+        button(left, "添加或切换服务器", lambda: self.home(True), "", "add")
+        left.addSpacing(6)
+        line(left)
+        button(left, "   存档中心", lambda: self.view(5), "nav", "archive")
+        tools = frame(left, gap=4)
+        button(tools, "会话日志", self.show_logs, "link", "log")
+        tools.addStretch()
+        style = button(
+            tools, "主题", lambda: switch_theme(self, style), "link", "theme"
+        )
+        main = frame(row, vertical=True, gap=0, stretch=1)
+        self.top = frame(main, "bar", pad=(26, 15, 24, 15), gap=10)
+        self.top.parentWidget().setFixedHeight(80)
+        content = frame(main, vertical=True, pad=(25, 16, 16, 8), gap=10, stretch=1)
+        self.overview = frame(content, pad=(0, 0, 10, 0))
+        self.workspaces = QStackedWidget()
+        self.workspaces.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
+        content.addWidget(self.workspaces, 1)
+        self.workspaces.hide()
+        self.scroll, self.stack = self.scroll_area(content, 15)
+        self.footer = frame(main, pad=(26, 3, 26, 12))
+        self.hint = label(self.footer, "", 12, GRAY, stretch=1)
+        self.timestamp = label(self.footer, "", 12, GRAY)
+        self.gateway = entry(self)
+        self.screens.addWidget(self.gateway)
+        self.home(True)
+
+    def home(self, show):
+        self.screens.setCurrentWidget(self.gateway if show else self.root)
+        if show:
+            saved_rows(self)
+            self.form.host.setFocus()
+        else:
+            self.render()
+
+    def enter(self, n):
+        self.filter = n
+        self.view(0)
+        if n and not n.conn:
+            self.connect_node(n)
+
+    def release_tools(self, n):
+        for tool in n.tools.values():
+            tool.stop()
+            self.workspaces.removeWidget(tool)
+            tool.deleteLater()
+        n.tools.clear()
+        for j in n.jobs:
+            if j.viewer:
+                j.viewer.close()
+
+    def show_tool(self, nodes):
+        if self.filter is None and len(nodes) > 1:
+            active = [n for n in nodes if n.active]
+            n = active[0] if active else nodes[0]
+        else:
+            n = nodes[0]
+        self.hint.setText(
+            "终端和传输任务在切换页面后保持运行。断开服务器会关闭该主机的工作区。"
+        )
+        label(self.overview, n.server.name, 15, INK, 650)
+        badge(self.overview, n.state, 1 if n.active else 0)
+        label(
+            self.overview,
+            f"{n.server.user}@{n.server.host}:{n.server.ssh}",
+            13,
+            GRAY,
+            stretch=1,
+        )
+        if n.active:
+            self.scroll.hide()
+            self.workspaces.show()
+            if self.page not in n.tools:
+                tool = (ShellView if self.page == 3 else Transfer)(n.conn.transport)
+                self.workspaces.addWidget(tool)
+                n.tools[self.page] = tool
+            self.workspaces.setCurrentWidget(n.tools[self.page])
+            button(self.top, "断开", lambda: self.toggle(n), "stop", "power", color=RED)
+        else:
+            card = frame(self.stack, "card", True, 28, 12)
+            label(card, n.error or "请先连接服务器", 16, INK, 600, wrap=True)
+            button(
+                card,
+                "取消连接" if n.conn else "连接 " + n.server.name,
+                lambda: self.toggle(n),
+                "primary",
+                "power",
+            )
+            self.stack.addStretch()
+
+    def scroll_area(self, box, gap):
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        w = QWidget()
+        scroll.setWidget(w)
+        w.setAutoFillBackground(False)
+        body = layout(w, True, (0, 0, 8, 4), gap)
+        body.setAlignment(Qt.AlignTop)
+        box.addWidget(scroll, 1)
+        return scroll, body
+
+    def save(self):
+        try:
+            save_profiles(self.file, [n.server for n in self.nodes if n.archived])
+        except OSError as exc:
+            QMessageBox.warning(self, "无法保存配置", str(exc))
+        self.form.suggest()
+        self.render()
+
+    def log(self, name, text):
+        msg = f"{time.strftime('%Y-%m-%d %H:%M:%S')}   [{name}]  {text}"
+        self.logs.append(msg)
+
+    def flush_logs(self):
+        if self.logs.path is None:
+            return
+        try:
+            self.logs.flush()
+            self.log_error = ""
+        except OSError as exc:
+            self.log_error = str(exc)
+
+    def show_logs(self):
+        if self.logbox is not None:
+            self.logbox.showNormal()
+            self.logbox.raise_()
+            self.logbox.activateWindow()
+            return
+        self.flush_logs()
+        self.logbox = LogDialog(self, self.logs, self.log_settings)
+        self.logbox.finished.connect(lambda _: setattr(self, "logbox", None))
+        self.logbox.show()
+
+    def view(self, page):
+        self.screens.setCurrentWidget(self.root)
+        if page in (3, 4) and self.filter is None and self.nodes:
+            self.filter = next((n for n in self.nodes if n.active), self.nodes[0])
+        self.scrolls[self.page] = self.scroll.verticalScrollBar().value()
+        self.page = page
+        self.render(False)
+
+    def select(self, node):
+        self.filter = node
+        if node is None and self.page in (3, 4):
+            self.page = 0
+        if self.page == 5:
+            self.page = 0
+        self.scrolls = [0] * 6
+        self.render(False)
+
+    def visible(self):
+        return [self.filter] if self.filter else self.nodes
+
+    def render(self, keep=True):
+        if self.closing:
+            return
+        self.dirty = False
+        self.series = {}
+        self.process_cells = {}
+        self.scroll.show()
+        self.workspaces.hide()
+        if self.screens.currentWidget() is self.gateway:
+            saved_rows(self)
+        scroll = self.scroll.verticalScrollBar()
+        y = scroll.value() if keep else self.scrolls[self.page]
+        side_y = self.hostscroll.verticalScrollBar().value()
+        self.views = {}
+        self.cards = {}
+        for box in (self.nav, self.listbox, self.top, self.overview, self.stack):
+            clear(box)
+        for i, (caption, glyph) in enumerate(PAGES):
+            button(
+                self.nav,
+                "   " + caption,
+                lambda i=i: self.view(i),
+                "selected" if self.page == i else "nav",
+                glyph,
+            )
+        button(
+            self.listbox,
+            "  全部服务器",
+            lambda: self.select(None),
+            "picked" if self.filter is None else "server",
+            "all",
+        )
+        for node in self.nodes:
+            s = node.server
+            col = (
+                TEAL
+                if node.active
+                else RED
+                if node.error
+                else BLUE
+                if node.conn
+                else "#ACB7C8"
+            )
+            title = self.fontMetrics().elidedText(s.name, Qt.ElideRight, 120)
+            button(
+                self.listbox,
+                "  " + title.replace("&", "&&"),
+                lambda n=node: self.select(n),
+                "picked" if self.filter is node else "server",
+                "dot",
+                f"{s.name}  ·  {s.user}@{s.host}:{s.ssh}",
+                col,
+            )
+        title = PAGES[self.page][0] if self.page < 5 else "存档中心"
+        label(self.top, title, 23, INK, 700)
+        self.top.addStretch()
+        nodes = self.visible()
+        if self.page == 5:
+            button(self.top, "保存记录", lambda: save_record(self), "primary", "save")
+            record_list(self)
+            return
+        if self.page in (3, 4):
+            if nodes:
+                self.show_tool(nodes)
+            else:
+                self.empty()
+            return
+        button(self.top, "保存记录", lambda: save_record(self), "", "save")
+        if self.page == 1:
+            if nodes:
+                button(self.top, "全部启动", self.start_all, "", "play")
+                button(self.top, "添加日志目录", self.add_task, "primary", "add")
+            self.hint.setText(
+                "每 10 秒读取标量  ·  点击「软件内打开」查看完整界面和连接教程"
+            )
+        else:
+            windows = QComboBox()
+            for value, caption in [
+                (60, "最近 1 分钟"),
+                (300, "最近 5 分钟"),
+                (900, "最近 15 分钟"),
+                (3600, "最近 1 小时"),
+            ]:
+                windows.addItem(caption, value)
+            windows.setCurrentIndex(windows.findData(self.seconds))
+            windows.currentIndexChanged.connect(
+                lambda _: self.window_change(windows.currentData())
+            )
+            self.top.addWidget(windows)
+            button(
+                self.top, "", self.refresh, "", "refresh", "立即采集资源和进程数据"
+            ).setEnabled(any(n.active for n in nodes))
+            if nodes and any(not n.conn for n in nodes):
+                button(
+                    self.top,
+                    "连接所选" if self.filter else "全部连接",
+                    self.connect_visible,
+                    "primary",
+                    "power",
+                )
+            self.hint.setText(
+                "时间轴按本机时间显示  ·  PCHIP 保形插值  ·  悬停查看实测值"
+            )
+        label(
+            self.overview,
+            self.filter.server.name if self.filter else "全部服务器",
+            14,
+            INK,
+            600,
+            1,
+        )
+        online = sum(n.active for n in nodes)
+        label(self.overview, f"{online} / {len(nodes)} 台在线", 13, GRAY)
+        label(self.overview, " · ", 13, GRAY)
+        if self.page == 2:
+            self.hint.setText(
+                "按 GPU 序号和 PID 分组  ·  CPU 内存为进程常驻内存 RSS  ·  — 表示不可用"
+            )
+            label(
+                self.overview,
+                f"{sum(len(n.processes) for n in nodes)} 个 GPU 进程条目",
+                13,
+                GRAY,
+            )
+        elif self.page == 1:
+            jobs = [j for n in nodes for j in n.jobs]
+            label(
+                self.overview,
+                f"{sum(j.state == '运行中' for j in jobs)} / {len(jobs)} 个任务运行中",
+                13,
+                GRAY,
+            )
+        else:
+            count = sum(len(n.devices) for n in nodes if n.active and not n.issue)
+            label(self.overview, f"{count} 张 GPU", 13, GRAY)
+        if not nodes:
+            self.empty()
+        for n in nodes:
+            self.group(n)
+        self.stack.addStretch()
+        self.tick()
+
+        def restore():
+            scroll.setValue(y)
+            self.hostscroll.verticalScrollBar().setValue(side_y)
+
+        QTimer.singleShot(0, restore)
+
+    def empty(self):
+        card = frame(self.stack, "card", True, 42, 14)
+        card.addSpacing(45)
+        glyph = label(card, "")
+        glyph.setPixmap(icon("server", BLUE, 50).pixmap(50, 50))
+        glyph.setAlignment(Qt.AlignCenter)
+        title = label(card, "添加第一台训练服务器", 22, INK, 700)
+        title.setAlignment(Qt.AlignCenter)
+        msg = label(
+            card,
+            "连接 SSH 后即可查看服务器资源、打开终端、收发文件或添加训练目录。",
+            14,
+            GRAY,
+            wrap=True,
+        )
+        msg.setAlignment(Qt.AlignCenter)
+        row = frame(card)
+        row.addStretch()
+        button(row, "添加服务器", lambda: self.home(True), "primary", "add")
+        row.addStretch()
+        card.addSpacing(45)
+
+    def group(self, n):
+        s = n.server
+        card = frame(self.stack, "card", True, (20, 15, 20, 16), 12)
+        header = frame(card)
+        ico = label(header, "")
+        ico.setPixmap(icon("server", BLUE, 21).pixmap(21, 21))
+        label(
+            header,
+            self.fontMetrics().elidedText(s.name, Qt.ElideRight, 146),
+            16,
+            INK,
+            700,
+        ).setToolTip(s.name)
+        badge(header, n.state, 1 if n.active else 3 if n.error else 2 if n.conn else 0)
+        label(header, f"{s.user}@{s.host}:{s.ssh}", 12, GRAY, 400, 1)
+        if self.page == 1:
+            button(header, "添加目录", lambda: self.edit_task(n), "link", "add")
+        else:
+            label(header, f"{s.interval} 秒采样", 12, GRAY)
+        btn = button(
+            header,
+            "断开" if n.conn else "连接",
+            lambda: self.toggle(n),
+            "stop" if n.conn else "",
+            "power",
+            color=RED if n.conn else BLUE,
+        )
+        btn.setDisabled(n.state == "断开中")
+        menu = button(
+            header, "", lambda: self.server_menu(n, menu), "icon", "more", "服务器管理"
+        )
+        if n.error:
+            label(card, n.error, 13, RED, wrap=True)
+        if self.page in (0, 2):
+            monitoring(self, n, card)
+        if self.page == 2:
+            return
+        if self.page == 1:
+            if not n.jobs:
+                line(card)
+                label(
+                    card,
+                    "点击「添加目录」指定远端日志目录，或转发已有的 TensorBoard。",
+                    13,
+                    GRAY,
+                    wrap=True,
+                )
+            for j in n.jobs:
+                line(card)
+                self.job_card(card, n, j)
+        elif n.active and n.devices and not n.issue:
+            for idx, dev in n.devices.items():
+                line(card)
+                self.gpu_card(card, n, idx, dev)
+        else:
+            line(card)
+            text = n.issue or (
+                "正在获取 GPU 数据…"
+                if n.active
+                else "等待 SSH 连接…"
+                if n.conn
+                else "连接后显示 CPU、系统内存、GPU 利用率和显存。"
+            )
+            label(card, text, 13, RED if n.issue else GRAY, wrap=True)
+
+    def gpu_card(self, card, n, idx, dev):
+        row = frame(card)
+        badge(row, "GPU " + idx, 2)
+        label(row, dev.row[1], 15, INK, 600, 1)
+        extra = label(row, "", 13, GRAY)
+        charts = frame(card, gap=25)
+        entries = []
+        for text, col in [("GPU 利用率", TEAL), ("显存占用", VIOLET)]:
+            side = frame(charts, vertical=True, gap=7, stretch=1)
+            title = frame(side, gap=7)
+            dot = label(title, "")
+            dot.setPixmap(icon("dot", col, 15).pixmap(15, 15))
+            label(title, text, 13, GRAY, 600)
+            title.addStretch()
+            val = label(title, "", 21, col, 700)
+            graph = Plot(col)
+            graph.setFixedHeight(140)
+            side.addWidget(graph)
+            entries.append((val, graph))
+        self.views[dev] = (extra, entries, n)
+        self.update_gpu(dev)
+
+    def update_gpu(self, dev):
+        if dev not in self.views:
+            return
+        extra, entries, n = self.views[dev]
+        (uv, up), (mv, mp) = entries
+        row = dev.row
+
+        def reading(s, suffix):
+            return f"{float(s):g}{suffix}" if number(s) is not None else "—"
+
+        extra.setText(f"{reading(row[5], ' °C')}     ·     {reading(row[6], ' W')}")
+        _, use, mem = dev.samples[-1]
+        total = number(row[4])
+        uv.setText(f"{use:g}%" if use is not None else "—")
+        mv.setText(
+            (f"{mem:.2f}" if mem is not None else "—")
+            + (f" / {total / 1024:.1f} GiB" if total else " GiB")
+        )
+        gap = max(5, n.server.interval * 2.6)
+        up.series(dev.samples, 1, gap, self.seconds, 100, "%")
+        limit = (
+            total / 1024 if total else max((v[2] or 0 for v in dev.samples), default=1)
+        )
+        mp.series(dev.samples, 2, gap, self.seconds, limit, " GiB")
+
+    def job_card(self, card, n, j):
+        b = j.board
+        row = frame(card, gap=10)
+        label(row, b.name, 16, INK, 650, 1)
+        ready = j.state == "运行中" and j.worker is not None
+        badge(
+            row,
+            j.state,
+            1 if ready else 3 if j.error else 2 if j.worker or j in n.waiting else 0,
+        )
+        if ready:
+            button(
+                row,
+                "软件内打开",
+                lambda: show_board(self, j),
+                "primary",
+                "open",
+            )
+            button(row, "连接教程", lambda: show_guide(self, j), "link", "log")
+        active = j.worker or j in n.waiting
+        go = button(
+            row,
+            "停止" if active else "启动",
+            lambda: self.toggle_job(n, j),
+            "stop" if active else "",
+            "pause" if active else "play",
+            color=RED if active else TEAL,
+        )
+        go.setDisabled(n.state == "断开中" or j.state == "停止中")
+        menu = button(
+            row, "", lambda: self.board_menu(n, j, menu), "icon", "more", "管理监视任务"
+        )
+        info = frame(card, gap=10)
+        badge(info, b.env[:20] if b.mode == "launch" else "仅转发")
+        label(
+            info,
+            b.logdir if b.mode == "launch" else "已有 TensorBoard 服务",
+            13,
+            GRAY,
+            400,
+            1,
+        )
+        cfg = j.worker.cfg if ready else b
+        label(
+            info,
+            f"远端 {cfg.remote or '自动'}   →   本地 {cfg.local or '自动'}",
+            12,
+            GRAY,
+        )
+        if j.error:
+            label(card, j.error, 13, RED, wrap=True)
+        if ready:
+            bottom = frame(card, vertical=True, gap=8)
+            self.cards[j] = bottom
+            self.update_task(j)
+
+    def update_task(self, j):
+        if j not in self.cards:
+            return
+        bottom = self.cards[j]
+        combo = getattr(j, "combo", None)
+        if (
+            getattr(j, "current_box", None) is bottom
+            and combo is not None
+            and j.pairs
+            and j.pairs == j.drawn
+            and j.selected == combo.currentData()
+        ):
+            j.plot.scalar_data(j.points)
+            j.summary.setText(self.latest(j))
+            return
+        clear(bottom)
+        j.current_box = bottom
+        j.combo = None
+        if not j.pairs:
+            label(bottom, j.note, 13, GRAY, wrap=True)
+            return
+        row = frame(bottom)
+        label(row, "Run / Tag", 12, GRAY)
+        combo = QComboBox()
+        combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        combo.setMinimumContentsLength(8)
+        combo.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        for pair in j.pairs:
+            combo.addItem("  /  ".join(pair), pair)
+        combo.setCurrentIndex(j.pairs.index(j.selected))
+        row.addWidget(combo, 1)
+        j.combo = combo
+        j.drawn = j.pairs
+        j.summary = label(row, self.latest(j), 13, BLUE, 600)
+        button(
+            row,
+            "",
+            lambda: j.worker and j.worker.update.set(),
+            "icon",
+            "refresh",
+            "刷新训练指标",
+        )
+        j.plot = Plot(BLUE, True)
+        j.plot.setFixedHeight(118)
+        bottom.addWidget(j.plot)
+        j.plot.scalar_data(j.points)
+
+        def choose():
+            if j.worker:
+                j.summary.setText("读取中…")
+                j.plot.scalar_data([])
+                j.worker.choose(combo.currentData())
+
+        combo.currentIndexChanged.connect(choose)
+
+    @staticmethod
+    def latest(j):
+        if not j.points:
+            return "暂无标量数据"
+        step, value = j.points[-1]
+        return f"Step {step}    ·    {value:.6g}     {j.updated}"
+
+    def tick(self):
+        if self.closing:
+            return
+        if self.page == 0:
+            for dev in self.views:
+                self.update_gpu(dev)
+        if self.page in (0, 2):
+            for target in self.series:
+                refresh_pair(self, target)
+            for target, cols in self.process_cells.items():
+                for col, value in zip(cols, target.samples[-1][1:]):
+                    col.setText("—" if value is None else f"{value:.1f} MiB")
+        self.timestamp.setText(time.strftime("%H:%M:%S"))
+
+    def window_change(self, seconds):
+        self.seconds = seconds
+        self.tick()
+
+    def refresh(self):
+        for n in self.visible():
+            if n.active:
+                n.conn.refresh.set()
+
+    def edit_server(self, n=None):
+        dlg = ServerEditor(
+            self, [a.server for a in self.nodes], n.server if n else None
+        )
+        if not dlg.exec():
+            return
+        if n:
+            for other in self.nodes:
+                if n is not other and endpoint(
+                    other.server.host, other.server.ssh
+                ) == endpoint(dlg.value.host, dlg.value.ssh):
+                    self.enter(other)
+                    return
+            n.server = dlg.value
+            n.issue = n.error = ""
+            n.state = "未连接"
+            n.devices.clear()
+        else:
+            n = Node(dlg.value)
+            self.nodes.append(n)
+            if self.filter:
+                self.filter = n
+        self.save()
+        if dlg.auto.isChecked():
+            self.connect_node(n)
+
+    def server_menu(self, n, btn):
+        menu = QMenu(self)
+        edit = menu.addAction("编辑服务器")
+        edit.setEnabled(not n.conn)
+        add = menu.addAction("添加 TensorBoard 目录")
+        logs = menu.addAction("会话日志")
+        archive = menu.addAction("保存 SSH 存档") if not n.archived else None
+        remove = menu.addAction("移除服务器")
+        remove.setEnabled(not n.conn)
+        result = menu.exec(btn.mapToGlobal(btn.rect().bottomLeft()))
+        if archive and result == archive:
+            n.archived = True
+            self.save()
+        elif result == edit and not n.conn:
+            self.edit_server(n)
+        elif result == add:
+            self.filter = n
+            self.view(1)
+            self.edit_task(n)
+        elif result == logs:
+            self.show_logs()
+        elif (
+            result == remove
+            and not n.conn
+            and self.ask(
+                f"从列表移除 {n.server.name} 和它的所有监视配置？远端文件将保留。"
+            )
+        ):
+            self.nodes.remove(n)
+            if self.filter is n:
+                self.filter = None
+            self.save()
+        menu.deleteLater()
+
+    def board_menu(self, n, j, btn):
+        menu = QMenu(self)
+        edit = menu.addAction("编辑任务")
+        copy = menu.addAction("复制本地地址")
+        copy.setEnabled(j.state == "运行中")
+        logs = menu.addAction("会话日志")
+        remove = menu.addAction("移除监视任务")
+        for a in [edit, remove]:
+            a.setEnabled(not j.worker and j not in n.waiting)
+        result = menu.exec(btn.mapToGlobal(btn.rect().bottomLeft()))
+        if result == edit and not j.worker:
+            self.edit_task(n, j)
+        elif result == copy and j.worker:
+            QApplication.clipboard().setText(j.worker.cfg.url)
+        elif result == logs:
+            self.show_logs()
+        elif (
+            result == remove
+            and not j.worker
+            and self.ask(f"从列表移除 {j.board.name}？远端日志将保留。")
+        ):
+            n.server.boards.remove(j.board)
+            n.jobs.remove(j)
+            self.save()
+        menu.deleteLater()
+
+    def add_task(self):
+        nodes = self.visible()
+        if len(nodes) > 1:
+            names = [n.server.name for n in nodes]
+            chosen, ok = QInputDialog.getItem(
+                self, "添加日志目录", "选择服务器", names, 0, False
+            )
+            if not ok:
+                return
+            target = nodes[names.index(chosen)]
+        else:
+            target = nodes[0]
+        self.edit_task(target)
+
+    def edit_task(self, n, j=None):
+        dlg = BoardEditor(
+            self, [a.server for a in self.nodes], n.server, j.board if j else None
+        )
+        if not dlg.exec():
+            return
+        b = dlg.value
+        new = Job(b)
+        if j:
+            n.server.boards[n.jobs.index(j)] = b
+            n.jobs[n.jobs.index(j)] = new
+        else:
+            n.server.boards.append(b)
+            n.jobs.append(new)
+        self.save()
+        if dlg.auto.isChecked():
+            self.toggle_job(n, new)
+
+    def ask(self, text):
+        return (
+            QMessageBox.question(
+                self,
+                "RemoteAnything",
+                text,
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No,
+            )
+            == QMessageBox.Yes
+        )
+
+    def credentials(self, n):
+        if n.server.auth == "inline":
+            return PasteKeyDialog.request(self, n.server)
+        if n.server.auth == "agent":
+            return ""
+        if n.server.auth == "key":
+            try:
+                from session import credentials
+
+                credentials(n.server.config(), "")
+                return ""
+            except ValueError:
+                pass
+        prompt = "SSH 登录密码" if n.server.auth == "password" else "私钥口令"
+        secret, ok = QInputDialog.getText(
+            self, "连接 " + n.server.name, prompt, QLineEdit.Password
+        )
+        return secret if ok else None
+
+    def connect_visible(self):
+        for n in self.visible():
+            if not n.conn:
+                self.connect_node(n)
+
+    def toggle(self, n):
+        if n.conn:
+            if any(
+                getattr(t, "busy", False) for t in n.tools.values()
+            ) and not self.ask("正在传输文件，确定取消传输并断开连接？"):
+                return
+            self.release_tools(n)
+            n.state = "断开中"
+            n.conn.cancel()
+            self.render()
+        else:
+            self.connect_node(n)
+
+    def connect_node(self, n, tasks=()):
+        if self.closing or (n.conn and n.conn.stop.is_set()):
+            return
+        if not n.conn:
+            for other in self.nodes:
+                if (
+                    other is not n
+                    and other.conn
+                    and endpoint(n.server.host, n.server.ssh)
+                    == endpoint(other.server.host, other.server.ssh)
+                ):
+                    self.filter = other
+                    self.view(0)
+                    return
+            secret = self.credentials(n)
+            if secret is None:
+                return
+            n.generation += 1
+            gen = n.generation
+            n.state = "连接中"
+            n.error = n.issue = ""
+            n.devices.clear()
+
+            def emit(kind, value):
+                self.q.put((n, gen, None, kind, value))
+
+            def confirm(host, kind, fp):
+                event = threading.Event()
+                event.trusted = False
+                emit("trust", (event, host, kind, fp))
+                while not event.wait(0.2):
+                    if conn.stop.is_set():
+                        return False
+                return event.trusted and not conn.stop.is_set()
+
+            conn = Connection(n.server, self.hosts, emit, confirm)
+            n.conn = conn
+            self.log(n.server.name, "正在连接 SSH")
+            # Do not let Thread._args retain credentials for the entire session.
+            pending = [secret]
+            del secret
+            background(lambda: conn.run(pending.pop()))
+        for j in tasks:
+            if not j.worker and j not in n.waiting:
+                if n.active:
+                    self.start_job(n, j)
+                else:
+                    n.waiting.append(j)
+                    j.error = ""
+                    j.state = "等待连接"
+        self.render()
+
+    def start_all(self):
+        for n in self.visible():
+            if n.jobs:
+                self.connect_node(n, n.jobs)
+
+    def start_job(self, n, j):
+        gen = n.generation
+        j.reset()
+        j.error = ""
+        j.state = "启动中"
+        source = n.server.name + " / " + j.board.name
+
+        def emit(kind, value):
+            # Log bursts must not accumulate in the unbounded UI event queue.
+            if kind == "log":
+                self.log(source, value)
+            else:
+                self.q.put((n, gen, j, kind, value))
+
+        try:
+            j.worker = n.conn.start(n.server.config(j.board), emit)
+            self.log(source, "启动监视任务")
+        except RuntimeError as exc:
+            j.state = "失败"
+            j.error = str(exc)
+
+    def toggle_job(self, n, j):
+        if j in n.waiting:
+            n.waiting.remove(j)
+            j.state = "已停止"
+        elif j.worker:
+            j.state = "停止中"
+            j.worker.stop.set()
+        else:
+            self.connect_node(n, [j])
+        self.render()
+
+    def events(self):
+        for _ in range(250):
+            try:
+                node, gen, j, kind, value = self.q.get_nowait()
+            except queue.Empty:
+                break
+            if node.generation != gen or not node.conn:
+                continue
+            if j:
+                self.task_event(node, j, kind, value)
+            else:
+                self.node_event(node, kind, value)
+        if self.closing:
+            if not any(n.conn for n in self.nodes) or time.monotonic() > self.cutoff:
+                self.timer.stop()
+                self.close()
+        elif self.dirty:
+            self.render()
+
+    def node_event(self, n, kind, v):
+        name = n.server.name
+        if kind == "trust":
+            event, host, typ, fp = v
+            event.trusted = not n.conn.stop.is_set() and self.ask(
+                f"首次连接 {name}\n{host}  ·  {typ}\n\n{fp}\n\n请与管理员核实主机指纹。确认一致并信任此服务器？"
+            )
+            event.set()
+            return
+        if kind == "offline":
+            self.release_tools(n)
+            n.cpu = CPU()
+            n.processes.clear()
+            n.proc_error = ""
+            n.conn = None
+            n.state = "连接失败" if n.error else "未连接"
+            n.issue = ""
+            n.devices.clear()
+            n.waiting.clear()
+            for j in n.jobs:
+                j.worker = None
+                if not j.error:
+                    j.state = "已停止"
+            self.log(name, "SSH 已断开")
+        elif kind == "error":
+            n.error = v
+            self.log(name, v)
+        elif n.conn.stop.is_set():
+            return
+        elif kind == "connected":
+            n.state = "在线"
+            self.log(name, "SSH 已连接")
+            for j in n.waiting:
+                self.start_job(n, j)
+            n.waiting.clear()
+        elif kind == "processes":
+            t, (cpu, rows, error) = v
+            changed = not n.cpu.samples or error != n.proc_error
+            n.cpu.add(t, cpu)
+            current = update_processes(n.processes, t, rows)
+            n.proc_error = error
+            if self.page == 2 and current.keys() != n.processes.keys():
+                changed = True
+            n.processes = current
+            if not changed:
+                return
+        elif kind == "proc_error":
+            if n.proc_error == v:
+                return
+            n.processes.clear()
+            n.cpu = CPU()
+            n.proc_error = v or "无法读取 CPU 和进程数据。"
+        elif kind == "gpu_error":
+            if not n.issue:
+                self.log(name, v)
+                n.devices.clear()
+                n.issue = "GPU 数据暂不可用，稍后将重试。" + v[:180]
+            else:
+                return
+        elif kind == "gpu":
+            t, rows = v
+            changed = bool(n.issue) or list(n.devices) != [r[0] for r in rows]
+            n.issue = ""
+            n.last = t
+            devices = {}
+            for row in rows:
+                idx = row[0]
+                d = n.devices.get(idx)
+                if d is None or d.row[1] != row[1]:
+                    d = Device()
+                    changed = True
+                d.add(t, row)
+                devices[idx] = d
+                self.update_gpu(d)
+            n.devices = devices
+            if not changed:
+                return
+        self.dirty = True
+
+    def task_event(self, n, j, kind, v):
+        if j not in n.jobs or not j.worker:
+            return
+        name = n.server.name + " / " + j.board.name
+        if kind == "done":
+            if j.viewer:
+                j.viewer.close()
+            j.worker = None
+            j.state = "失败" if j.error else "已停止"
+            self.log(name, "任务已结束")
+        elif kind == "error":
+            j.error = v
+            self.log(name, v)
+        elif j.worker.stop.is_set():
+            return
+        elif kind == "ready":
+            j.state = "运行中"
+            j.instructions = guide(j.worker.cfg)
+            self.log(name, "已就绪  " + v)
+        elif kind in ("metrics", "metrics_error"):
+            if kind == "metrics":
+                j.pairs, j.selected, j.points = v
+                j.note = "暂未发现标量，等待训练写入事件文件。"
+                j.updated = time.strftime("%H:%M:%S")
+            else:
+                j.pairs = []
+                j.note = "标量预览暂不可用，可用浏览器查看。" + v
+            self.update_task(j)
+            return
+        self.dirty = True
+
+    def closeEvent(self, event):
+        if self.timer.isActive() and any(n.conn for n in self.nodes):
+            event.ignore()
+            if not self.closing:
+                if any(
+                    getattr(t, "busy", False)
+                    for n in self.nodes
+                    for t in n.tools.values()
+                ) and not self.ask("仍在传输文件，确定取消传输并退出？"):
+                    return
+                self.closing = True
+                self.cutoff = time.monotonic() + 9
+                self.centralWidget().setEnabled(False)
+                self.setWindowTitle("RemoteAnything  ·  正在断开所有会话…")
+                for n in self.nodes:
+                    self.release_tools(n)
+                    if n.conn:
+                        n.conn.cancel()
+        else:
+            for n in self.nodes:
+                self.release_tools(n)
+            self.clock.stop()
+            self.flush_logs()
+            if self.log_lock.isLocked():
+                self.log_lock.unlock()
+            event.accept()
+
+
+def application():
+    if sys.platform == "win32":
+        import ctypes
+
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
+            "RemoteAnything.Desktop"
+        )
+    app = QApplication(sys.argv)
+    app.setApplicationName("RemoteAnything")
+    app.setWindowIcon(QIcon(str(Path(__file__).with_name("app.ico"))))
+    app.setStyle("Fusion")
+    palette = app.style().standardPalette()
+    palette.setColor(QPalette.Window, QColor("#F4F6FA"))
+    palette.setColor(QPalette.Base, QColor("white"))
+    palette.setColor(QPalette.Text, QColor(INK))
+    palette.setColor(QPalette.WindowText, QColor(INK))
+    palette.setColor(QPalette.ButtonText, QColor(INK))
+    palette.setColor(QPalette.Highlight, QColor(BLUE))
+    app.setPalette(palette)
+    arrow = Path(__file__).with_name("arrow.svg").as_posix()
+    app.setStyleSheet(
+        CSS + f'QComboBox::down-arrow {{image:url("{arrow}"); width:16px;height:16px;}}'
+    )
+    return app
+
+
+if __name__ == "__main__":
+    qapp = application()
+    window = Window()
+    window.show()
+    sys.exit(qapp.exec())

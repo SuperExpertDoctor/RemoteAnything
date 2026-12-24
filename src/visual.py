@@ -1,0 +1,370 @@
+"""Qt controls and plots. No web view or external font dependencies."""
+
+import time
+
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt
+from PySide6.QtGui import (
+    QColor,
+    QFont,
+    QIcon,
+    QLinearGradient,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QPixmap,
+)
+from PySide6.QtSvg import QSvgRenderer
+from PySide6.QtWidgets import (
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
+)
+
+from curves import cubics, segment
+
+INK = "#17253C"
+GRAY = "#687992"
+BLUE = "#3759DB"
+TEAL = "#008E82"
+VIOLET = "#7652D8"
+RED = "#BB3D49"
+CSS = """
+* {font-family:"Microsoft YaHei UI","Noto Sans CJK SC","WenQuanYi Micro Hei","Segoe UI",sans-serif;font-size:13px;color:#192842;}
+QMainWindow, QDialog {background:#F4F6FA;}
+QFrame#sidebar, QFrame#card, QFrame#bar {background:white;}
+QFrame#card {border:1px solid #DFE5EF;border-radius:14px;}
+QFrame#sidebar {border-right:1px solid #DEE5F0;}
+QFrame#bar {border-bottom:1px solid #DFE5EF;}
+QFrame#line {background:#E7EBF2;}
+QLabel {background:transparent;border:none;}
+QPushButton {background:#FFFFFF;border:1px solid #D9E0EC;border-radius:8px;min-height:32px;padding:0 11px;font-weight:500;}
+QPushButton:hover {background:#F3F6FC;border-color:#A1B2D8;}
+QPushButton:pressed {background:#E0E7FD;}
+QPushButton#primary {background:#3759DB;border-color:#3759DB;color:white;font-weight:600;}
+QPushButton#primary:hover {background:#2A48C2;}
+QPushButton#link, QPushButton#icon {background:transparent;border:1px solid transparent;color:#3759DB;padding:0 7px;}
+QPushButton#icon {padding:0 6px;}
+QPushButton#link:hover,QPushButton#icon:hover {background:#EDF2FF;}
+QPushButton#nav,QPushButton#selected,QPushButton#server,QPushButton#picked {text-align:left;min-height:42px;padding:0 13px;border:none;background:transparent;font-size:14px;}
+QPushButton#nav:hover,QPushButton#server:hover {background:#F3F6FB;}
+QPushButton#selected {background:#E9EFFF;color:#304EC4;font-weight:700;}
+QPushButton#server,QPushButton#picked {min-height:36px;font-size:13px;}
+QPushButton#picked {background:#EDF2FB;font-weight:600;}
+QPushButton#stop {color:#AE3540;}
+QPushButton:disabled, QPushButton#primary:disabled {background:#F0F3F8;color:#8B9BB2;border:1px solid #E1E6EF;}
+QLineEdit,QSpinBox,QComboBox {background:white;border:1px solid #CCD6E4;min-height:32px;padding:0 8px;border-radius:7px;selection-background-color:#3759DB;}
+QLineEdit:focus,QSpinBox:focus,QComboBox:focus {border:1px solid #5474E9;}
+QLineEdit:disabled {background:#F1F4F9;color:#8998B2;}
+QComboBox::drop-down {width:24px;border:0;background:transparent;}
+QSpinBox::up-button, QSpinBox::down-button {border:none;background:transparent;width:20px;}
+QComboBox QAbstractItemView {background:white;selection-background-color:#E8EFFF;selection-color:#162339;padding:4px;}
+QPlainTextEdit {background:white;border:1px solid #DDE4F1;border-radius:8px;padding:8px;}
+QScrollArea {background:transparent;border:0;}
+QScrollBar:vertical {width:9px;background:transparent;margin:0;}
+QScrollBar::handle:vertical {background:#CDD6E5;border-radius:4px;min-height:36px;}
+QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical {height:0;}
+QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical {background:transparent;}
+QToolTip {color:white;background:#182743;padding:6px;border:none;}
+QMenu {background:white;padding:5px;border:1px solid #D9E0EC;}
+QMenu::item {padding:7px 19px;}
+QMenu::item:selected {background:#EDF2FF;}
+"""
+PATHS = {
+    "up": "M5 11l7-7 7 7M12 4v16",
+    "right": "M4 12h16m-7-7 7 7-7 7",
+    "left": "M20 12H4m7-7-7 7 7 7",
+    "tasks": "M4 5h4v4H4z M4 15h4v4H4z M12 7h8M12 17h8",
+    "terminal": "M3 4h18v16H3z M7 9l3 3-3 3m6 0h4",
+    "files": "M3 8h17l-4-4M21 16H4l4 4",
+    "archive": "M3 4h18v5H3zM5 9v11h14V9M10 13h4",
+    "theme": "M17 3a9 9 0 1 0 4 12 8 8 0 0 1-4-12z",
+    "save": "M4 4h13l3 3v13H4zM8 4v6h8V4M9 20v-6h6v6",
+    "gpu": "M5 5h14v14H5z M9 9h6v6H9z M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3",
+    "chart": "M3 3v17h18 M7 15l4-5 4 2 6-8",
+    "add": "M12 5v14M5 12h14",
+    "all": "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
+    "log": "M5 3h14v18H5z M9 8h6m-6 4h6m-6 4h4",
+    "play": "M6 4l13 8-13 8z",
+    "pause": "M6 6h12v12H6z",
+    "open": "M13 4h7v7M20 4L10 14M10 5H4v15h15v-6",
+    "edit": "M4 20l4-1L20 7l-3-3L5 16z M14 7l3 3",
+    "refresh": "M20 11a8 8 0 1 0-2 6M20 4v7h-7",
+    "server": "M3 4h18v6H3z M3 14h18v6H3z M7 7h1m-1 10h1",
+    "power": "M12 3v9M7 6a8 8 0 1 0 10 0",
+    "folder": "M3 5h7l2 2h9v12H3z",
+    "bolt": "M13 2L4 14h7l-1 8 10-13h-8z",
+    "dot": "M12 8a4 4 0 1 1-.01 0",
+    "more": "M5 12h.1M12 12h.1M19 12h.1",
+    "copy": "M8 8h12v13H8zM4 16V3h12",
+    "clock": "M12 7v5l3 2 M12 3a9 9 0 1 1-.01 0",
+}
+
+
+def icon(name, color=GRAY, size=18):
+    color = tone(color)
+    fill = color if name == "dot" else "none"
+    width = 3.5 if name == "more" else 1.8
+    svg = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="{fill}" stroke="{color}" stroke-width="{width}" stroke-linecap="round" stroke-linejoin="round" d="{PATHS[name]}"/></svg>'
+    pm = QPixmap(size * 2, size * 2)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    QSvgRenderer(svg.encode()).render(p)
+    p.end()
+    pm.setDevicePixelRatio(2)
+    return QIcon(pm)
+
+
+def layout(parent, vertical=False, pad=0, gap=8):
+    box = (QVBoxLayout if vertical else QHBoxLayout)(parent)
+    box.setContentsMargins(*((pad,) * 4 if isinstance(pad, int) else pad))
+    box.setSpacing(gap)
+    return box
+
+
+def frame(box, kind="", vertical=False, pad=0, gap=8, stretch=0):
+    f = QFrame()
+    f.setObjectName(kind)
+    box.addWidget(f, stretch)
+    return layout(f, vertical, pad, gap)
+
+
+def label(box, text, size=13, color=INK, weight=400, stretch=0, wrap=False):
+    w = QLabel()
+    w.setTextFormat(Qt.PlainText)
+    w.setText(text)
+    w.setWordWrap(wrap)
+    w.setProperty("ink", color)
+    w.setStyleSheet(f"font-size:{size}px;color:{tone(color)};font-weight:{weight}")
+    if stretch:
+        w.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        w.setToolTip(text)
+    box.addWidget(w, stretch)
+    return w
+
+
+def button(box, text, callback, kind="", glyph=None, tip="", color=None):
+    b = QPushButton(text)
+    b.setObjectName(kind)
+    b.setCursor(Qt.PointingHandCursor)
+    b.setAutoDefault(False)
+    if glyph:
+        ink = color or (
+            "white"
+            if kind == "primary"
+            else BLUE
+            if kind in ("link", "selected")
+            else GRAY
+        )
+        b.setIcon(icon(glyph, ink))
+        b.setIconSize(QSize(19, 19) if kind in ("nav", "selected") else QSize(16, 16))
+    if tip:
+        b.setToolTip(tip)
+    b.clicked.connect(lambda checked=False: callback())
+    box.addWidget(b)
+    return b
+
+
+def line(box):
+    f = QFrame()
+    f.setObjectName("line")
+    f.setFixedHeight(1)
+    box.addWidget(f)
+
+
+def badge(box, text, code=0):
+    color, bg = [
+        (GRAY, "#EEF2F7"),
+        (TEAL, "#DEF6EF"),
+        (BLUE, "#EAF0FF"),
+        (RED, "#FDEBED"),
+    ][code]
+    w = label(box, text)
+    w.setStyleSheet(
+        f"color:{color};font-size:12px;font-weight:600;background:{bg};border-radius:6px;padding:4px 9px"
+    )
+    w.setFixedHeight(25)
+    return w
+
+
+def clear(box):
+    while box.count():
+        item = box.takeAt(0)
+        if item.widget():
+            item.widget().hide()
+            item.widget().deleteLater()
+        elif item.layout():
+            clear(item.layout())
+
+
+class Plot(QWidget):
+    def __init__(self, color, scalar=False):
+        super().__init__()
+        self.color = color
+        self.scalar = scalar
+        self.setMinimumHeight(118 if not scalar else 108)
+        self.setMouseTracking(True)
+        self.data = []
+        self.pointer = None
+        self.unit = ""
+        self.low = 0
+        self.high = 100
+        self.start = 0
+        self.end = 1
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+    def series(self, samples, column, gap, seconds, top, unit, end=None):
+        self.unit = unit
+        self.high = max(1, top)
+        self.end = time.time() if end is None else end
+        self.start = self.end - seconds
+        valid = [p for p in samples if self.start <= p[0] <= self.end]
+        self.data = segment(valid, column, gap)
+        self.update()
+
+    def scalar_data(self, points):
+        values = sorted(dict(points).items())
+        self.data = [values] if values else []
+        if values:
+            self.start, self.end = values[0][0], max(values[0][0] + 1, values[-1][0])
+            ys = [p[1] for p in values]
+            self.low, self.high = min(ys), max(ys)
+            if self.low == self.high:
+                d = max(0.01, abs(self.low) * 0.05)
+                self.low -= d
+                self.high += d
+        self.update()
+
+    def mouseMoveEvent(self, event):
+        self.pointer = event.position().x()
+        self.update()
+
+    def leaveEvent(self, event):
+        self.pointer = None
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        f = QFont("Segoe UI")
+        f.setPixelSize(11)
+        p.setFont(f)
+        left = 57 if self.scalar else 36
+        right = max(left + 10, self.width() - 6)
+        top, bottom = 10, self.height() - 24
+
+        def xy(x, y):
+            return QPointF(
+                left + (x - self.start) * (right - left) / (self.end - self.start),
+                bottom - (y - self.low) * (bottom - top) / (self.high - self.low),
+            )
+
+        def fmt(x):
+            if self.scalar:
+                return f"{x:.3g}"
+            return f"{x:.0f}" if self.high >= 100 else f"{x:.1f}"
+
+        def tick(x):
+            if self.scalar:
+                return f"{x:.0f}"
+            return time.strftime("%H:%M:%S", time.localtime(x))
+
+        for i in range(3):
+            y = top + (bottom - top) * i / 2
+            p.setPen(QPen(QColor("#384a66" if DARK else "#E3E9F2"), 1, Qt.DashLine))
+            p.drawLine(QPointF(left, y), QPointF(right, y))
+            p.setPen(QColor("#9CADE0" if DARK else "#77879F"))
+            val = self.high - (self.high - self.low) * i / 2
+            p.drawText(
+                QRectF(0, y - 9, left - 7, 18),
+                Qt.AlignRight | Qt.AlignVCenter,
+                fmt(val),
+            )
+        for i in range(3):
+            if self.scalar and self.end - self.start < 2 and i == 1:
+                continue
+            t = self.start + (self.end - self.start) * i / 2
+            ax = [Qt.AlignLeft, Qt.AlignHCenter, Qt.AlignRight][i]
+            p.drawText(
+                QRectF(left, bottom + 4, right - left, 18),
+                ax | Qt.AlignVCenter,
+                tick(t),
+            )
+        color = QColor(tone(self.color))
+        grad = QLinearGradient(0, top, 0, bottom)
+        soft = QColor(color)
+        soft.setAlpha(43)
+        grad.setColorAt(0, soft)
+        soft.setAlpha(2)
+        grad.setColorAt(1, soft)
+        closest = None
+        for group in self.data:
+            path = QPainterPath(xy(*group[0]))
+            if self.scalar:
+                for point in group[1:]:
+                    path.lineTo(xy(*point))
+            else:
+                for a, b, c in cubics(group):
+                    path.cubicTo(xy(*a), xy(*b), xy(*c))
+            fill = QPainterPath(path)
+            fill.lineTo(xy(group[-1][0], self.low))
+            fill.lineTo(xy(group[0][0], self.low))
+            fill.closeSubpath()
+            p.fillPath(fill, grad)
+            p.strokePath(
+                path, QPen(color, 2.1, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+            )
+            p.setPen(Qt.NoPen)
+            p.setBrush(color)
+            if len(group) <= 28:
+                for point in group:
+                    p.drawEllipse(xy(*point), 2, 2)
+            p.drawEllipse(xy(*group[-1]), 3.4, 3.4)
+            if self.pointer is not None:
+                near = min(group, key=lambda pt: abs(xy(*pt).x() - self.pointer))
+                dist = abs(xy(*near).x() - self.pointer)
+                if closest is None or dist < closest[0]:
+                    closest = (dist, near)
+        if closest:
+            x, y = closest[1]
+            pt = xy(x, y)
+            p.setPen(QPen(color, 1, Qt.DashLine))
+            p.drawLine(QPointF(pt.x(), top), QPointF(pt.x(), bottom))
+            p.setBrush(color)
+            p.drawEllipse(pt, 4, 4)
+            caption = (
+                ("Step " if self.scalar else "")
+                + tick(x)
+                + "    "
+                + (f"{y:.6g}" if self.scalar else f"{y:.2f}")
+                + self.unit
+            )
+            width = p.fontMetrics().horizontalAdvance(caption) + 20
+            rect = QRectF(
+                max(0, min(right - width, pt.x() - width / 2)), top + 2, width, 23
+            )
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(INK))
+            p.drawRoundedRect(rect, 5, 5)
+            p.setPen(Qt.white)
+            p.drawText(rect, Qt.AlignCenter, caption)
+        p.end()
+
+
+DARK = False
+
+
+def tone(col):
+    if not DARK:
+        return col
+    return {
+        INK: "#EBF1FC",
+        GRAY: "#ACBCD3",
+        BLUE: "#93ABFF",
+        VIOLET: "#BBA1FF",
+        TEAL: "#45D5C4",
+        RED: "#FF99A4",
+    }.get(col, col)
