@@ -4,6 +4,7 @@ import json
 import shlex
 import time
 from collections import deque
+from dataclasses import dataclass, field
 
 from session import read_available
 
@@ -20,6 +21,7 @@ issue=''
 try:
     root=ET.fromstring(subprocess.check_output(['nvidia-smi','-q','-x'],timeout=9))
     result=[]
+    by_pid={}
     for idx,device in enumerate(root.findall('gpu')):
         for proc in device.findall('processes/process_info'):
             pid=proc.findtext('pid','')
@@ -27,13 +29,16 @@ try:
             name=proc.findtext('process_name') or '—'
             mem=proc.findtext('used_memory') or ''
             gpu=float(mem.split()[0]) if re.match(r'^\d+(\.\d+)?\s+MiB',mem) else None
-            rss=start=None
-            try:
-                with open('/proc/'+pid+'/stat') as f:
-                    parts=f.read().rsplit(')',1)[1].split()
-                    start=int(parts[19])
-                    rss=int(parts[21])*os.sysconf('SC_PAGE_SIZE')/1048576
-            except (OSError,IndexError,ValueError): pass
+            if pid not in by_pid:
+                rss=start=None
+                try:
+                    with open('/proc/'+pid+'/stat') as f:
+                        parts=f.read().rsplit(')',1)[1].split()
+                        start=int(parts[19])
+                        rss=int(parts[21])*os.sysconf('SC_PAGE_SIZE')/1048576
+                except (OSError,IndexError,ValueError): pass
+                by_pid[pid]=rss,start
+            rss,start=by_pid[pid]
             result.append([idx,int(pid),name,gpu,rss,start])
 except Exception:
     issue='无法读取 NVIDIA 进程，请检查 nvidia-smi 和驱动。'
@@ -127,27 +132,44 @@ def existing_port(transport):
     return ports[0] if ports else 6006
 
 
+def mib(value):
+    return "—" if value is None else f"{value:.1f}".removesuffix(".0") + " MiB"
+
+
+@dataclass
 class Process:
-    def __init__(self):
-        self.samples = deque(maxlen=3900)
+    pid: int
+    name: str
+    rss: float | None
+    devices: dict = field(default_factory=dict)
+
+    def cells(self):
+        order = sorted(self.devices)
+        return (
+            str(self.pid),
+            self.name.rsplit("/", 1)[-1] or self.name,
+            "/".join(map(str, order)),
+            "/".join(mib(self.devices[i]) for i in order),
+            mib(self.rss),
+        )
 
 
-def update_processes(previous, t, rows):
-    current = {}
-    cap = max(90, min(3900, 100000 // max(1, len(rows))))
-    for gpu, pid, name, vram, rss, start in rows:
-        key = (gpu, pid, start, name)
-        item = current.get(key) or previous.get(key) or Process()
-        if item.samples.maxlen != cap:
-            item.samples = deque(item.samples, maxlen=cap)
-        if key in current:
-            old = item.samples.pop()[1]
-            vram = old + vram if old is not None and vram is not None else None
-        item.samples.append((t, vram, rss))
-        while item.samples[0][0] < t - 3610:
-            item.samples.popleft()
-        current[key] = item
-    return current
+def group_processes(rows):
+    """Replace the previous sample. RSS belongs to the PID, VRAM to each GPU."""
+    result = {}
+    for gpu, pid, name, vram, rss, _start in rows:
+        pid, gpu = int(pid), int(gpu)
+        if pid not in result:
+            result[pid] = Process(pid, name, rss)
+        proc = result[pid]
+        if proc.rss is None:
+            proc.rss = rss
+        prev = proc.devices.get(gpu)
+        if vram is not None:
+            proc.devices[gpu] = (prev or 0) + vram
+        elif gpu not in proc.devices:
+            proc.devices[gpu] = None
+    return result
 
 
 class CPU:

@@ -15,7 +15,7 @@ from app import Window, application
 from dashboard import endpoint
 from files import safe_name
 from fleet import Board, Server, load_profiles
-from monitor import CPU, existing_port, update_processes
+from monitor import CPU, existing_port, group_processes
 from records import load_record, persist, remove_profile, snapshot
 
 
@@ -313,12 +313,8 @@ class WorkspaceTests(unittest.TestCase):
         self.assertIn("22", w.status.port.text())
         w.open_nodes([b, a])
         self.assertEqual(w.tabs.count(), 2)
-        w.ask.return_value = False
         w.tabs.close_tab(w.tabs.index(b))
         b.conn.cancel.assert_not_called()
-        w.ask.return_value = True
-        w.tabs.close_tab(w.tabs.index(b))
-        b.conn.cancel.assert_called_once()
         a.conn.cancel.assert_not_called()
         self.assertIs(w.filter, a)
         self.assertEqual(w.page, 1)
@@ -346,6 +342,9 @@ class WorkspaceTests(unittest.TestCase):
         with patch("app.QInputDialog.getText", return_value=("新名称", True)):
             QTest.mouseClick(w.tabs, Qt.LeftButton, pos=w.tabs.tabRect(0).center())
         self.assertEqual(w.tabs.tabText(0), "新名称")
+        self.assertEqual(w.manager.rows[a][0].text(4), "新名称")
+        self.assertIn("新名称", w.gateway.items[a].toolTip(0))
+        self.assertIn("新名称", w.form.model.stringList()[0])
         self.assertEqual(w.page, 1)
         w.tabs.manager.click()
         self.app.processEvents()
@@ -403,6 +402,10 @@ class WorkspaceTests(unittest.TestCase):
         self.assertNotEqual(row.styleSheet(), initial)
         self.assertFalse(w.gateway.switches[b].isChecked())
         ctrl.click()
+        a.conn.cancel.assert_not_called()
+        w.manage()
+        self.assertTrue(w.manager.disconnects[a].isVisible())
+        w.manager.disconnects[a].click()
         a.conn.cancel.assert_called_once()
         self.assertFalse(ctrl.isChecked())
         w.node_event(a, "offline", None)
@@ -625,6 +628,78 @@ class WorkspaceTests(unittest.TestCase):
         self.assertNotEqual(w.entry_split.sizes()[0], left)
         self.assertTrue(w.preferences.contains("split/login"))
 
+    def test_live_pid_stats_without_charts(self):
+        from visual import Plot
+
+        w = self.w
+        a, b, c = self.sample_nodes()
+        a.conn = Mock()
+        a.conn.stop.is_set.return_value = False
+        a.state = "在线"
+        w.activate(a, 2)
+        t = time.time()
+
+        def push(i, vram, rss):
+            w.node_event(
+                a,
+                "processes",
+                (
+                    t + i,
+                    (
+                        [i * 100, i * 40, 8, 5, 16],
+                        [
+                            [2, 13, "/usr/train", vram, rss, 99],
+                            [1, 13, "/usr/train", 444, rss, 99],
+                        ],
+                        "",
+                        [None, [], [], [], [], True],
+                    ),
+                ),
+            )
+            if w.dirty:
+                w.render()
+
+        push(1, 462, 1024)
+        table = w.process_tables[a]
+        self.assertEqual(table.topLevelItemCount(), 1)
+        self.assertEqual(table.items[13].text(3), "444 MiB/462 MiB")
+        push(2, 900, 1152)
+        self.assertIs(w.process_tables[a], table)
+        self.assertEqual(table.items[13].text(3), "444 MiB/900 MiB")
+        self.assertEqual(table.items[13].text(4), "1152 MiB")
+        self.assertFalse(any(p.isVisible() for p in w.findChildren(Plot)))
+
+    def test_browser_and_no_record_or_disconnect_controls(self):
+        from PySide6.QtWidgets import QLabel, QPushButton
+
+        from app import Job
+
+        w = self.w
+        a, b, c = self.sample_nodes()
+        a.conn = Mock()
+        a.state = "在线"
+        j = Job(Board("test", 16006, 6006))
+        j.worker = Mock(cfg=a.server.config(j.board))
+        a.jobs = [j]
+        w.node_event(a, "connected", None)
+        j.worker.stop.is_set.return_value = False
+        w.task_event(a, j, "ready", j.worker.cfg.url)
+        w.activate(a, 1)
+        self.app.processEvents()
+        controls = {
+            btn.text(): btn for btn in w.findChildren(QPushButton) if btn.isVisible()
+        }
+        self.assertFalse(set(controls) & {"断开", "保存记录", "软件内打开"})
+        self.assertFalse(
+            any(
+                "Run / Tag" in l.text() for l in w.findChildren(QLabel) if l.isVisible()
+            )
+        )
+        with patch("board_view.QDesktopServices.openUrl", return_value=True) as opened:
+            controls["在本地浏览器打开"].click()
+            self.assertEqual(opened.call_args.args[0].toString(), j.worker.cfg.url)
+        self.assertIn("在本地浏览器打开", j.instructions)
+
     def test_network_charts_and_disk_usage(self):
         from host_charts import disk_parts
 
@@ -684,14 +759,16 @@ class MonitoringTests(unittest.TestCase):
         self.assertEqual([p[1] for p in cpu.samples], [None, None, 100])
 
     def test_process_per_gpu_and_pid_reuse(self):
-        row = [0, 43, "train", 100, 110, 7]
-        current = update_processes({}, 1, [row, [1, *row[1:]]])
-        self.assertEqual(len(current), 2)
-        current = update_processes(current, 2, [row])
-        self.assertEqual(len(current[0, 43, 7, "train"].samples), 2)
-        current = update_processes(current, 3, [[0, 43, "train", 10, None, 8]])
-        self.assertEqual(list(current[0, 43, 8, "train"].samples), [(3, 10, None)])
-        self.assertEqual(update_processes(current, 4, []), {})
+        current = group_processes(
+            [[2, 43, "/opt/train", 462, 1024, 7], [1, 43, "train", 444, 1024, 7]]
+        )
+        self.assertEqual(len(current), 1)
+        self.assertEqual(
+            current[43].cells(), ("43", "train", "1/2", "444 MiB/462 MiB", "1024 MiB")
+        )
+        current = group_processes([[0, 43, "new", None, None, 8]])
+        self.assertEqual(current[43].cells(), ("43", "new", "0", "—", "—"))
+        self.assertEqual(group_processes([]), {})
 
     def test_auto_ports_and_multi_instance(self):
         Server("a", "gpu.lab", "test").config(Board("run", 0, 0)).validate()

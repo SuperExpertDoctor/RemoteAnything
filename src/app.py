@@ -41,13 +41,12 @@ from fleet import Connection, load_profiles, save_profiles
 from inspector import alert, refresh_host, refresh_watch, show_radar
 from log_dialog import LogDialog
 from manager import Login, Manager
-from monitor import CPU, update_processes
+from monitor import CPU, group_processes
 from native_icon import identify_app, set_native_icon
 from preferences import choose_close, settings, setup_menus, split_layout
-from records import record_list, save_record
+from records import record_list
 from session import background
 from session_log import History, Journals, load_limit, server_log_key
-from shell_view import ShellView
 from tabs import EndpointBar, SessionTabs
 from telemetry import Host, Radar
 from visual import (
@@ -100,19 +99,10 @@ class Device:
 class Job:
     def __init__(self, board):
         self.board = board
-        self.viewer = None
         self.instructions = ""
         self.worker = None
         self.state = "已停止"
         self.error = ""
-        self.reset()
-
-    def reset(self):
-        self.pairs = []
-        self.selected = None
-        self.points = []
-        self.note = "正在读取标量…"
-        self.updated = ""
 
 
 RETRY_DELAYS = (3, 6, 12, 24, 48)
@@ -136,8 +126,7 @@ class Node:
         self.last = 0
         self.generation = 0
         self.host = Host()
-        self.selected_gpu = None
-        self.proc_page = 0
+        self.process_time = None
         self.retry_at = 0
         self.failures = 0
         self.secret = None
@@ -197,11 +186,11 @@ class Window(QMainWindow):
         self.filter = None
         self.seconds = 60
         self.views = {}
-        self.cards = {}
         self.scrolls = [0] * 7
         self.nodes = []
         self.host_fields = {}
         self.watch_fields = {}
+        self.process_tables = {}
         self.dirty = False
         try:
             servers = load_profiles(self.file, legacy / "settings.json")
@@ -356,9 +345,6 @@ class Window(QMainWindow):
             self.workspaces.removeWidget(tool)
             tool.deleteLater()
         n.tools.clear()
-        for j in n.jobs:
-            if j.viewer:
-                j.viewer.close()
 
     def show_tool(self, nodes):
         if self.filter is None and len(nodes) > 1:
@@ -366,9 +352,7 @@ class Window(QMainWindow):
             n = active[0] if active else nodes[0]
         else:
             n = nodes[0]
-        self.hint.setText(
-            "终端和传输任务在切换页面后保持运行。断开服务器会关闭该主机的工作区。"
-        )
+        self.hint.setText("切换标签页后，终端和传输任务继续运行。")
         label(self.overview, n.server.name, 15, INK, 650)
         badge(self.overview, n.state, 1 if n.active else 0)
         label(
@@ -382,7 +366,12 @@ class Window(QMainWindow):
             self.scroll.hide()
             self.workspaces.show()
             if self.page not in n.tools:
-                tool = (ShellView if self.page == 3 else Transfer)(n.conn.transport)
+                if self.page == 3:
+                    from shell_view import ShellView
+
+                    tool = ShellView(n.conn.transport)
+                else:
+                    tool = Transfer(n.conn.transport)
                 self.log("终端" if self.page == 3 else "文件传输", "打开工作区", n)
                 tool.report = (
                     lambda text, section="终端" if self.page == 3 else "文件传输": (
@@ -392,17 +381,10 @@ class Window(QMainWindow):
                 self.workspaces.addWidget(tool)
                 n.tools[self.page] = tool
             self.workspaces.setCurrentWidget(n.tools[self.page])
-            button(self.top, "断开", lambda: self.toggle(n), "stop", "power", color=RED)
         else:
             card = frame(self.stack, "card", True, 28, 12)
             label(card, n.error or "请先连接服务器", 16, INK, 600, wrap=True)
-            button(
-                card,
-                "取消连接" if n.conn else "连接 " + n.server.name,
-                lambda: self.toggle(n),
-                "primary",
-                "power",
-            )
+            button(card, "服务器管理", self.manage, "primary", "server")
             self.stack.addStretch()
 
     def scroll_area(self, box, gap):
@@ -422,7 +404,12 @@ class Window(QMainWindow):
             save_profiles(self.file, [n.server for n in self.nodes if n.archived])
         except OSError as exc:
             QMessageBox.warning(self, "无法保存配置", str(exc))
-        self.form.suggest()
+        self.gateway.sync()
+        self.manager.sync()
+        if self.logbox is not None:
+            self.logbox.refresh_names()
+        if self.radar_view is not None:
+            self.radar_view.update_data()
         self.render()
 
     @staticmethod
@@ -477,7 +464,7 @@ class Window(QMainWindow):
             self.screens.currentWidget().sync()
             return
         self.series = {}
-        self.process_cells = {}
+        self.process_tables = {}
         self.host_fields = {}
         self.watch_fields = {}
         self.scroll.show()
@@ -485,7 +472,6 @@ class Window(QMainWindow):
         scroll = self.scroll.verticalScrollBar()
         y = scroll.value() if keep else self.scrolls[self.page]
         self.views = {}
-        self.cards = {}
         for box in (self.nav, self.top, self.overview, self.stack):
             clear(box)
         for i, (caption, glyph) in enumerate(PAGES):
@@ -517,7 +503,6 @@ class Window(QMainWindow):
             show_radar(self)
             return
         if self.page == 5:
-            button(self.top, "保存记录", lambda: save_record(self), "primary", "save")
             record_list(self)
             return
         if self.page in (3, 4):
@@ -526,14 +511,15 @@ class Window(QMainWindow):
             else:
                 self.empty()
             return
-        button(self.top, "保存记录", lambda: save_record(self), "", "save")
         if self.page == 1:
             if any(n.active for n in nodes):
                 if any(n.jobs and n.active for n in nodes):
                     button(self.top, "全部启动", self.start_all, "", "play")
                 button(self.top, "添加日志目录", self.add_task, "primary", "add")
-            self.hint.setText(
-                "每 10 秒读取标量  ·  点击「软件内打开」查看完整界面和连接教程"
+            self.hint.setText("任务就绪后，点击「在本地浏览器打开」查看 TensorBoard。")
+        elif self.page == 2:
+            button(self.top, "立即采集", self.refresh, "", "refresh").setEnabled(
+                any(n.active for n in nodes)
             )
         else:
             windows = QComboBox()
@@ -576,11 +562,11 @@ class Window(QMainWindow):
         label(self.overview, " · ", 13, GRAY)
         if self.page == 2:
             self.hint.setText(
-                "按 GPU 序号和 PID 分组  ·  CPU 内存为进程常驻内存 RSS  ·  — 表示不可用"
+                "显存与 GPU 编号按顺序对应，内存为进程常驻内存 RSS。— 表示暂时无法读取。"
             )
             label(
                 self.overview,
-                f"{sum(len(n.processes) for n in nodes)} 个 GPU 进程条目",
+                f"{sum(len(n.processes) for n in nodes)} 个 GPU 进程",
                 13,
                 GRAY,
             )
@@ -653,15 +639,6 @@ class Window(QMainWindow):
             button(header, "添加目录", lambda: self.edit_task(n), "link", "add")
         else:
             label(header, f"{s.interval} 秒采样", 12, GRAY)
-        btn = button(
-            header,
-            "停止重连" if n.retry_at else "断开" if n.conn else "连接",
-            lambda: self.toggle(n),
-            "stop" if n.conn else "",
-            "power",
-            color=RED if n.conn else BLUE,
-        )
-        btn.setDisabled(n.state == "断开中")
         menu = button(
             header, "", lambda: self.server_menu(n, menu), "icon", "more", "服务器管理"
         )
@@ -766,7 +743,7 @@ class Window(QMainWindow):
         if ready:
             button(
                 row,
-                "软件内打开",
+                "在本地浏览器打开",
                 lambda: show_board(self, j),
                 "primary",
                 "open",
@@ -807,72 +784,6 @@ class Window(QMainWindow):
             detail.setStretch(detail.count() - 1, 1)
         if j.error:
             label(card, j.error, 13, RED, wrap=True)
-        if ready:
-            bottom = frame(card, vertical=True, gap=8)
-            self.cards[j] = bottom
-            self.update_task(j)
-
-    def update_task(self, j):
-        if j not in self.cards:
-            return
-        bottom = self.cards[j]
-        combo = getattr(j, "combo", None)
-        if (
-            getattr(j, "current_box", None) is bottom
-            and combo is not None
-            and j.pairs
-            and j.pairs == j.drawn
-            and j.selected == combo.currentData()
-        ):
-            j.plot.scalar_data(j.points)
-            j.summary.setText(self.latest(j))
-            return
-        clear(bottom)
-        j.current_box = bottom
-        j.combo = None
-        if not j.pairs:
-            label(bottom, j.note, 13, GRAY, wrap=True)
-            return
-        row = frame(bottom)
-        label(row, "Run / Tag", 12, GRAY)
-        combo = QComboBox()
-        combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
-        combo.setMinimumContentsLength(8)
-        combo.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        for pair in j.pairs:
-            combo.addItem("  /  ".join(pair), pair)
-        combo.setCurrentIndex(j.pairs.index(j.selected))
-        row.addWidget(combo, 1)
-        j.combo = combo
-        j.drawn = j.pairs
-        j.summary = label(row, self.latest(j), 13, BLUE, 600)
-        button(
-            row,
-            "",
-            lambda: j.worker and j.worker.update.set(),
-            "icon",
-            "refresh",
-            "刷新训练指标",
-        )
-        j.plot = Plot(BLUE, True)
-        j.plot.setFixedHeight(118)
-        bottom.addWidget(j.plot)
-        j.plot.scalar_data(j.points)
-
-        def choose():
-            if j.worker:
-                j.summary.setText("读取中…")
-                j.plot.scalar_data([])
-                j.worker.choose(combo.currentData())
-
-        combo.currentIndexChanged.connect(choose)
-
-    @staticmethod
-    def latest(j):
-        if not j.points:
-            return "暂无标量数据"
-        step, value = j.points[-1]
-        return f"Step {step}    ·    {value:.6g}     {j.updated}"
 
     def tick(self):
         if self.closing:
@@ -892,9 +803,6 @@ class Window(QMainWindow):
         if self.page in (0, 2):
             for target in self.series:
                 refresh_pair(self, target)
-            for target, cols in self.process_cells.items():
-                for col, value in zip(cols, target.samples[-1][1:]):
-                    col.setText("—" if value is None else f"{value:.1f} MiB")
         self.timestamp.setText(time.strftime("%H:%M:%S"))
 
     def window_change(self, seconds):
@@ -1192,21 +1100,19 @@ class Window(QMainWindow):
     def start_job(self, n, j):
         gen = n.generation
         n.resume.add(j)
-        j.reset()
         j.error = ""
         j.state = "启动中"
-        source = n.server.name + " / " + j.board.name
 
         def emit(kind, value):
             # Log bursts must not accumulate in the unbounded UI event queue.
             if kind == "log":
-                self.log(source, value, n)
+                self.log(n.server.name + " / " + j.board.name, value, n)
             else:
                 self.q.put((n, gen, j, kind, value))
 
         try:
             j.worker = n.conn.start(n.server.config(j.board), emit)
-            self.log(source, "启动监视任务", n)
+            self.log(n.server.name + " / " + j.board.name, "启动监视任务", n)
         except RuntimeError as exc:
             n.resume.discard(j)
             j.state = "失败"
@@ -1265,6 +1171,7 @@ class Window(QMainWindow):
             n.host = Host()
             n.cpu = CPU()
             n.processes.clear()
+            n.process_time = None
             n.proc_error = ""
             n.conn = None
             n.state = "连接失败" if n.error else "未连接"
@@ -1325,14 +1232,14 @@ class Window(QMainWindow):
             refresh_host(self, n)
             changed = not n.cpu.samples or error != n.proc_error
             n.cpu.add(t, cpu)
-            current = update_processes(n.processes, t, rows)
+            current = group_processes(rows)
             n.proc_error = error
-            if (
-                self.page == 2
-                and n in self.visible()
-                and current.keys() != n.processes.keys()
-            ):
-                changed = True
+            n.process_time = t
+            if self.page == 2 and n in self.visible():
+                if current.keys() != n.processes.keys():
+                    changed = True
+                elif n in self.process_tables:
+                    self.process_tables[n].refresh(current, t)
             n.processes = current
             if not changed:
                 return
@@ -1340,6 +1247,7 @@ class Window(QMainWindow):
             if n.proc_error == v and n.host.updated is None:
                 return
             n.processes.clear()
+            n.process_time = None
             n.cpu = CPU()
             n.host.updated = None
             n.host.net = None
@@ -1381,8 +1289,6 @@ class Window(QMainWindow):
             return
         name = n.server.name + " / " + j.board.name
         if kind == "done":
-            if j.viewer:
-                j.viewer.close()
             if (
                 n.conn.transport
                 and n.conn.transport.is_active()
@@ -1401,16 +1307,6 @@ class Window(QMainWindow):
             j.state = "运行中"
             j.instructions = guide(j.worker.cfg)
             self.log(name, "已就绪  " + v, n)
-        elif kind in ("metrics", "metrics_error"):
-            if kind == "metrics":
-                j.pairs, j.selected, j.points = v
-                j.note = "暂未发现标量，等待训练写入事件文件。"
-                j.updated = time.strftime("%H:%M:%S")
-            else:
-                j.pairs = []
-                j.note = "标量预览暂不可用，可用浏览器查看。" + v
-            self.update_task(j)
-            return
         self.dirty = True
 
     def exit_app(self):
@@ -1464,6 +1360,7 @@ class Window(QMainWindow):
 
 def application():
     identify_app()
+    QApplication.setAttribute(Qt.AA_ShareOpenGLContexts)
     app = QApplication(sys.argv)
     app.setApplicationName("RemoteAnything")
     app.setWindowIcon(QIcon(str(Path(__file__).with_name("app.ico"))))

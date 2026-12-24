@@ -76,6 +76,13 @@ class LogDialog(QDialog):
         self.source.blockSignals(False)
         self.switch()
 
+    def refresh_names(self):
+        w = self.parent()
+        for n in w.nodes:
+            i = self.source.findData(w.log_key(n))
+            if i >= 0:
+                self.source.setItemText(i, n.server.display)
+
     def switch(self, *_):
         self.key = self.source.currentData()
         self.path = self.store.limit_path(self.key)

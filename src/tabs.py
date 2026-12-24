@@ -113,7 +113,7 @@ class SessionTabs(QTabBar):
             close.setObjectName("tabClose")
             close.setFixedSize(20, 20)
             close.setText("×")
-            close.setToolTip("关闭标签页")
+            close.setToolTip("关闭标签页，SSH 保持连接")
             close.clicked.connect(lambda: self.close_tab(self.index(key)))
             self.setTabButton(index, QTabBar.RightSide, close)
             self.describe(index, key)
@@ -146,15 +146,6 @@ class SessionTabs(QTabBar):
         if i < 0:
             return
         key = self.tabData(i)
-        if key not in ("fleet", "records") and (key.conn or key.retry_at):
-            busy = any(getattr(t, "busy", False) for t in key.tools.values())
-            warning = "正在传输的文件也会被取消。 " if busy else ""
-            if not self.w.ask(
-                f"{warning}关闭标签页并断开 {key.server.display} 的 SSH 连接？"
-            ):
-                return
-            if key.state != "断开中":
-                self.w.toggle(key, confirmed=True)
         self.drop(key)
 
     def drop(self, key):

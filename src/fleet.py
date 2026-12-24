@@ -1,21 +1,16 @@
 """Saved server profiles and long-lived, independent SSH workers."""
 
-import http.client
 import json
 import threading
 import time
 from dataclasses import asdict, dataclass, field, replace
-from itertools import islice
 from pathlib import PurePosixPath
-from urllib.parse import urlencode
 
 import paramiko
 
-from curves import number
 from monitor import PROCESS_SCRIPT, Sampler, existing_port
 from remote import start_command
 from session import (
-    LOOPBACK,
     Config,
     Tunnel,
     background,
@@ -284,30 +279,10 @@ class Connection:
             self.emit("offline", None)
 
 
-def fetch(port, path):
-    client = http.client.HTTPConnection(LOOPBACK, port, timeout=4)
-    try:
-        client.request("GET", path, headers={"Connection": "close"})
-        response = client.getresponse()
-        if response.status != 200:
-            raise ValueError("HTTP " + str(response.status))
-        data = response.read(8 * 1024 * 1024 + 1)
-        if len(data) > 8 * 1024 * 1024:
-            raise ValueError("返回的数据超过 8 MiB，请在浏览器查看")
-        return json.loads(data)
-    finally:
-        client.close()
-
-
 class Task:
     def __init__(self, transport, cfg, emit):
         self.transport, self.cfg, self.emit = transport, cfg, emit
-        self.stop, self.done, self.update = (
-            threading.Event(),
-            threading.Event(),
-            threading.Event(),
-        )
-        self.choice = None
+        self.stop, self.done = threading.Event(), threading.Event()
         self.started = False
         self.pending = b""
 
@@ -330,50 +305,6 @@ class Task:
                 self.started = True
             elif line:
                 self.emit("log", line[:800])
-
-    def choose(self, pair):
-        self.choice = pair
-        self.update.set()
-
-    def metrics(self):
-        port = self.cfg.local
-        while not self.stop.is_set():
-            self.update.clear()
-            try:
-                tags = fetch(port, "/data/plugin/scalars/tags")
-                pairs = sorted(
-                    islice(((run, tag) for run in tags for tag in tags[run]), 4096)
-                )
-                if not pairs:
-                    self.emit("metrics", ([], None, []))
-                else:
-                    pair = self.choice
-                    if pair not in pairs:
-                        pair = next(
-                            (p for p in pairs if "loss" in p[1].lower()), pairs[0]
-                        )
-                    if self.stop.is_set():
-                        return
-                    raw = fetch(
-                        port,
-                        "/data/plugin/scalars/scalars?"
-                        + urlencode(dict(run=pair[0], tag=pair[1])),
-                    )
-                    points = [
-                        (int(r[1]), number(r[2]))
-                        for r in raw
-                        if len(r) >= 3 and number(r[2]) is not None
-                    ]
-                    if len(points) > 4096:
-                        points = [
-                            points[round(i * (len(points) - 1) / 4095)]
-                            for i in range(4096)
-                        ]
-                    if not self.update.is_set():
-                        self.emit("metrics", (pairs, pair, points))
-            except Exception as exc:
-                self.emit("metrics_error", str(exc)[:180])
-            self.update.wait(10)
 
     def run(self):
         cfg = self.cfg
@@ -425,7 +356,6 @@ class Task:
                         if not ready:
                             ready = True
                             self.emit("ready", cfg.url)
-                            background(self.metrics)
                     elif ready:
                         misses += 1
                         if misses >= 3:
@@ -439,7 +369,6 @@ class Task:
                 self.emit("error", str(exc) or type(exc).__name__)
         finally:
             self.stop.set()
-            self.update.set()
             if tunnel:
                 if serving:
                     tunnel.shutdown()

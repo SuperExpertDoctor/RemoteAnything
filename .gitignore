@@ -10,6 +10,8 @@
 /dist/
 *.exe
 *.spec
+!/src/desktop.spec
+/_runtime/
 *.log
 *.key
 *.pem

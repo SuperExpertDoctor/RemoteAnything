@@ -5,7 +5,7 @@ import json
 import time
 import uuid
 
-from PySide6.QtWidgets import QDialog, QInputDialog, QMessageBox, QScrollArea, QWidget
+from PySide6.QtWidgets import QDialog, QMessageBox, QScrollArea, QWidget
 
 from host_charts import HostCharts
 from visual import (
@@ -47,16 +47,22 @@ def snapshot(nodes, title, seconds):
                     for idx, d in n.devices.items()
                 ],
                 processes=[
-                    dict(gpu=k[0], pid=k[1], name=k[3], samples=series(v.samples))
-                    for k, v in n.processes.items()
+                    dict(
+                        gpu=gpu,
+                        pid=proc.pid,
+                        name=proc.name,
+                        samples=[[n.process_time or t, vram, proc.rss]],
+                    )
+                    for proc in n.processes.values()
+                    for gpu, vram in proc.devices.items()
                 ],
                 boards=[
                     dict(
                         name=j.board.name,
                         mode=j.board.mode,
                         folder=j.board.logdir,
-                        tag=j.selected,
-                        points=j.points,
+                        tag=None,
+                        points=[],
                         local=j.worker.cfg.local,
                         remote=j.worker.cfg.remote,
                     )
@@ -87,28 +93,6 @@ def load_record(path):
         if len(raw) > 32 * 1024**2:
             raise ValueError("监控记录过大")
         return json.loads(raw)
-
-
-def save_record(w):
-    nodes = [n for n in w.visible() if n.active]
-    if not nodes:
-        QMessageBox.information(w, "保存记录", "请先连接要记录的服务器。")
-        return
-    default = (
-        "、".join(n.server.name for n in nodes) + "  " + time.strftime("%m-%d %H:%M")
-    )
-    title, ok = QInputDialog.getText(w, "保存监控记录", "记录名称", text=default)
-    if not ok:
-        return
-    try:
-        path = persist(
-            w.record_dir, snapshot(nodes, title.strip() or default, w.seconds)
-        )
-        w.log("存档", "已保存 " + path.name)
-        w.record_page = 0
-        w.view(5)
-    except (OSError, ValueError) as exc:
-        QMessageBox.warning(w, "保存失败", str(exc))
 
 
 def chart_pair(box, values, seconds, interval, when, gpu=False, cpu=False):
@@ -295,18 +279,10 @@ def record_list(w):
             button(r, "删除存档", lambda n=node: remove_profile(w, n), "stop")
         else:
             button(r, "保存存档", lambda n=node: archive_profile(w, n), "primary")
-    label(w.stack, "监控快照", 17, INK, 650)
     w.hint.setText("删除 SSH 存档不会中断当前连接。移除本地记录不会修改远端文件。")
     if not paths:
-        card = frame(w.stack, "card", True, 34, 14)
-        label(card, "还没有监控记录", 18, INK, 650)
-        label(
-            card,
-            "连接服务器后点击「保存记录」，可在离线状态下回看曲线。",
-            13,
-            GRAY,
-            wrap=True,
-        )
+        return
+    label(w.stack, "历史监控快照", 17, INK, 650)
     page = min(getattr(w, "record_page", 0), max(0, (len(paths) - 1) // 12))
 
     def goto(value):

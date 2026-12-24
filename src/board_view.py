@@ -1,14 +1,12 @@
-"""Embedded loopback TensorBoard and per-session instructions."""
+"""Open a forwarded TensorBoard in the local browser and per-session instructions."""
 
 import shlex
-import webbrowser
 
-from PySide6.QtCore import Qt, QUrl
-from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineSettings
-from PySide6.QtWebEngineWidgets import QWebEngineView
-from PySide6.QtWidgets import QApplication, QDialog, QPlainTextEdit
+from PySide6.QtCore import QUrl
+from PySide6.QtGui import QDesktopServices
+from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QPlainTextEdit
 
-from visual import GRAY, INK, button, frame, label, layout
+from visual import INK, button, frame, label, layout
 
 
 def guide(cfg):
@@ -29,7 +27,7 @@ def guide(cfg):
 端口转发    本地 {cfg.local} → 远端 {cfg.remote}
 本地地址    {cfg.url}
 
-本次隧道已经建立。点击「软件内打开」或在本机浏览器访问上面的地址。
+本次隧道已经建立。点击「在本地浏览器打开」或复制上面的地址。
 保持 RemoteAnything 的服务器连接和监视任务开启。"""
     if cfg.mode == "launch":
         text += """
@@ -63,55 +61,12 @@ python -m tensorboard.main --host 127.0.0.1 --port {cfg.remote} --logdir {arg(cf
     return text + f"\n浏览器访问 {cfg.url} 。结束时在转发窗口按 Ctrl+C。"
 
 
-class LocalPage(QWebEnginePage):
-    def __init__(self, url, parent):
-        super().__init__(parent)
-        self.port = QUrl(url).port()
-
-    def acceptNavigationRequest(self, url, kind, main):
-        return (
-            url.scheme() == "http"
-            and url.host() == "127.0.0.1"
-            and url.port() == self.port
-        ) or (not main and url.scheme() in ("blob", "data", "about"))
-
-
-class BoardView(QDialog):
-    def __init__(self, parent, j):
-        super().__init__(parent)
-        self.setWindowTitle("RemoteAnything   /   TensorBoard    ·    " + j.board.name)
-        self.setAttribute(Qt.WA_DeleteOnClose)
-        self.setWindowFlag(Qt.WindowMaximizeButtonHint, True)
-        self.resize(
-            min(1320, parent.screen().availableGeometry().width() - 48),
-            min(850, parent.screen().availableGeometry().height() - 72),
-        )
-        box = layout(self, True, 12, 10)
-        row = frame(box)
-        label(row, j.board.name, 16, INK, 650, 1)
-        url = j.worker.cfg.url
-        label(row, url, 13, GRAY)
-        button(row, "刷新", lambda: self.web.reload(), "", "refresh")
-        button(row, "连接教程", lambda: show_guide(self, j))
-        button(row, "外部浏览器", lambda: webbrowser.open(url), "", "open")
-        self.web = QWebEngineView()
-        self.web.setPage(LocalPage(url, self.web))
-        self.web.settings().setAttribute(
-            QWebEngineSettings.WebAttribute.LocalContentCanAccessFileUrls, False
-        )
-        box.addWidget(self.web, 1)
-        self.web.load(QUrl(url))
-
-
 def show_board(parent, j):
-    if j.viewer is not None:
-        j.viewer.showNormal()
-        j.viewer.raise_()
-        j.viewer.activateWindow()
-    elif j.worker and j.state == "运行中":
-        j.viewer = BoardView(parent, j)
-        j.viewer.finished.connect(lambda _: setattr(j, "viewer", None))
-        j.viewer.show()
+    if not j.worker or j.state != "运行中":
+        return
+    url = j.worker.cfg.url
+    if not QDesktopServices.openUrl(QUrl(url)):
+        QMessageBox.warning(parent, "无法打开浏览器", f"请在本地浏览器访问 {url}")
 
 
 def show_guide(parent, j):
@@ -133,14 +88,7 @@ def show_guide(parent, j):
         "copy",
     )
     row.addStretch()
-    if not isinstance(parent, BoardView):
-        button(
-            row,
-            "软件内打开",
-            lambda: (d.accept(), show_board(parent, j)),
-            "primary",
-            "open",
-        )
+    button(row, "在本地浏览器打开", lambda: show_board(parent, j), "primary", "open")
     button(row, "关闭", d.reject)
     d.exec()
     d.deleteLater()

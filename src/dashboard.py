@@ -1,16 +1,21 @@
 """Connection entry, theme switching and live resource cards."""
 
 import ipaddress
+import time
 from pathlib import Path
 
 from PySide6.QtCore import QStringListModel, Qt
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QApplication,
     QCompleter,
+    QHeaderView,
     QLabel,
     QMenu,
     QMessageBox,
+    QTreeWidget,
+    QTreeWidgetItem,
 )
 
 import visual
@@ -25,7 +30,6 @@ from visual import (
     VIOLET,
     Plot,
     badge,
-    button,
     frame,
     label,
     line,
@@ -297,22 +301,14 @@ class EntryForm(ServerEditor):
             QMessageBox.warning(self, "检查连接信息", str(exc))
 
 
-def pair_card(w, n, box, target, key=None):
+def cpu_card(w, n, box):
     line(box)
     row = frame(box)
-    if key:
-        gpu, pid, start, name = key
-        badge(row, f"GPU {gpu}", 2)
-        label(row, name, 14, INK, 600, 1)
-        label(row, f"PID  {pid}", 13, GRAY, 600)
-        titles = ["GPU 显存", "CPU 内存 · RSS"]
-    else:
-        badge(row, "CPU", 2)
-        label(row, f"{target.cores} 个逻辑核心", 14, INK, 600, 1)
-        titles = ["CPU 利用率", "系统内存"]
+    badge(row, "CPU", 2)
+    label(row, f"{n.cpu.cores} 个逻辑核心", 14, INK, 600, 1)
     charts = frame(box, gap=24)
     parts = []
-    for title, col in zip(titles, [TEAL, VIOLET]):
+    for title, col in [("CPU 利用率", TEAL), ("系统内存", VIOLET)]:
         side = frame(charts, vertical=True, stretch=1)
         top = frame(side)
         label(top, title, 13, GRAY, 600)
@@ -322,33 +318,77 @@ def pair_card(w, n, box, target, key=None):
         plot.setFixedHeight(125)
         side.addWidget(plot)
         parts.append((val, plot))
-    split_layout(w, "process" if key else "cpu", charts, [460, 460])
-    w.series[target] = (n, parts, key is not None)
-    refresh_pair(w, target)
+    split_layout(w, "cpu", charts, [460, 460])
+    w.series[n.cpu] = (n, parts)
+    refresh_pair(w, n.cpu)
 
 
 def refresh_pair(w, target):
-    n, parts, proc = w.series[target]
+    n, parts = w.series[target]
     for idx, (val, plot) in enumerate(parts, 1):
         data = target.samples
         latest = data[-1][idx]
-        unit = " MiB" if proc else ("%" if idx == 1 else " GiB")
-        text = (
+        val.setText(
             "—"
             if latest is None
-            else (
-                f"{latest:.1f}" + unit
-                if proc or idx == 1
-                else f"{latest:.2f} / {target.total:.1f} GiB"
-            )
+            else f"{latest:.1f}%"
+            if idx == 1
+            else f"{latest:.2f} / {target.total:.1f} GiB"
         )
-        val.setText(text)
-        top = (
-            max((s[idx] or 0 for s in data), default=1) * 1.15
-            if proc
-            else (100 if idx == 1 else target.total)
+        plot.series(
+            data,
+            idx,
+            max(5, n.server.interval * 2.6),
+            w.seconds,
+            100 if idx == 1 else target.total,
+            "%" if idx == 1 else " GiB",
         )
-        plot.series(data, idx, max(5, n.server.interval * 2.6), w.seconds, top, unit)
+
+
+class ProcessTable(QTreeWidget):
+    """Keep the current selection and scroll offset across memory-only updates."""
+
+    def __init__(self, box):
+        super().__init__()
+        row = frame(box)
+        label(row, "GPU 进程", 15, INK, 650)
+        row.addStretch()
+        self.when = label(row, "", 12, GRAY, 500)
+        self.setRootIsDecorated(False)
+        self.setUniformRowHeights(True)
+        self.setAlternatingRowColors(True)
+        self.setHeaderLabels(
+            ["PID", "进程名", "GPU 使用", "显存占用", "内存使用 (RSS)"]
+        )
+        self.setTextElideMode(Qt.ElideMiddle)
+        self.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.header().setStretchLastSection(False)
+        self.header().setMinimumSectionSize(85)
+        for col in (0, 2, 3, 4):
+            self.header().setSectionResizeMode(col, QHeaderView.ResizeToContents)
+        self.header().setSectionResizeMode(1, QHeaderView.Stretch)
+        self.setStyleSheet("QTreeWidget::item{min-height:37px; padding:0 6px;}")
+        self.items = {}
+        box.addWidget(self)
+
+    def refresh(self, processes, stamp):
+        self.when.setText(
+            "最近采样  " + time.strftime("%H:%M:%S", time.localtime(stamp))
+            if stamp
+            else ""
+        )
+        if self.items.keys() != processes.keys():
+            self.clear()
+            self.items = {pid: QTreeWidgetItem(self) for pid in sorted(processes)}
+            self.setFixedHeight(54 + min(len(processes), 14) * self.sizeHintForRow(0))
+        for pid, proc in processes.items():
+            item = self.items[pid]
+            for col, text in enumerate(proc.cells()):
+                if item.text(col) != text:
+                    item.setText(col, text)
+                    item.setToolTip(col, text)
+            if item.toolTip(1) != proc.name:
+                item.setToolTip(1, proc.name)
 
 
 def monitoring(w, n, card):
@@ -356,7 +396,7 @@ def monitoring(w, n, card):
         if n.active:
             host_panel(w, n, card)
         if n.cpu.samples:
-            pair_card(w, n, card, n.cpu)
+            cpu_card(w, n, card)
         elif n.proc_error:
             label(card, n.proc_error, 13, GRAY, wrap=True)
         return
@@ -369,81 +409,6 @@ def monitoring(w, n, card):
         label(card, "暂无 GPU 进程。" if n.cpu.samples else "正在采集进程…", 13, GRAY)
     else:
         line(card)
-        groups = sorted({key[0] for key in n.processes})
-        if n.selected_gpu not in groups:
-            n.selected_gpu = None
-        keys = sorted(
-            (
-                key
-                for key in n.processes
-                if n.selected_gpu is None or n.selected_gpu == key[0]
-            ),
-            key=lambda k: (k[0], k[1]),
-        )
-        limit = 8
-        last = (len(keys) - 1) // limit
-        n.proc_page = min(n.proc_page, last)
-        row = frame(card)
-        label(row, "GPU 进程", 15, INK, 650)
-
-        def page(value):
-            n.proc_page = value
-            w.render()
-
-        def select(i):
-            n.selected_gpu = combo.itemData(i)
-            page(0)
-
-        from PySide6.QtWidgets import QComboBox
-
-        combo = QComboBox()
-        combo.addItem("全部 GPU", None)
-        for gpu in groups:
-            combo.addItem(f"GPU {gpu}", gpu)
-        combo.setCurrentIndex(
-            0 if n.selected_gpu is None else groups.index(n.selected_gpu) + 1
-        )
-        combo.activated.connect(select)
-        row.addWidget(combo)
-        row.addStretch()
-        if last:
-            button(row, "上一页", lambda: page(n.proc_page - 1)).setEnabled(
-                n.proc_page > 0
-            )
-            label(row, f"{n.proc_page + 1} / {last + 1}", 12, GRAY)
-            button(row, "下一页", lambda: page(n.proc_page + 1)).setEnabled(
-                n.proc_page < last
-            )
-        visible = keys[n.proc_page * limit : (n.proc_page + 1) * limit]
-        for gpu in groups:
-            subset = [k for k in visible if k[0] == gpu]
-            if not subset:
-                continue
-            header = frame(card)
-            badge(header, f"GPU {gpu}", 2)
-            label(header, f"{sum(k[0] == gpu for k in keys)} 个进程", 12, GRAY)
-            header.addStretch()
-            for key in [None] + subset:
-                row = frame(card)
-                fields = (
-                    ["PID", "Process name", "GPU 显存", "CPU 内存"]
-                    if key is None
-                    else [str(key[1]), key[3], "", ""]
-                )
-                cells = []
-                for text, width in zip(fields, [82, 0, 120, 120]):
-                    cell = label(
-                        row,
-                        text,
-                        13 if key else 12,
-                        INK if key else GRAY,
-                        500,
-                        0 if width else 1,
-                    )
-                    if width:
-                        cell.setFixedWidth(width)
-                    cells.append(cell)
-                if key:
-                    w.process_cells[n.processes[key]] = cells[-2:]
-            for key in subset:
-                pair_card(w, n, card, n.processes[key], key)
+        table = ProcessTable(card)
+        w.process_tables[n] = table
+        table.refresh(n.processes, n.process_time)

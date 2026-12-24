@@ -10,7 +10,6 @@ from fleet import (
     Server,
     Task,
     available_port,
-    fetch,
     load_profiles,
     ports,
     save_profiles,
@@ -83,32 +82,31 @@ class Fleet(unittest.TestCase):
             save_profiles(new, self.servers)
             self.assertEqual(load_profiles(new, old), self.servers)
 
-    @patch("fleet.http.client.HTTPConnection")
-    def test_scalar_response(self, client):
-        resp = client.return_value.getresponse.return_value
-        resp.status = 200
-        resp.read.return_value = b"[[1,0,0.25]]"
-        self.assertEqual(fetch(16006, "/data"), [[1, 0, 0.25]])
-        client.return_value.close.assert_called_once()
-
-    @patch("fleet.fetch")
-    def test_metric_selection(self, get):
+    def test_ready_only_checks_tunnel_health(self):
         signals = []
 
-        def emit(k, v):
-            signals.append((k, v))
+        def emit(kind, value):
+            signals.append((kind, value))
             task.stop.set()
-            task.update.set()
 
-        task = Task(None, self.s1.config(self.s1.boards[0]), emit)
-        get.side_effect = [
-            {"run a": {"loss/val": {}, "accuracy": {}}},
-            [[1, 10, 0.123]],
-        ]
-        task.metrics()
-        self.assertEqual(signals[0][1][1], ("run a", "loss/val"))
-        self.assertEqual(signals[0][1][2], [(10, 0.123)])
-        self.assertIn("tag=loss%2Fval", get.call_args.args[1])
+        from unittest.mock import Mock
+
+        task = Task(
+            Mock(),
+            Server("demo", "test", "demo").config(
+                Board("test", 16006, 6006, mode="forward")
+            ),
+            emit,
+        )
+        with patch("fleet.Tunnel") as tunnel, patch("fleet.background") as spawn:
+            t = tunnel.return_value
+            t.server_address = ("127.0.0.1", 16006)
+            t.denied.is_set.return_value = False
+            t.ready.return_value = True
+            task.run()
+            self.assertEqual(signals, [("ready", task.cfg.url)])
+            spawn.assert_called_once_with(t.serve_forever, 0.1)
+            t.shutdown.assert_called_once()
 
 
 if __name__ == "__main__":

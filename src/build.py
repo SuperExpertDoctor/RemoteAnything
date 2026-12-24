@@ -1,43 +1,56 @@
-"""Build one desktop executable with the Qt WebEngine helper and offline terminal assets."""
+"""Build the fast desktop folder, its distribution archive and a standalone copy."""
 
 import os
 import subprocess
 import sys
+import tarfile
+import zipfile
 from pathlib import Path
 
 root = Path(__file__).resolve().parent.parent
 out = Path(
     os.getenv("REMOTEANYTHING_BUILD", root / "tests" / "work" / "build")
 ).resolve()
-out.mkdir(parents=True, exist_ok=True)
-flags = [
-    sys.executable,
-    "-m",
-    "PyInstaller",
-    "--onefile",
-    "--windowed",
-    "--noconfirm",
-    "--name",
-    "RemoteAnything",
-    "--distpath",
-    str(out / "dist"),
-    "--specpath",
-    str(out),
-    "--workpath",
-    str(out / "temp"),
-    "--icon",
-    str(root / "src/app.ico"),
-    "--exclude-module",
-    "tkinter",
-    "--exclude-module",
-    "PIL",
-]
-for file in ("app.ico", "arrow.svg", "assets"):
-    flags.extend(
+dist = out / "dist"
+fast = dist / "fast"
+win = sys.platform == "win32"
+binary = "RemoteAnything.exe" if win else "RemoteAnything"
+
+
+def main():
+    out.mkdir(parents=True, exist_ok=True)
+    subprocess.run(
         [
-            "--add-data",
-            str(root / "src" / file) + (":assets" if file == "assets" else ":."),
-        ]
+            sys.executable,
+            "-m",
+            "PyInstaller",
+            "--noconfirm",
+            "--distpath",
+            str(dist),
+            "--workpath",
+            str(out / "temp"),
+            str(root / "src" / "desktop.spec"),
+        ],
+        cwd=root,
+        check=True,
     )
+    (dist / ("RemoteAnything-portable" + (".exe" if win else ""))).replace(
+        dist / binary
+    )
+    if win:
+        package = dist / "RemoteAnything-windows-x86_64.zip"
+        with zipfile.ZipFile(
+            package, "w", zipfile.ZIP_DEFLATED, compresslevel=3
+        ) as archive:
+            for path in fast.rglob("*"):
+                if path.is_file():
+                    archive.write(path, Path("RemoteAnything") / path.relative_to(fast))
+    else:
+        package = dist / "RemoteAnything-linux-x86_64.tar.gz"
+        with tarfile.open(package, "w:gz", compresslevel=3) as archive:
+            archive.add(fast, arcname="RemoteAnything")
+    print("Desktop package", package, flush=True)
+
+
 if __name__ == "__main__":
-    subprocess.run(flags + [str(root / "src/app.py")], cwd=root, check=True)
+    main()

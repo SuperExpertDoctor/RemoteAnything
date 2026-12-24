@@ -184,7 +184,7 @@ class ConnectionSwitch(QAbstractButton):
         if n not in self.w.nodes or n.state == "断开中":
             return
         if n.conn or n.retry_at:
-            self.w.toggle(n)
+            self.w.enter(n)
         else:
             f = self.w.form
             if (
@@ -215,13 +215,13 @@ class ConnectionSwitch(QAbstractButton):
         self.setChecked(n.active)
         self.setEnabled(n.state != "断开中")
         state = n.state if n.conn or n.retry_at else "未连接"
-        action = (
-            "断开连接" if n.active else "取消连接" if n.conn or n.retry_at else "连接"
-        )
+        action = "进入工作区" if n.conn or n.retry_at else "连接"
         self.setText(state)
         self.setAccessibleName(action + " " + n.server.display)
         self.setToolTip(
-            f"{n.server.display} · 点击{action}" + ("\n" + n.error if n.error else "")
+            f"{n.server.display} · 点击{action}"
+            + ("，如需断开请到服务器管理" if n.conn else "")
+            + ("\n" + n.error if n.error else "")
         )
         self.update()
 
@@ -443,7 +443,7 @@ class Manager(QWidget):
         self.table.setAlternatingRowColors(True)
         head = self.table.header()
         head.setStretchLastSection(False)
-        for col, width in enumerate([0, 0, 84, 118, 0, 126]):
+        for col, width in enumerate([0, 0, 84, 118, 0, 215]):
             head.setSectionResizeMode(
                 col, QHeaderView.Interactive if width else QHeaderView.Stretch
             )
@@ -495,6 +495,7 @@ class Manager(QWidget):
 
     def build_table(self):
         self.rows.clear()
+        self.disconnects = {}
         self.table.clear()
         for n in self.order:
             s = n.server
@@ -517,9 +518,13 @@ class Manager(QWidget):
             box = layout(tools, gap=0)
             action = button(box, "连接", lambda n=n: self.w.enter(n), "link", "right")
 
+            stop = button(
+                box, "断开", lambda n=n: self.w.toggle(n), "stop", "power", color=RED
+            )
             menu_button(self.w, box, n)
             self.table.setItemWidget(item, 5, tools)
             self.rows[n] = (item, action)
+            self.disconnects[n] = stop
 
     def sync(self):
         self.w.form.suggest()
@@ -555,5 +560,15 @@ class Manager(QWidget):
                 item.setForeground(3, QColor(visual.tone(state_color(n))))
                 action.setText("进入" if n.conn or n.retry_at else "连接")
                 action.setEnabled(n.state != "断开中")
+                stop = self.disconnects[n]
+                stop.setVisible(bool(n.conn or n.retry_at))
+                stop.setEnabled(n.state != "断开中")
+                stop.setText(
+                    "停止重连"
+                    if n.retry_at
+                    else "取消"
+                    if n.state == "连接中"
+                    else "断开"
+                )
                 self.map.caption(self.map.leaves[n])
         self.map.update()

@@ -21,10 +21,12 @@ jobs:
             python: '3.14'
             binary: RemoteAnything.exe
             asset: RemoteAnything.exe
+            bundle: RemoteAnything-windows-x86_64.zip
           - os: ubuntu-22.04
             python: '3.10'
             binary: RemoteAnything
             asset: RemoteAnything-linux-x86_64
+            bundle: RemoteAnything-linux-x86_64.tar.gz
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
@@ -54,7 +56,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           xvfb-run -a bash -ec '
-            tests/work/build/dist/RemoteAnything &
+            tests/work/build/dist/fast/RemoteAnything &
             pid=$!
             trap "kill $pid || true" EXIT
             for i in {1..60}; do
@@ -68,7 +70,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $exe = (Resolve-Path tests/work/build/dist/RemoteAnything.exe).Path
+          $exe = (Resolve-Path tests/work/build/dist/fast/RemoteAnything.exe).Path
           $profiles = Join-Path (Split-Path $exe) 'archive/profiles'
           New-Item -ItemType Directory -Path $profiles -Force | Out-Null
           @('[General]', 'close=exit') | Set-Content (Join-Path $profiles 'preferences.ini') -Encoding utf8
@@ -78,7 +80,7 @@ jobs:
               Start-Sleep -Seconds 1
               $window = Get-Process -Name RemoteAnything -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe -and $_.MainWindowTitle -like 'RemoteAnything*' }
               if ($window) { $window.CloseMainWindow() | Out-Null; break }
-              if (Test-Path tests/work/build/dist/logs/session.lock) {
+              if (Test-Path tests/work/build/dist/fast/logs/session.lock) {
                 Start-Sleep -Seconds 5
                 if (-not $launcher.HasExited) { $window = $true; break }
               }
@@ -93,6 +95,7 @@ jobs:
         run: |
           mkdir output
           cp 'tests/work/build/dist/${{ matrix.binary }}' 'output/${{ matrix.asset }}'
+          cp 'tests/work/build/dist/${{ matrix.bundle }}' output/
           sha256sum output/*
       - uses: actions/upload-artifact@v6
         with:
@@ -122,7 +125,7 @@ jobs:
           VERSION: ${{ inputs.tag }}
         run: |
           [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
-          sha256sum RemoteAnything.exe RemoteAnything-linux-x86_64 | tee SHA256SUMS.txt
+          sha256sum RemoteAnything.exe RemoteAnything-linux-x86_64 RemoteAnything-windows-x86_64.zip RemoteAnything-linux-x86_64.tar.gz | tee SHA256SUMS.txt
           gh release create "$VERSION" --draft --target "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY" \
             --title "RemoteAnything $VERSION" --notes "Windows x64 / Linux x86_64" \
-            RemoteAnything.exe RemoteAnything-linux-x86_64 SHA256SUMS.txt
+            RemoteAnything.exe RemoteAnything-linux-x86_64 RemoteAnything-windows-x86_64.zip RemoteAnything-linux-x86_64.tar.gz SHA256SUMS.txt

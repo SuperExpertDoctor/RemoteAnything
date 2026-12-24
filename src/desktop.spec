@@ -1,0 +1,27 @@
+"""Build a fast folder and a portable single file from the same module analysis."""
+
+from pathlib import Path
+
+src = Path(SPECPATH)
+a = Analysis(
+    [str(src / "app.py")],
+    pathex=[str(src)],
+    datas=[(str(src / file), ".") for file in ("app.ico", "arrow.svg")]
+    + [(str(src / "assets"), "assets")],
+    excludes=["tkinter", "PIL"],
+)
+pyz = PYZ(a.pure)
+opts = dict(console=False, upx=False, icon=str(src / "app.ico"))
+desktop = EXE(
+    pyz,
+    a.scripts,
+    [],
+    exclude_binaries=True,
+    name="RemoteAnything",
+    contents_directory="_runtime",
+    **opts,
+)
+fast = COLLECT(desktop, a.binaries, a.datas, upx=False, name="fast")
+portable = EXE(
+    pyz, a.scripts, a.binaries, a.datas, [], name="RemoteAnything-portable", **opts
+)

@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
 from fleet import Board, Server, load_profiles, save_profiles
-from monitor import CPU, update_processes
+from monitor import CPU, group_processes
 from telemetry import Host, Radar
 
 
@@ -118,12 +118,11 @@ class Monitoring(unittest.TestCase):
             self.assertEqual(Radar(radar.path).filters, radar.filters)
 
     def test_bounded_process_memory(self):
-        proc = {}
         cpu = CPU()
         rows = [[i % 4, i, "python", 800, 200, i] for i in range(128)]
-        for t in range(1050):
-            proc = update_processes(proc, t, rows)
-        self.assertLessEqual(sum(len(v.samples) for v in proc.values()), 100000)
+        proc = group_processes(rows)
+        self.assertEqual(len(proc), 128)
+        self.assertFalse(hasattr(proc[0], "samples"))
         for i in range(15000):
             cpu.add(i, [100 * i, 15 * i, 4, 2, 16])
         self.assertLessEqual(len(cpu.samples), 3611)

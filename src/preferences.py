@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
 
 from visual import GRAY, INK, button, frame, label, layout, line
 
-VERSION = "1.0.4"
+VERSION = "1.0.5"
 MODES = {"ask": "每次询问", "minimize": "最小化到任务栏", "exit": "直接退出"}
 
 
