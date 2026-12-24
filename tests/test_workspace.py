@@ -254,7 +254,7 @@ class WorkspaceTests(unittest.TestCase):
         self.app.processEvents()
         return nodes
 
-    def test_management_only_connect_disconnect(self):
+    def test_management_single_toggle_follows_connection(self):
         from PySide6.QtWidgets import QPushButton
 
         w = self.w
@@ -266,18 +266,41 @@ class WorkspaceTests(unittest.TestCase):
         w.manage()
         self.app.processEvents()
         for n in (a, b, c):
-            row = w.manager.rows[n][0]
-            buttons = w.manager.table.itemWidget(row, 5).findChildren(QPushButton)
-            self.assertEqual([btn.text() for btn in buttons], ["连接", "断开"])
-            self.assertTrue(all(btn.isVisible() for btn in buttons))
-            self.assertEqual(buttons[1].isEnabled(), n is not b)
-        w.manager.rows[a][1].click()
-        self.assertIs(w.filter, a)
-        w.connect_node.assert_not_called()
-        w.manage()
-        w.manager.disconnects[c].click()
+            row, button = w.manager.rows[n]
+            self.assertEqual(
+                w.manager.table.itemWidget(row, 5).findChildren(QPushButton), [button]
+            )
+            self.assertTrue(button.isVisible())
+            self.assertEqual(button.isChecked(), n is not b)
+            self.assertEqual(button.text(), "连接" if n is b else "断开")
+        btn = w.manager.rows[b][1]
+        btn.click()
+        w.connect_node.assert_called_once_with(b)
+        self.assertFalse(btn.isChecked())
+        b.state = "连接中"
+        b.conn = Mock()
+        w.render()
+        self.assertFalse(btn.isEnabled())
+        w.node_event(b, "error", "failed")
+        w.node_event(b, "offline", None)
+        w.render()
+        self.assertTrue(btn.isEnabled())
+        self.assertFalse(btn.isChecked())
+        self.assertEqual(btn.text(), "连接")
+        b.conn = Mock()
+        b.state = "在线"
+        w.render()
+        self.assertTrue(btn.isChecked())
+        self.assertEqual(btn.text(), "断开")
+        btn.click()
+        b.conn.cancel.assert_called_once()
+        w.node_event(b, "offline", None)
+        w.render()
+        self.assertEqual(btn.text(), "连接")
+        self.assertFalse(btn.isChecked())
+        w.manager.rows[c][1].click()
         self.assertFalse(c.retry_at)
-        self.assertFalse(w.manager.disconnects[c].isEnabled())
+        self.assertEqual(w.manager.rows[c][1].text(), "连接")
 
     def test_multi_select_and_credential_cancel(self):
         a, b, c = self.sample_nodes()
@@ -429,8 +452,8 @@ class WorkspaceTests(unittest.TestCase):
         ctrl.click()
         a.conn.cancel.assert_not_called()
         w.manage()
-        self.assertTrue(w.manager.disconnects[a].isVisible())
-        w.manager.disconnects[a].click()
+        self.assertTrue(w.manager.rows[a][1].isVisible())
+        w.manager.rows[a][1].click()
         a.conn.cancel.assert_called_once()
         self.assertFalse(ctrl.isChecked())
         w.node_event(a, "offline", None)

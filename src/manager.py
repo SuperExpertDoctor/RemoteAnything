@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QHeaderView,
     QMessageBox,
+    QPushButton,
     QScrollArea,
     QSizePolicy,
     QTreeWidget,
@@ -394,6 +395,35 @@ class Login(QWidget):
             )
 
 
+class SessionAction(QPushButton):
+    """A toggle whose value is controlled by SSH state, including failed attempts."""
+
+    def __init__(self, window, node):
+        super().__init__("连接")
+        self.setObjectName("sessionToggle")
+        self.setCheckable(True)
+        self.setAutoDefault(False)
+        self.setCursor(Qt.PointingHandCursor)
+        self.clicked.connect(lambda: window.toggle(node))
+
+    def nextCheckState(self):
+        # A click requests a change. Only the SSH state can confirm it.
+        pass
+
+    def sync(self, node):
+        connected = node.active or bool(node.retry_at) or node.state == "断开中"
+        self.setChecked(connected)
+        self.setText("断开" if connected else "连接")
+        self.setEnabled(node.state not in ("连接中", "断开中"))
+        self.setToolTip(
+            "停止重连"
+            if node.retry_at
+            else "断开 SSH 连接"
+            if connected
+            else node.error or "连接服务器"
+        )
+
+
 class Manager(QWidget):
     def __init__(self, w):
         super().__init__()
@@ -434,6 +464,7 @@ class Manager(QWidget):
         row = frame(bottom)
         label(row, "连接明细", 16, INK, 650)
         self.selection = label(row, "", 13, BLUE, 550, 1)
+        label(row, "双击 IP 进入工作区", 12, GRAY)
         self.table = QTreeWidget()
         self.table.setRootIsDecorated(False)
         self.table.setUniformRowHeights(True)
@@ -443,7 +474,7 @@ class Manager(QWidget):
         self.table.setAlternatingRowColors(True)
         head = self.table.header()
         head.setStretchLastSection(False)
-        for col, width in enumerate([0, 0, 84, 118, 0, 168]):
+        for col, width in enumerate([0, 0, 84, 118, 0, 100]):
             head.setSectionResizeMode(
                 col, QHeaderView.Interactive if width else QHeaderView.Stretch
             )
@@ -495,7 +526,6 @@ class Manager(QWidget):
 
     def build_table(self):
         self.rows.clear()
-        self.disconnects = {}
         self.table.clear()
         for n in self.order:
             s = n.server
@@ -516,12 +546,10 @@ class Manager(QWidget):
             item.setIcon(4, icon("edit", GRAY, 14))
             tools = QWidget()
             box = layout(tools, pad=(3, 1, 3, 1), gap=6)
-            action = button(box, "连接", lambda n=n: self.w.enter(n), "connect")
-
-            stop = button(box, "断开", lambda n=n: self.w.toggle(n), "disconnect")
+            action = SessionAction(self.w, n)
+            box.addWidget(action)
             self.table.setItemWidget(item, 5, tools)
             self.rows[n] = (item, action)
-            self.disconnects[n] = stop
 
     def sync(self):
         self.w.form.suggest()
@@ -561,18 +589,6 @@ class Manager(QWidget):
                 item.setText(3, n.state)
                 item.setIcon(3, icon("dot", state_color(n), 14))
                 item.setForeground(3, QColor(visual.tone(state_color(n))))
-                action.setEnabled(n.state != "断开中")
-                action.setToolTip(
-                    "切回已有工作区" if n.conn or n.retry_at else "连接服务器"
-                )
-                stop = self.disconnects[n]
-                stop.setEnabled(bool(n.conn or n.retry_at) and n.state != "断开中")
-                stop.setToolTip(
-                    "停止重连"
-                    if n.retry_at
-                    else "取消本次连接"
-                    if n.state == "连接中"
-                    else "断开 SSH 连接"
-                )
+                action.sync(n)
                 self.map.caption(self.map.leaves[n])
         self.map.update()
