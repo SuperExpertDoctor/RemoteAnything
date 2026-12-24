@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox
 
@@ -212,14 +212,24 @@ class WorkspaceTests(unittest.TestCase):
             with patch.object(QMessageBox, "question", return_value=QMessageBox.Yes):
                 f.submit()
         w.home(True)
-        tree = w.saved_tree
+        listing = w.gateway.listing
+        self.assertEqual(listing.topLevelItemCount(), 3)
+        self.assertFalse(listing.rootIsDecorated())
+        self.assertEqual(
+            listing.topLevelItem(2).text(0), "IP：192.0.2.40   User：alice   Port：22"
+        )
+        self.assertEqual(listing.topLevelItem(2).childCount(), 0)
+        w.tabs.manager.click()
+        tree = w.manager.map
         self.assertEqual(len(w.nodes), 3)
-        self.assertEqual(tree.topLevelItemCount(), 1)
-        host = tree.topLevelItem(0)
-        self.assertEqual(host.childCount(), 2)
-        self.assertEqual(host.child(0).text(0), "alice")
-        self.assertEqual(host.child(0).childCount(), 2)
-        self.assertEqual(w.nodes[2].server.name, "192.0.2.40@alice")
+        self.assertEqual(tree.branches[()].title, "服务器")
+        self.assertEqual(len(tree.leaves), 3)
+        self.assertEqual(len(tree.branches[("192.0.2.40",)].nodes), 3)
+        self.assertEqual(
+            [n.server.ssh for n in tree.branches[("192.0.2.40", "alice")].nodes],
+            [22, 2222],
+        )
+        self.assertEqual(w.nodes[2].server.name, "192.0.2.40-alice-22")
         for n in w.nodes:
             n.conn = object()
         f.host.setText("192.0.2.40")
@@ -228,6 +238,152 @@ class WorkspaceTests(unittest.TestCase):
         f.submit()
         self.assertIs(w.filter, w.nodes[2])
         self.assertEqual(w.connect_node.call_count, 3)
+
+    def sample_nodes(self):
+        from app import Node
+
+        nodes = [
+            Node(Server("", "192.0.2.12", user, port))
+            for user, port in (("a", 22), ("a", 2233), ("b", 22))
+        ]
+        for n in nodes:
+            n.server.name = n.server.default_name
+        self.w.nodes.extend(nodes)
+        self.w.save()
+        self.w.show()
+        self.app.processEvents()
+        return nodes
+
+    def test_multi_select_and_credential_cancel(self):
+        a, b, c = self.sample_nodes()
+        w = self.w
+        w.tabs.manager.click()
+        m = w.manager
+        root = m.map.branches[()]
+        user = m.map.branches[("192.0.2.12", "a")]
+        QTest.mouseClick(user, Qt.LeftButton)
+        self.assertEqual(m.picked, {a, b})
+        self.assertEqual(root.checkState(), Qt.PartiallyChecked)
+        self.assertEqual(m.rows[b][0].checkState(0), Qt.Checked)
+        m.rows[b][0].setCheckState(0, Qt.Unchecked)
+        self.assertEqual(user.checkState(), Qt.PartiallyChecked)
+        root.click()
+        self.assertEqual(m.picked, {a, b, c})
+        c.conn = Mock()
+        c.state = "在线"
+        w.render()
+        self.assertEqual(m.picked, {a, b, c})
+        w.credentials = Mock(side_effect=["sample", None])
+        m.connect.click()
+        self.assertEqual(w.tabs.count(), 2)
+        self.assertIs(w.filter, a)
+        w.connect_node.assert_called_once_with(a, secret="sample", render=False)
+        self.assertEqual(w.tabs.index(b), -1)
+        self.assertGreaterEqual(w.tabs.index(c), 0)
+
+    def test_tabs_preserve_panel_and_close_only_target(self):
+        a, b, c = self.sample_nodes()
+        w = self.w
+        for n in (a, b):
+            n.conn = Mock()
+            n.state = "在线"
+        w.open_nodes([a, b])
+        w.view(1)
+        w.window_change(900)
+        self.app.processEvents()
+
+        def switch(n):
+            QTest.mouseClick(
+                w.tabs, Qt.LeftButton, pos=w.tabs.tabRect(w.tabs.index(n)).center()
+            )
+            self.app.processEvents()
+
+        switch(b)
+        self.assertEqual(w.page, 0)
+        self.assertEqual(w.seconds, 60)
+        w.view(2)
+        w.tabs.moveTab(1, 0)
+        w.tabs.manager.click()
+        self.assertIs(w.screens.currentWidget(), w.manager)
+        switch(b)
+        self.assertIs(w.filter, b)
+        self.assertEqual(w.page, 2)
+        switch(a)
+        self.assertEqual((w.page, w.seconds), (1, 900))
+        self.assertIn("22", w.status.port.text())
+        w.open_nodes([b, a])
+        self.assertEqual(w.tabs.count(), 2)
+        w.ask.return_value = False
+        w.tabs.close_tab(w.tabs.index(b))
+        b.conn.cancel.assert_not_called()
+        w.ask.return_value = True
+        w.tabs.close_tab(w.tabs.index(b))
+        b.conn.cancel.assert_called_once()
+        a.conn.cancel.assert_not_called()
+        self.assertIs(w.filter, a)
+        self.assertEqual(w.page, 1)
+        w.tabs.close_tab(w.tabs.index(a))
+        self.assertIs(w.screens.currentWidget(), w.manager)
+        self.assertEqual(w.tabs.count(), 0)
+        self.assertEqual(len(load_profiles(w.file)), 3)
+
+    def test_rename_via_list_tab_and_manager(self):
+        from PySide6.QtWidgets import QPushButton
+
+        w = self.w
+        a, b, c = self.sample_nodes()
+        key = w.log_key(a)
+        a.conn = Mock()
+        a.state = "在线"
+        item = w.gateway.items[a]
+        btn = w.gateway.listing.itemWidget(item, 0).findChild(QPushButton, "rename")
+        with patch("app.QInputDialog.getText", return_value=("训练组 A", True)):
+            btn.click()
+        self.assertEqual(load_profiles(w.file)[0].name, "训练组 A")
+        w.enter(a)
+        w.view(1)
+        self.app.processEvents()
+        with patch("app.QInputDialog.getText", return_value=("新名称", True)):
+            QTest.mouseClick(w.tabs, Qt.LeftButton, pos=w.tabs.tabRect(0).center())
+        self.assertEqual(w.tabs.tabText(0), "新名称")
+        self.assertEqual(w.page, 1)
+        w.tabs.manager.click()
+        self.app.processEvents()
+        table = w.manager.table
+        item = w.manager.rows[a][0]
+        with patch("app.QInputDialog.getText", return_value=(" ", True)):
+            QTest.mouseClick(
+                table.viewport(),
+                Qt.LeftButton,
+                pos=QPoint(
+                    table.columnViewportPosition(4) + 12,
+                    table.visualItemRect(item).center().y(),
+                ),
+            )
+        self.assertEqual(a.server.name, "192.0.2.12-a-22")
+        self.assertEqual(w.tabs.tabText(0), a.server.default_name)
+        self.assertEqual(load_profiles(w.file)[0].name, a.server.default_name)
+        self.assertEqual(key, w.log_key(a))
+        a.conn.cancel.assert_not_called()
+        w.connect_node.assert_not_called()
+
+    def test_name_migration_and_temporary_rename(self):
+        import json
+
+        w = self.w
+        a, b, c = self.sample_nodes()
+        data = json.loads(w.file.read_text(encoding="utf8"))
+        data["version"] = 2
+        data["servers"][0]["name"] = "192.0.2.12@a"
+        data["servers"][1]["name"] = "custom"
+        w.file.write_text(json.dumps(data), encoding="utf8")
+        legacy = load_profiles(w.file)
+        self.assertEqual([x.name for x in legacy[:2]], ["192.0.2.12-a-22", "custom"])
+        c.archived = False
+        with patch("app.QInputDialog.getText", return_value=("temporary", True)):
+            w.rename_server(c)
+        self.assertEqual(c.server.name, "temporary")
+        self.assertEqual(len(load_profiles(w.file)), 2)
 
     def test_reconnect_stops_after_five_failures(self):
         from app import Node
@@ -403,13 +559,15 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(
             [a.text() for a in w.menuBar().actions()], ["设置", "视图", "帮助"]
         )
-        for split in (w.entry_split, w.workspace_split, w.nav_split):
+        for split in (w.entry_split, w.workspace_split, w.manager_split):
             self.assertEqual(split.count(), 2)
             self.assertFalse(split.childrenCollapsible())
+        w.resize(1220, 740)
+        self.app.processEvents()
         left = w.entry_split.sizes()[0]
         w.entry_split.moveSplitter(left + 55, 1)
         self.assertNotEqual(w.entry_split.sizes()[0], left)
-        self.assertTrue(w.preferences.contains("split/entry"))
+        self.assertTrue(w.preferences.contains("split/login"))
 
     def test_snapshot_only_current_samples(self):
         self.submit(QMessageBox.No)

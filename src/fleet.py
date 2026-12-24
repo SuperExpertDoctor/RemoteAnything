@@ -66,12 +66,12 @@ class Server:
 
     @property
     def default_name(self):
-        return f"{self.host}@{self.user}"
+        return f"{self.host}-{self.user}-{self.ssh}"
 
     @property
     def display(self):
         if self.name == self.default_name:
-            return f"{self.name}  ·  {self.ssh}"
+            return self.name
         return f"{self.name}  ·  {self.user}@{self.host}:{self.ssh}"
 
     def config(self, task=None):
@@ -122,7 +122,10 @@ def load_profiles(file, legacy=None):
             item.pop("group", None)
             item.pop("reconnect", None)
             server = Server(**item, boards=tasks)
-            if not server.name or server.name == server.host:
+            if not server.name or (
+                raw.get("version", 1) in (1, 2)
+                and server.name in (server.host, f"{server.host}@{server.user}")
+            ):
                 server.name = server.default_name
             result.append(server)
         return result
@@ -131,7 +134,7 @@ def load_profiles(file, legacy=None):
         old = Config(**{k: raw[k] for k in raw if k in Config.__dataclass_fields__})
         if old.host:
             server = Server(
-                f"{old.host}@{old.user}",
+                f"{old.host}-{old.user}-{old.ssh}",
                 old.host,
                 old.user,
                 old.ssh,
@@ -155,7 +158,7 @@ def save_profiles(file, servers):
     temp = file.with_suffix(".tmp")
     temp.write_text(
         json.dumps(
-            {"version": 2, "servers": [asdict(s) for s in servers]},
+            {"version": 3, "servers": [asdict(s) for s in servers]},
             ensure_ascii=False,
             indent=2,
         ),

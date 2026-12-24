@@ -5,7 +5,7 @@ from PySide6.QtWidgets import QCheckBox, QComboBox, QDialog, QMessageBox, QSplit
 
 from visual import GRAY, INK, button, frame, label, layout, line
 
-VERSION = "1.0.2"
+VERSION = "1.0.3"
 MODES = {"ask": "每次询问", "minimize": "最小化到任务栏", "exit": "直接退出"}
 
 
@@ -103,8 +103,8 @@ def settings(w):
 def reset_layout(w):
     w.preferences.remove("split")
     w.workspace_split.setSizes([236, 980])
-    w.entry_split.setSizes([440, 690])
-    w.nav_split.setSizes([276, 330])
+    w.entry_split.setSizes([565, 635])
+    w.manager_split.setSizes([385, 252])
     w.render()
 
 
@@ -118,7 +118,9 @@ def setup_menus(w):
     options.addSeparator()
     options.addAction("退出 RemoteAnything", w.exit_app)
     view = bar.addMenu("视图")
-    view.addAction("连接服务器", lambda: w.home(True))
+    view.addAction("服务器管理", w.manage)
+    view.addAction("新建连接", w.new_connection)
+    view.addAction("全部监视", lambda: w.activate("fleet"))
     view.addSeparator()
     from dashboard import PAGES, set_theme
 
@@ -136,7 +138,7 @@ def setup_menus(w):
         lambda: QMessageBox.information(
             w,
             "使用说明",
-            "选择服务器端口或填写 SSH 连接信息。连接后进入 TensorBoard，添加远端日志目录并选择 Conda 环境。\n\n拖动面板之间的分隔线调整大小。点击左下角设置可查看日志、存档和更改关闭方式。",
+            "点击左上角的服务器图标，勾选 IP、用户或端口后点击「连接所选」。每个端口使用独立标签页。点击加号可填写新的 SSH 连接信息。连接后进入 TensorBoard，添加远端日志目录并选择 Conda 环境。\n\n拖动面板之间的分隔线调整大小。点击左下角设置可查看日志、存档和更改关闭方式。",
         ),
     )
     help_menu.addAction(

@@ -8,34 +8,26 @@ from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import (
     QApplication,
     QCompleter,
-    QHeaderView,
     QLabel,
     QMenu,
     QMessageBox,
-    QScrollArea,
-    QTreeWidget,
-    QTreeWidgetItem,
-    QWidget,
 )
 
 import visual
 from dialogs import ServerEditor
 from inspector import host_panel, watch_panel
-from preferences import settings, split_layout
+from preferences import split_layout
 from visual import (
     BLUE,
     GRAY,
     INK,
-    RED,
     TEAL,
     VIOLET,
     Plot,
     badge,
     button,
     frame,
-    icon,
     label,
-    layout,
     line,
 )
 
@@ -47,8 +39,22 @@ PAGES = [
     ("文件传输助手", "files"),
 ]
 EXTRA_CSS = """
+QPushButton#rename {text-align:left;background:transparent;border:none;font-size:14px;font-weight:650;min-height:23px;padding:0 3px;}
+QPushButton#rename:hover {color:#304EC4;background:#E9EFFF;}
+QToolButton#tabClose {border:0;background:transparent;color:#607490;font-size:17px;border-radius:6px;}
+QToolButton#tabClose:hover {background:#D9E0EC;color:#192842;}
+QPushButton#manager {padding:0 14px; font-size:14px; border:0; background:transparent; min-height:36px;}
+QPushButton#manager:hover,QPushButton#manager:checked {color:#304EC4; background:#E9EFFF;font-weight:650;}
+QCheckBox#branch {padding-left:10px; spacing:7px;border:1px solid #D9E0EC; border-radius:9px; background:#FFFFFF;font-size:13px;font-weight:550;}
+QCheckBox#branch:checked,QCheckBox#branch:indeterminate {border:1px solid #5474E9; color:#304EC4; background:#EDF2FF;}
+QCheckBox#branch:hover,QCheckBox#branch:focus {border:1px solid #3759DB; background:#E9EFFF;}
+QTabBar::tab {min-width:105px;max-width:220px; padding:0 12px; height:37px; margin-right:4px; border-radius:7px; background:#F3F6FB;}
+QTabBar::tab:selected {background:#E9EFFF;color:#304EC4;font-weight:650;}
+QTabBar[paused="true"]::tab:selected {background:#F3F6FB;color:#607490;font-weight:400;}
+QTabBar::tab:hover {background:#EDF2FF;}
 QTreeWidget {background:#FFFFFF;alternate-background-color:#F6F8FC;border:0;outline:0;}
 QTreeWidget::item{min-height:30px;padding:0 3px;}
+QTreeWidget#connections::item {min-height:68px;border-bottom:1px solid #E7EBF2;}
 QTreeWidget::item:selected{background:#DFE8FF;color:#173999;}
 QHeaderView::section{background:#EFF3FA;color:#607490;text-align:left;border:0;padding:7px;}
 QProgressBar{border:none;background:#E8EDF6;border-radius:3px;}
@@ -187,7 +193,7 @@ class EntryForm(ServerEditor):
         self.form.setVerticalSpacing(8)
         self.box.insertStretch(self.box.count() - 2, 1)
         action = self.box.itemAt(self.box.count() - 1).layout()
-        action.itemAt(1).widget().setText("返回工作区")
+        action.itemAt(1).widget().setText("清空")
         action.itemAt(2).widget().setText("连接服务器")
         self.setMinimumWidth(440)
         self.model = QStringListModel(self)
@@ -228,13 +234,6 @@ class EntryForm(ServerEditor):
         self.auth.setCurrentIndex(max(0, self.auth.findData(s.auth)))
         self.interval.setValue(s.interval)
 
-    def open_saved(self, n):
-        if n.conn or n.retry_at or n.server.auth in ("agent", "key"):
-            self.w.enter(n)
-            return
-        self.load_server(n)
-        (self.password if n.server.auth == "password" else self.inline_key).setFocus()
-
     def clear_fields(self):
         self.clear_secrets()
         for field in (
@@ -249,7 +248,7 @@ class EntryForm(ServerEditor):
         self.interval.setValue(3)
 
     def reject(self):
-        self.w.home(False)
+        self.clear_fields()
 
     def submit(self):
         key = endpoint(self.host.text(), self.ssh.value()), self.user.text().strip()
@@ -296,177 +295,6 @@ class EntryForm(ServerEditor):
             return
         except ValueError as exc:
             QMessageBox.warning(self, "检查连接信息", str(exc))
-
-
-def entry(w):
-    page = QWidget()
-    outer = layout(page, True, (36, 20, 36, 22), 14)
-    top = frame(outer)
-    label(top, "").setPixmap(w.windowIcon().pixmap(40, 40))
-    label(top, "RemoteAnything", 23, INK, 750)
-    top.addStretch()
-    theme_btn = button(top, "主题", lambda: switch_theme(w, theme_btn), "", "theme")
-    row = frame(outer, gap=22, stretch=1)
-    side = frame(row, "entry", True, 20, 12, stretch=4)
-    label(side, "我的服务器", 19, INK, 700)
-    label(side, "选择已保存的服务器，或添加新的连接。", 13, GRAY, wrap=True)
-    w.saved_empty = label(
-        side, "还没有连接记录，连接时可选择存档。", 13, GRAY, wrap=True
-    )
-    w.saved_tree = ServerTree(w, True)
-    side.addWidget(w.saved_tree, 1)
-    bottom = frame(side)
-    button(bottom, "设置", lambda: settings(w), "link", "settings")
-    bottom.addStretch()
-    button(bottom, "进入全部服务器", lambda: w.enter(None), "", "all")
-    form = frame(row, "entry", True, gap=0, stretch=6)
-    scroll = QScrollArea()
-    scroll.setWidgetResizable(True)
-    scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-    w.form = EntryForm(w)
-    scroll.setWidget(w.form)
-    form.addWidget(scroll, 1)
-    w.entry_split = split_layout(w, "entry", row, [440, 690])
-    return page
-
-
-class ServerTree(QTreeWidget):
-    """Persistent host / account / port tree, shared by the entry page and sidebar."""
-
-    def __init__(self, window, welcome):
-        super().__init__()
-        self.w = window
-        self.welcome = welcome
-        self.signature = None
-        self.setHeaderHidden(True)
-        self.setIndentation(16 if welcome else 12)
-        self.setColumnCount(3 if welcome else 2)
-        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.setRootIsDecorated(True)
-        self.setUniformRowHeights(True)
-        self.header().setStretchLastSection(False)
-        self.header().setMinimumSectionSize(20)
-        self.header().setSectionResizeMode(0, QHeaderView.Stretch)
-        self.header().setSectionResizeMode(1, QHeaderView.Fixed)
-        self.setColumnWidth(1, 65 if welcome else 50)
-        if welcome:
-            self.header().setSectionResizeMode(2, QHeaderView.Fixed)
-            self.setColumnWidth(2, 34)
-        self.itemClicked.connect(self.activate_node)
-        self.itemActivated.connect(self.keyboard_select)
-        self.setExpandsOnDoubleClick(False)
-        self.setStyleSheet(
-            "QTreeWidget{border:none;background:transparent;} QTreeWidget::item{min-height:34px; padding:0px;}"
-        )
-        self.menu_buttons = {}
-
-    def keyboard_select(self, item, col):
-        if self.hasFocus() and not QApplication.mouseButtons():
-            self.activate_node(item, col)
-
-    def activate_node(self, item, col):
-        node = item.data(0, Qt.UserRole)
-        if node is None:
-            item.setExpanded(not item.isExpanded())
-        elif self.welcome:
-            self.w.form.open_saved(node)
-        else:
-            self.w.select(node)
-
-    def sync(self):
-        w = self.w
-        sig = (
-            visual.DARK,
-            tuple(
-                (n, identity(n.server), n.server.name, n.state, n.archived)
-                for n in w.nodes
-            ),
-        )
-        if sig != self.signature:
-            scroll = self.verticalScrollBar().value()
-            collapsed = set()
-            for i in range(self.topLevelItemCount()):
-                host = self.topLevelItem(i)
-                if not host.isExpanded():
-                    collapsed.add((host.text(0),))
-                for j in range(host.childCount()):
-                    user = host.child(j)
-                    if not user.isExpanded():
-                        collapsed.add((host.text(0), user.text(0)))
-            self.clear()
-            self.menu_buttons = {}
-            self.leaves = {}
-            self.signature = sig
-            groups = {}
-            for n in w.nodes:
-                s = n.server
-                host = endpoint(s.host, s.ssh)[0]
-                groups.setdefault(host, {}).setdefault(s.user, []).append(n)
-            for address, users in sorted(groups.items()):
-                host = QTreeWidgetItem(self, [address])
-                host.setIcon(0, icon("server", BLUE))
-                host.setFirstColumnSpanned(True)
-                host.setToolTip(0, address)
-                font = host.font(0)
-                font.setBold(True)
-                host.setFont(0, font)
-                for user, nodes in sorted(users.items()):
-                    account = QTreeWidgetItem(host, [user])
-                    account.setFirstColumnSpanned(True)
-                    account.setToolTip(0, user)
-                    account.setForeground(0, QColor(visual.tone(BLUE)))
-                    for n in sorted(nodes, key=lambda n: n.server.ssh):
-                        s = n.server
-                        color = (
-                            TEAL
-                            if n.active
-                            else RED
-                            if n.error
-                            else BLUE
-                            if n.conn
-                            else GRAY
-                        )
-                        name = str(s.ssh)
-                        if self.welcome or s.name != s.default_name:
-                            name += "  ·  " + s.name
-                        if not n.archived:
-                            name += "  ·  临时"
-                        leaf = QTreeWidgetItem(account, [name, n.state])
-                        leaf.setData(0, Qt.UserRole, n)
-                        leaf.setToolTip(0, s.display)
-                        leaf.setForeground(1, QColor(visual.tone(color)))
-                        leaf.setTextAlignment(1, Qt.AlignCenter)
-                        leaf.setIcon(0, icon("dot", color))
-                        self.leaves[n] = leaf
-                        if self.welcome:
-                            tools = QWidget()
-                            box = layout(tools, gap=0)
-                            b = button(
-                                box,
-                                "",
-                                lambda n=n: self.w.server_menu(n, self.menu_buttons[n]),
-                                "icon",
-                                "more",
-                                "管理服务器",
-                            )
-                            self.menu_buttons[n] = b
-                            self.setItemWidget(leaf, 2, tools)
-                    account.setExpanded((address, user) not in collapsed)
-                host.setExpanded((address,) not in collapsed)
-            self.verticalScrollBar().setValue(scroll)
-        if not self.welcome:
-            if w.filter in self.leaves:
-                target = self.leaves[w.filter]
-                if self.currentItem() is not target:
-                    self.setCurrentItem(target)
-            else:
-                self.clearSelection()
-
-
-def saved_rows(w):
-    w.form.suggest()
-    w.saved_empty.setVisible(not w.nodes)
-    w.saved_tree.sync()
 
 
 def pair_card(w, n, box, target, key=None):

@@ -85,7 +85,7 @@ class ServerEditor(Editor):
         self.servers, self.current = servers, current
         s = current or Server("", "", "")
         self.name = field(
-            "" if s.name == s.default_name else s.name, "选填，默认使用 IP@用户名"
+            "" if s.name == s.default_name else s.name, "选填，默认使用 IP-User-Port"
         )
         self.host = field(s.host, "主机名或 IP 地址")
         self.ssh = spin(s.ssh)
@@ -209,12 +209,8 @@ class ServerEditor(Editor):
             self.key.setText(path)
 
     def read(self):
-        name = (
-            self.name.text().strip()
-            or f"{self.host.text().strip()}@{self.user.text().strip()}"
-        )
         s = Server(
-            name,
+            self.name.text().strip(),
             self.host.text().strip(),
             self.user.text().strip(),
             self.ssh.value(),
@@ -225,6 +221,7 @@ class ServerEditor(Editor):
             self.current.boards if self.current else [],
             self.current.watches if self.current else [],
         )
+        s.name = s.name or s.default_name
         s.config().validate()
         for other in self.servers:
             if other is self.current:

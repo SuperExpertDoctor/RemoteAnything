@@ -28,12 +28,10 @@ from board_view import guide, show_board, show_guide
 from curves import number
 from dashboard import (
     PAGES,
-    ServerTree,
-    entry,
+    endpoint,
     identity,
     monitoring,
     refresh_pair,
-    saved_rows,
     switch_theme,
     theme,
 )
@@ -42,6 +40,7 @@ from files import Transfer
 from fleet import Connection, load_profiles, save_profiles
 from inspector import alert, refresh_host, refresh_watch, show_radar
 from log_dialog import LogDialog
+from manager import Login, Manager
 from monitor import CPU, update_processes
 from native_icon import identify_app, set_native_icon
 from preferences import choose_close, settings, setup_menus, split_layout
@@ -49,6 +48,7 @@ from records import record_list, save_record
 from session import background
 from session_log import History, Journals, load_limit, server_log_key
 from shell_view import ShellView
+from tabs import EndpointBar, SessionTabs
 from telemetry import Host, Radar
 from visual import (
     BLUE,
@@ -200,6 +200,8 @@ class Window(QMainWindow):
         self.cards = {}
         self.scrolls = [0] * 7
         self.nodes = []
+        self.host_fields = {}
+        self.watch_fields = {}
         self.dirty = False
         try:
             servers = load_profiles(self.file, legacy / "settings.json")
@@ -229,7 +231,12 @@ class Window(QMainWindow):
         root = QWidget()
         self.root = root
         self.screens = QStackedWidget()
-        self.setCentralWidget(self.screens)
+        central = QWidget()
+        self.setCentralWidget(central)
+        outer = layout(central, True, gap=0)
+        self.tabs = SessionTabs(self, outer)
+        outer.addWidget(self.screens, 1)
+        self.status = EndpointBar(outer)
         self.screens.addWidget(root)
         row = layout(root, gap=0)
         left = frame(row, "sidebar", True, (12, 16, 12, 12), 4)
@@ -244,16 +251,6 @@ class Window(QMainWindow):
         self.nav_scroll, self.nav = self.scroll_area(middle, 5)
         self.nav_scroll.setMinimumHeight(90)
         self.nav_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        tree = frame(middle, vertical=True, gap=4)
-        tree.parentWidget().setMinimumHeight(96)
-        head = frame(tree, pad=(10, 7, 3, 0))
-        label(head, "服务器", 12, GRAY, 600)
-        head.addStretch()
-        self.listbox = frame(tree, vertical=True, gap=0)
-        self.hostscroll = ServerTree(self, False)
-        tree.addWidget(self.hostscroll, 1)
-        self.nav_split = split_layout(self, "sidebar", middle, [286, 330], True)
-        button(left, "添加或切换服务器", lambda: self.home(True), "", "add")
         left.addSpacing(6)
         line(left)
         tools = frame(left, gap=4)
@@ -276,25 +273,88 @@ class Window(QMainWindow):
         self.hint = label(self.footer, "", 12, GRAY, stretch=1)
         self.timestamp = label(self.footer, "", 12, GRAY)
         self.workspace_split = split_layout(self, "workspace", row, [236, 980])
-        self.gateway = entry(self)
+        self.gateway = Login(self)
+        self.manager = Manager(self)
+        self.screens.addWidget(self.manager)
         self.screens.addWidget(self.gateway)
         self.home(True)
 
-    def home(self, show):
-        if not show:
-            self.form.clear_secrets()
-        self.screens.setCurrentWidget(self.gateway if show else self.root)
-        if show:
-            saved_rows(self)
-            self.form.host.setFocus()
-        else:
-            self.render()
+    def new_connection(self):
+        self.form.clear_fields()
+        self.home(True)
+
+    def home(self, show=True):
+        if not show and self.tabs.count():
+            self.tabs.changed(self.tabs.currentIndex())
+            return
+        self.show_landing(self.gateway)
+        self.form.host.setFocus()
+
+    def manage(self):
+        self.form.clear_secrets()
+        self.show_landing(self.manager)
+
+    def show_landing(self, screen):
+        self.tabs.remember()
+        self.tabs.focus_key(None)
+        self.tabs.manager.setChecked(screen is self.manager)
+        self.filter = None
+        self.screens.setCurrentWidget(screen)
+        self.render()
+
+    def activate(self, key, page=None):
+        if key is None:
+            self.home()
+            return
+        if key not in ("fleet", "records") and key not in self.nodes:
+            return
+        self.tabs.remember()
+        self.tabs.focus_key(key)
+        state = self.tabs.states[key]
+        self.filter = None if key in ("fleet", "records") else key
+        self.page = state.page if page is None else page
+        self.seconds = state.seconds
+        self.scrolls = state.scrolls
+        self.form.clear_secrets()
+        self.screens.setCurrentWidget(self.root)
+        self.render(False)
 
     def enter(self, n, secret=None):
-        self.filter = n
-        self.view(0)
-        if n and not n.conn and not n.retry_at:
+        if n is None:
+            self.activate("fleet")
+            return
+        if n.state == "断开中":
+            return
+        if not n.conn and not n.retry_at:
+            if secret is None:
+                secret = self.credentials(n)
+            if secret is None or self.closing or n not in self.nodes:
+                return
             self.connect_node(n, secret=secret)
+        self.activate(n)
+
+    def open_nodes(self, nodes):
+        # Resolve interactive credentials serially, before starting new SSH workers.
+        # Each connection then gets an independent worker and a tab.
+        ready = {}
+        for n in nodes:
+            if self.closing:
+                return
+            if n not in self.nodes or n.state == "断开中":
+                continue
+            if n.conn or n.retry_at:
+                ready[n] = None
+                continue
+            secret = self.credentials(n)
+            if secret is not None:
+                ready[n] = secret
+        if not ready or self.closing:
+            return
+        for n, secret in ready.items():
+            self.tabs.ensure(n)
+            if secret is not None and not n.conn and not n.retry_at:
+                self.connect_node(n, secret=secret, render=False)
+        self.activate(next(iter(ready)))
 
     def release_tools(self, n):
         for tool in n.tools.values():
@@ -400,22 +460,13 @@ class Window(QMainWindow):
         self.logbox.show()
 
     def view(self, page):
-        self.form.clear_secrets()
-        self.screens.setCurrentWidget(self.root)
-        if page in (3, 4) and self.filter is None and self.nodes:
-            self.filter = next((n for n in self.nodes if n.active), self.nodes[0])
-        self.scrolls[self.page] = self.scroll.verticalScrollBar().value()
-        self.page = page
-        self.render(False)
-
-    def select(self, node):
-        self.filter = node
-        if node is None and self.page in (3, 4):
-            self.page = 0
-        if self.page == 5:
-            self.page = 0
-        self.scrolls = [0] * 7
-        self.render(False)
+        if page == 5:
+            self.activate("records")
+            return
+        target = self.filter or "fleet"
+        if not self.filter and (self.tabs.active != "fleet" or page in (3, 4)):
+            target = next((n for n in self.nodes if n.active), "fleet")
+        self.activate(target, page)
 
     def visible(self):
         return [self.filter] if self.filter else self.nodes
@@ -424,20 +475,22 @@ class Window(QMainWindow):
         if self.closing:
             return
         self.dirty = False
+        self.tabs.sync()
+        self.status.sync(self)
+        if self.screens.currentWidget() is not self.root:
+            self.screens.currentWidget().sync()
+            return
         self.series = {}
         self.process_cells = {}
         self.host_fields = {}
         self.watch_fields = {}
         self.scroll.show()
         self.workspaces.hide()
-        if self.screens.currentWidget() is self.gateway:
-            saved_rows(self)
         scroll = self.scroll.verticalScrollBar()
         y = scroll.value() if keep else self.scrolls[self.page]
-        side_y = self.hostscroll.verticalScrollBar().value()
         self.views = {}
         self.cards = {}
-        for box in (self.nav, self.listbox, self.top, self.overview, self.stack):
+        for box in (self.nav, self.top, self.overview, self.stack):
             clear(box)
         for i, (caption, glyph) in enumerate(PAGES):
             button(
@@ -454,14 +507,6 @@ class Window(QMainWindow):
             "selected" if self.page == 6 else "nav",
             "radar",
         )
-        button(
-            self.listbox,
-            "  全部服务器",
-            lambda: self.select(None),
-            "picked" if self.filter is None else "server",
-            "all",
-        )
-        self.hostscroll.sync()
         title = (
             PAGES[self.page][0]
             if self.page < 5
@@ -561,9 +606,11 @@ class Window(QMainWindow):
         self.stack.addStretch()
         self.tick()
 
+        key, page = self.tabs.active, self.page
+
         def restore():
-            scroll.setValue(y)
-            self.hostscroll.verticalScrollBar().setValue(side_y)
+            if self.tabs.active == key and self.page == page:
+                scroll.setValue(y)
 
         QTimer.singleShot(0, restore)
 
@@ -595,13 +642,15 @@ class Window(QMainWindow):
         header = frame(card)
         ico = label(header, "")
         ico.setPixmap(icon("server", BLUE, 21).pixmap(21, 21))
-        label(
+        button(
             header,
-            self.fontMetrics().elidedText(s.name, Qt.ElideRight, 146),
-            16,
-            INK,
-            700,
-        ).setToolTip(s.name)
+            self.fontMetrics()
+            .elidedText(s.name, Qt.ElideMiddle, 190)
+            .replace("&", "&&"),
+            lambda: self.rename_server(n),
+            "rename",
+            tip=s.name + " · 点击重命名",
+        )
         badge(header, n.state, 1 if n.active else 3 if n.error else 2 if n.conn else 0)
         label(header, f"{s.user}@{s.host}:{s.ssh}", 12, GRAY, 400, 1)
         if self.page == 1 and n.active:
@@ -835,10 +884,10 @@ class Window(QMainWindow):
         for n in self.nodes:
             if n.retry_at and time.monotonic() >= n.retry_at and not n.conn:
                 self.connect_node(n)
+        if self.screens.currentWidget() is not self.root or self.isMinimized():
+            return
         if self.page == 6 and self.radar_view:
             self.radar_view.update_data()
-        if self.screens.currentWidget() is self.gateway or self.isMinimized():
-            return
         if self.page == 0:
             for n in self.host_fields:
                 refresh_host(self, n)
@@ -860,6 +909,30 @@ class Window(QMainWindow):
         for n in self.visible():
             if n.active:
                 n.conn.refresh.set()
+
+    def rename_server(self, n):
+        if n not in self.nodes:
+            return
+        s = n.server
+        name, accepted = QInputDialog.getText(
+            self,
+            "重命名服务器",
+            f"服务器名称（清空后恢复 {s.default_name}）",
+            QLineEdit.Normal,
+            s.name,
+        )
+        if not accepted or n not in self.nodes:
+            return
+        name = name.strip() or s.default_name
+        if name == s.name:
+            return
+        if (
+            endpoint(self.form.host.text(), self.form.ssh.value()),
+            self.form.user.text().strip(),
+        ) == identity(s):
+            self.form.name.setText("" if name == s.default_name else name)
+        s.name = name
+        self.save()
 
     def edit_server(self, n=None):
         dlg = ServerEditor(
@@ -883,14 +956,13 @@ class Window(QMainWindow):
         else:
             n = Node(dlg.value)
             self.nodes.append(n)
-            if self.filter:
-                self.filter = n
         self.save()
         if dlg.auto.isChecked():
-            self.connect_node(n, secret=secret)
+            self.enter(n, secret=secret)
 
     def server_menu(self, n, btn):
         menu = QMenu(self)
+        rename = menu.addAction("重命名")
         edit = menu.addAction("编辑服务器")
         edit.setEnabled(not n.conn and not n.retry_at)
         logs = menu.addAction("会话日志")
@@ -901,6 +973,8 @@ class Window(QMainWindow):
         if archive and result == archive:
             n.archived = True
             self.save()
+        elif result == rename:
+            self.rename_server(n)
         elif result == edit and not n.conn:
             self.edit_server(n)
         elif result == logs:
@@ -947,7 +1021,7 @@ class Window(QMainWindow):
 
     def add_task(self):
         nodes = [n for n in self.visible() if n.active]
-        if self.page != 1 or not nodes:
+        if self.screens.currentWidget() is not self.root or self.page != 1 or not nodes:
             return
         if len(nodes) > 1:
             names = [n.server.display for n in nodes]
@@ -1019,25 +1093,25 @@ class Window(QMainWindow):
                 pass
         prompt = "SSH 登录密码" if n.server.auth == "password" else "私钥口令"
         secret, ok = QInputDialog.getText(
-            self, "连接 " + n.server.name, prompt, QLineEdit.Password
+            self, "连接 " + n.server.display, prompt, QLineEdit.Password
         )
         return secret if ok else None
 
     def connect_visible(self):
-        for n in self.visible():
-            if not n.conn:
-                self.connect_node(n)
+        self.open_nodes([n for n in self.visible() if not n.conn])
 
-    def toggle(self, n):
+    def toggle(self, n, *, confirmed=False):
         if n.retry_at and not n.conn:
             self.forget_session(n)
             n.error = ""
             n.state = "未连接"
             self.render()
         elif n.conn:
-            if any(
-                getattr(t, "busy", False) for t in n.tools.values()
-            ) and not self.ask("正在传输文件，确定取消传输并断开连接？"):
+            if (
+                not confirmed
+                and any(getattr(t, "busy", False) for t in n.tools.values())
+                and not self.ask("正在传输文件，确定取消传输并断开连接？")
+            ):
                 return
             self.release_tools(n)
             self.forget_session(n)
@@ -1057,7 +1131,7 @@ class Window(QMainWindow):
             if job.state == "等待重连":
                 job.state = "已停止"
 
-    def connect_node(self, n, tasks=(), *, secret=None):
+    def connect_node(self, n, tasks=(), *, secret=None, render=True):
         if self.closing or (n.conn and n.conn.stop.is_set()):
             return
         if not n.conn:
@@ -1067,8 +1141,7 @@ class Window(QMainWindow):
                     and other.conn
                     and identity(n.server) == identity(other.server)
                 ):
-                    self.filter = other
-                    self.view(0)
+                    self.activate(other)
                     return
             if n.retry_at:
                 secret = n.secret
@@ -1077,6 +1150,7 @@ class Window(QMainWindow):
             n.retry_at = 0
             if secret is None:
                 return
+            self.tabs.ensure(n)
             n.secret = secret
             n.generation += 1
             gen = n.generation
@@ -1111,7 +1185,8 @@ class Window(QMainWindow):
                     n.waiting.append(j)
                     j.error = ""
                     j.state = "等待连接"
-        self.render()
+        if render:
+            self.render()
 
     def start_all(self):
         for n in self.visible():

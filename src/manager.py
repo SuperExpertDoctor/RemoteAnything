@@ -1,0 +1,447 @@
+"""Server management with a shared selection across the tree and endpoint list."""
+
+from PySide6.QtCore import QPointF, QSignalBlocker, Qt
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
+from PySide6.QtWidgets import (
+    QApplication,
+    QCheckBox,
+    QHeaderView,
+    QScrollArea,
+    QSizePolicy,
+    QTreeWidget,
+    QTreeWidgetItem,
+    QWidget,
+)
+
+import visual
+from dashboard import EntryForm, identity, switch_theme
+from preferences import settings, split_layout
+from visual import BLUE, GRAY, INK, RED, TEAL, button, frame, icon, label, layout, line
+
+
+def state_color(node):
+    if node.active:
+        return TEAL
+    if node.retry_at or node.state in ("连接中", "断开中"):
+        return BLUE
+    return RED if node.error else GRAY
+
+
+class Branch(QCheckBox):
+    """A partial check always expands to all descendants on the next click."""
+
+    def __init__(self, tree, title, nodes, depth):
+        super().__init__(tree)
+        self.nodes = tuple(nodes)
+        self.title = title
+        self.depth = depth
+        self.setObjectName("branch")
+        self.setCursor(Qt.PointingHandCursor)
+        self.setAccessibleName(title)
+        self.setToolTip(nodes[0].server.display if depth == 3 else title)
+        self.clicked.connect(lambda checked: tree.manager.choose(self.nodes, checked))
+        self.show()
+
+    def nextCheckState(self):
+        self.setCheckState(
+            Qt.Unchecked if self.checkState() == Qt.Checked else Qt.Checked
+        )
+
+    def hitButton(self, pos):
+        return self.rect().contains(pos)
+
+    def mark(self, selected):
+        count = sum(n in selected for n in self.nodes)
+        self.setCheckState(
+            Qt.Unchecked
+            if not count
+            else Qt.Checked
+            if count == len(self.nodes)
+            else Qt.PartiallyChecked
+        )
+
+
+class ServerMap(QWidget):
+    """Four columns. Each parent spans the rows occupied by its child ports."""
+
+    def __init__(self, manager):
+        super().__init__()
+        self.manager = manager
+        self.branches = {}
+        self.leaves = {}
+        self.edges = []
+        self.setMinimumWidth(736)
+
+    def build(self, ordered):
+        for branch in self.branches.values():
+            branch.hide()
+            branch.deleteLater()
+        self.branches.clear()
+        self.leaves.clear()
+        self.edges.clear()
+        groups = {}
+        for row, n in enumerate(ordered):
+            (host, port), user = identity(n.server)
+            key = (host, user, port)
+            for i in range(4):
+                groups.setdefault(key[:i], []).append((row, n))
+        for key, rows in groups.items():
+            title = str(key[-1]) if key else "服务器"
+            item = Branch(self, title, [n for _, n in rows], len(key))
+            item.center = (rows[0][0] + rows[-1][0]) / 2
+            self.branches[key] = item
+            if key:
+                self.edges.append((self.branches[key[:-1]], item))
+            if len(key) == 3:
+                self.leaves[rows[0][1]] = item
+        self.setMinimumHeight(35 + len(ordered) * 52)
+        self.arrange()
+
+    def arrange(self):
+        gap = max(33, min(86, self.width() // 12))
+        unit = (self.width() - 3 * gap - 24) / 4
+        base = (self.height() - 52 * len(self.leaves) + 28) / 2
+        for branch in self.branches.values():
+            col = branch.depth
+            width = round(unit * [0.81, 1.22, 0.97, 1][col])
+            x = round(12 + sum([0.81, 1.22, 0.97][:col]) * unit + gap * col)
+            branch.setGeometry(x, round(base + branch.center * 52 + 7), width, 40)
+            self.caption(branch)
+        self.update()
+
+    def caption(self, branch):
+        text = branch.title
+        if branch.depth == 3:
+            n = branch.nodes[0]
+            text += "    " + n.state
+            branch.setIcon(icon("dot", state_color(n), 14))
+            branch.setToolTip(n.server.display + "  ·  " + n.state)
+        elif branch.depth == 0:
+            branch.setIcon(icon("server", BLUE, 17))
+        width = branch.width() - (64 if branch.depth in (0, 3) else 40)
+        branch.setText(
+            branch.fontMetrics()
+            .elidedText(text, Qt.ElideRight, width)
+            .replace("&", "&&")
+        )
+
+    def resizeEvent(self, event):
+        self.arrange()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        for a, b in self.edges:
+            start = QPointF(a.x() + a.width(), a.y() + a.height() / 2)
+            end = QPointF(b.x(), b.y() + b.height() / 2)
+            mid = (start.x() + end.x()) / 2
+            path = QPainterPath(start)
+            path.cubicTo(mid, start.y(), mid, end.y(), end.x(), end.y())
+            color = (
+                visual.tone(BLUE)
+                if b.isChecked()
+                else ("#485A77" if visual.DARK else "#C7D3E9")
+            )
+            p.setPen(QPen(QColor(color), 1.65))
+            p.drawPath(path)
+        p.setPen(QColor(visual.tone(GRAY)))
+        for depth, caption in enumerate(
+            ["根节点", "IP / 主机名", "用户", "Port · 状态"]
+        ):
+            branch = next((b for b in self.branches.values() if b.depth == depth), None)
+            if branch:
+                p.drawText(branch.x(), 0, branch.width(), 26, Qt.AlignCenter, caption)
+        p.end()
+
+
+def menu_button(w, box, node):
+    btn = button(
+        box, "", lambda: w.server_menu(node, btn), "icon", "more", "管理服务器"
+    )
+
+
+class Login(QWidget):
+    """One clickable row per endpoint. Grouping lives only in the manager."""
+
+    def __init__(self, w):
+        super().__init__()
+        self.w = w
+        self.signature = None
+        outer = layout(self, True, (26, 16, 26, 18), 12)
+        top = frame(outer)
+        label(top, "").setPixmap(w.windowIcon().pixmap(36, 36))
+        label(top, "RemoteAnything", 22, INK, 750)
+        top.addStretch()
+        style = button(top, "主题", lambda: switch_theme(w, style), "", "theme")
+        row = frame(outer, gap=0, stretch=1)
+        side = frame(row, "entry", True, 18, 12)
+        label(side, "我的服务器", 19, INK, 700)
+        label(
+            side,
+            "点击名称重命名，点击下方连接信息进入或填入配置。",
+            13,
+            GRAY,
+            wrap=True,
+        )
+        self.empty = label(
+            side, "暂无连接记录。连接时可选择保存配置。", 13, GRAY, wrap=True
+        )
+        self.listing = QTreeWidget()
+        self.listing.setHeaderHidden(True)
+        self.listing.setRootIsDecorated(False)
+        self.listing.setUniformRowHeights(True)
+        self.listing.setColumnCount(3)
+        self.listing.setObjectName("connections")
+        header = self.listing.header()
+        header.setStretchLastSection(False)
+        header.setSectionResizeMode(0, QHeaderView.Stretch)
+        header.setSectionResizeMode(1, QHeaderView.Fixed)
+        header.setSectionResizeMode(2, QHeaderView.Fixed)
+        self.listing.setColumnWidth(1, 80)
+        self.listing.setColumnWidth(2, 36)
+        self.listing.itemClicked.connect(self.open_row)
+        self.listing.itemActivated.connect(self.keyboard_open)
+        side.addWidget(self.listing, 1)
+        bottom = frame(side)
+        button(bottom, "设置", lambda: settings(w), "link", "settings")
+        bottom.addStretch()
+        button(bottom, "全部监视", lambda: w.activate("fleet"), "", "all")
+        panel = frame(row, "entry", True, gap=0)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        w.form = EntryForm(w)
+        scroll.setWidget(w.form)
+        panel.addWidget(scroll, 1)
+        w.entry_split = split_layout(w, "login", row, [565, 635])
+
+    def keyboard_open(self, item, col):
+        if self.listing.hasFocus() and not QApplication.mouseButtons():
+            self.open_row(item, col)
+
+    def open_row(self, item, col):
+        if col == 2:
+            return
+        n = item.data(0, Qt.UserRole)
+        if n.conn or n.retry_at or n.server.auth in ("agent", "key"):
+            self.w.enter(n)
+        else:
+            f = self.w.form
+            f.load_server(n)
+            (f.password if n.server.auth == "password" else f.inline_key).setFocus()
+
+    def sync(self):
+        w = self.w
+        w.form.suggest()
+        self.empty.setVisible(not w.nodes)
+        sig = tuple((n, identity(n.server), n.server.name, n.archived) for n in w.nodes)
+        if sig != self.signature:
+            self.signature = sig
+            y = self.listing.verticalScrollBar().value()
+            self.listing.clear()
+            self.items = {}
+            for n in w.nodes:
+                s = n.server
+                text = f"IP：{s.host}   User：{s.user}   Port：{s.ssh}"
+                item = QTreeWidgetItem(self.listing, [text, ""])
+                item.setData(0, Qt.UserRole, n)
+                item.setToolTip(
+                    0, text + "   ·   " + s.name + ("" if n.archived else "（临时）")
+                )
+                row = QWidget()
+                row.setAutoFillBackground(True)
+                box = layout(row, True, (2, 4, 0, 5), 0)
+                key = button(
+                    box,
+                    s.name.replace("&", "&&"),
+                    lambda n=n: w.rename_server(n),
+                    "rename",
+                    "edit",
+                    s.name + " · 点击重命名",
+                )
+                key.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+                details = button(
+                    box,
+                    text.replace("&", "&&"),
+                    lambda item=item: self.open_row(item, 0),
+                    "link",
+                    tip=text,
+                )
+                details.setStyleSheet(
+                    "text-align:left;padding-left:2px;min-height:25px;"
+                )
+                details.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+                self.listing.setItemWidget(item, 0, row)
+                tools = QWidget()
+                menu_button(w, layout(tools, gap=0), n)
+                self.listing.setItemWidget(item, 2, tools)
+                self.items[n] = item
+            self.listing.verticalScrollBar().setValue(y)
+        for n, item in self.items.items():
+            item.setText(1, n.state)
+            item.setForeground(1, QColor(visual.tone(state_color(n))))
+            item.setTextAlignment(1, Qt.AlignCenter)
+
+
+class Manager(QWidget):
+    def __init__(self, w):
+        super().__init__()
+        self.w = w
+        self.picked = set()
+        self.order = []
+        self.signature = None
+        self.status_signature = None
+        self.rows = {}
+        outer = layout(self, True, (22, 14, 22, 8), 10)
+        top = frame(outer, gap=10)
+        label(top, "服务器管理", 22, INK, 700)
+        self.count = label(top, "", 13, GRAY, 500, 1)
+        button(top, "全部监视", lambda: w.activate("fleet"), "", "all")
+        self.add = button(top, "新建连接", w.new_connection, "", "add")
+        self.connect = button(top, "连接所选", self.open_selected, "primary", "power")
+        body = frame(outer, gap=0, stretch=1)
+        panes = frame(body, vertical=True, gap=0, stretch=1)
+        tree = frame(panes, "card", True, (18, 12, 18, 10), 6)
+        tree.parentWidget().setMinimumHeight(138)
+        title = frame(tree, gap=12)
+        label(title, "服务器树", 16, INK, 650)
+        self.hint = label(title, "勾选分组可选中其下全部端口", 12, GRAY, 400, 1)
+        self.clear_btn = button(
+            title, "清空选择", lambda: self.choose(self.order, False), "link"
+        )
+        line(tree)
+        self.area = QScrollArea()
+        self.area.setWidgetResizable(True)
+        self.map = ServerMap(self)
+        self.area.setWidget(self.map)
+        self.map.setAutoFillBackground(False)
+        tree.addWidget(self.area, 1)
+        self.empty = label(tree, "暂无服务器", 16, GRAY, 600, 1, True)
+        self.empty.setAlignment(Qt.AlignCenter)
+        bottom = frame(panes, "card", True, (18, 12, 18, 8), 7)
+        bottom.parentWidget().setMinimumHeight(122)
+        row = frame(bottom)
+        label(row, "连接明细", 16, INK, 650)
+        self.selection = label(row, "", 13, BLUE, 550, 1)
+        self.table = QTreeWidget()
+        self.table.setRootIsDecorated(False)
+        self.table.setUniformRowHeights(True)
+        self.table.setHeaderLabels(
+            ["IP / 主机名", "用户", "Port", "在线状态", "服务器名称", "操作"]
+        )
+        self.table.setAlternatingRowColors(True)
+        head = self.table.header()
+        head.setStretchLastSection(False)
+        for col, width in enumerate([0, 0, 84, 118, 0, 126]):
+            head.setSectionResizeMode(
+                col, QHeaderView.Interactive if width else QHeaderView.Stretch
+            )
+            if width:
+                self.table.setColumnWidth(col, width)
+        head.setMinimumSectionSize(75)
+        self.table.itemChanged.connect(self.change_row)
+        self.table.itemClicked.connect(
+            lambda item, col: (
+                w.rename_server(item.data(0, Qt.UserRole)) if col == 4 else None
+            )
+        )
+        self.table.itemActivated.connect(
+            lambda item, col: w.enter(item.data(0, Qt.UserRole)) if col != 4 else None
+        )
+        bottom.addWidget(self.table, 1)
+        w.manager_split = split_layout(w, "manager", panes, [385, 252], True)
+        foot = frame(outer, gap=6)
+        button(foot, "设置", lambda: settings(w), "link", "settings")
+        style = button(foot, "主题", lambda: switch_theme(w, style), "link", "theme")
+        foot.addStretch()
+        label(foot, "RemoteAnything", 13, GRAY, 600)
+        self.sync()
+
+    def open_selected(self):
+        self.w.open_nodes([n for n in self.order if n in self.picked])
+
+    def change_row(self, item, col):
+        if col == 0:
+            self.choose([item.data(0, Qt.UserRole)], item.checkState(0) == Qt.Checked)
+
+    def choose(self, nodes, checked):
+        if checked:
+            self.picked.update(nodes)
+        else:
+            self.picked.difference_update(nodes)
+        self.picked.intersection_update(self.order)
+        with QSignalBlocker(self.table):
+            for n, (item, _) in self.rows.items():
+                item.setCheckState(0, Qt.Checked if n in self.picked else Qt.Unchecked)
+        for b in self.map.branches.values():
+            b.mark(self.picked)
+        self.map.update()
+        size = len(self.picked)
+        self.clear_btn.setEnabled(bool(size))
+        self.connect.setEnabled(bool(size))
+        self.connect.setText(f"连接所选 ({size})" if size else "连接所选")
+        self.selection.setText(f"已选 {size} / {len(self.order)} 个端口")
+
+    def build_table(self):
+        self.rows.clear()
+        self.table.clear()
+        for n in self.order:
+            s = n.server
+            item = QTreeWidgetItem(
+                self.table,
+                [
+                    s.host,
+                    s.user,
+                    str(s.ssh),
+                    "",
+                    s.name + ("" if n.archived else "  · 临时"),
+                ],
+            )
+            item.setData(0, Qt.UserRole, n)
+            for col in (0, 1):
+                item.setToolTip(col, s.display)
+            item.setToolTip(4, s.name + " · 点击重命名")
+            item.setIcon(4, icon("edit", GRAY, 14))
+            tools = QWidget()
+            box = layout(tools, gap=0)
+            action = button(box, "连接", lambda n=n: self.w.enter(n), "link", "right")
+
+            menu_button(self.w, box, n)
+            self.table.setItemWidget(item, 5, tools)
+            self.rows[n] = (item, action)
+
+    def sync(self):
+        self.w.form.suggest()
+        sig = tuple(
+            (n, identity(n.server), n.server.name, n.archived) for n in self.w.nodes
+        )
+        if sig != self.signature:
+            self.signature = sig
+            self.status_signature = None
+            self.order = sorted(
+                self.w.nodes,
+                key=lambda n: (identity(n.server)[0][0], n.server.user, n.server.ssh),
+            )
+            self.map.build(self.order)
+            with QSignalBlocker(self.table):
+                self.build_table()
+            self.choose([], False)
+            self.area.setVisible(bool(self.order))
+            self.empty.setVisible(not self.order)
+            self.hint.setVisible(bool(self.order))
+            self.empty.setText("暂无服务器\n\n点击「新建连接」添加 SSH 服务器")
+        status = (visual.DARK, tuple((n.state, bool(n.error)) for n in self.order))
+        if self.status_signature == status:
+            return
+        self.status_signature = status
+        self.count.setText(
+            f"{sum(n.active for n in self.order)} 在线   /   {len(self.order)} 个端口"
+        )
+        with QSignalBlocker(self.table):
+            for n, (item, action) in self.rows.items():
+                item.setText(3, n.state)
+                item.setIcon(3, icon("dot", state_color(n), 14))
+                item.setForeground(3, QColor(visual.tone(state_color(n))))
+                action.setText("进入" if n.conn or n.retry_at else "连接")
+                action.setEnabled(n.state != "断开中")
+                self.map.caption(self.map.leaves[n])
+        self.map.update()

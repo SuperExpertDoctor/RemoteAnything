@@ -224,8 +224,7 @@ class RadarView(QFrame):
 
     def open_node(self, row, _column):
         if row < len(self.targets):
-            self.w.filter = self.targets[row]
-            self.w.view(0)
+            self.w.activate(self.targets[row], 0)
 
     def update_data(self):
         w = self.w
