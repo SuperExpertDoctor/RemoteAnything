@@ -46,6 +46,7 @@ PAGES = {
     3: ("终端", "terminal"),
     4: ("文件传输助手", "files"),
     6: ("GPU 资源雷达", "radar"),
+    8: ("Prompt Template", "copy"),
 }
 EXTRA_CSS = """
 QPushButton#sessionToggle {min-height:26px;padding:0 8px;font-size:13px;border-radius:6px;color:#304EC4;background:#EDF2FF;border-color:#D9E0EC;}
@@ -170,6 +171,7 @@ def switch_theme(w, btn):
 
 
 def set_theme(w, mode):
+    w.theme = mode
     theme(mode)
     try:
         w.theme_file.write_text(mode, encoding="utf8")

@@ -22,7 +22,7 @@ from visual import BLUE, button, frame, icon
 class ViewState:
     page: int = 0
     seconds: int = 60
-    scrolls: list = field(default_factory=lambda: [0] * 8)
+    scrolls: list = field(default_factory=lambda: [0] * 9)
 
 
 class SessionTabs(QTabBar):

@@ -128,7 +128,20 @@ class Tray(QSystemTrayIcon):
             sum((n.active for n in self.w.nodes))
         )
         self.status.setText(text)
-        self.setToolTip("RemoteAnything  ·  " + text)
+        connecting = sum(n.state == "连接中" and not n.recover for n in self.w.nodes)
+        retries = sum(
+            n.state == "重连中" or (n.state == "连接中" and n.recover)
+            for n in self.w.nodes
+        )
+        boards = sum(j.state == "运行中" for n in self.w.nodes for j in n.jobs)
+        self.setToolTip(
+            "RemoteAnything  ·  "
+            + text
+            + "\n"
+            + tr("连接中 {0}  ·  重连中 {1}  ·  TensorBoard {2}").format(
+                connecting, retries, boards
+            )
+        )
 
     def restore(self):
         self.w.restore_window()
@@ -138,4 +151,6 @@ class Tray(QSystemTrayIcon):
             self.w.showMinimized()
             return
         self.refresh()
+        if self.w.notice:
+            self.w.notice.hide()
         self.w.hide()

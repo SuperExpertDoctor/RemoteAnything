@@ -37,6 +37,11 @@ RED = "#BB3D49"
 CSS = """
 * {font-family:"Microsoft YaHei UI","Noto Sans CJK SC","WenQuanYi Micro Hei","Segoe UI",sans-serif;font-size:13px;color:#192842;}
 QMainWindow, QDialog {background:#F4F6FA;}
+QListWidget#settingsList {background:white;border:1px solid #DFE5EF;border-radius:12px;padding:6px;outline:0;}
+QListWidget#settingsList::item {padding:9px 8px;border-radius:7px;}
+QListWidget#settingsList::item:selected {background:#E9EFFF;color:#304EC4;font-weight:600;}
+QMessageBox QPushButton {min-width:70px;}
+QMessageBox QLabel {min-height:24px;}
 QFrame#sidebar, QFrame#card, QFrame#bar {background:white;}
 QFrame#card {border:1px solid #DFE5EF;border-radius:14px;}
 QFrame#sidebar {border-right:1px solid #DEE5F0;}

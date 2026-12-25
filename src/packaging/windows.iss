@@ -18,6 +18,8 @@ SolidCompression=yes
 WizardStyle=modern
 DisableWelcomePage=no
 CloseApplications=yes
+UsePreviousAppDir=yes
+AppMutex=Local\SuperExpertDoctor.RemoteAnything.Installed
 RestartApplications=no
 
 [Tasks]
@@ -34,27 +36,10 @@ Name: "{userprograms}\RemoteAnything"; Filename: "{app}\RemoteAnything.exe"
 Name: "{userdesktop}\RemoteAnything"; Filename: "{app}\RemoteAnything.exe"; Tasks: desktop
 
 [Registry]
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "RemoteAnything"; ValueData: """{app}\RemoteAnything.exe"" --tray"; Tasks: autorun
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "RemoteAnything"; ValueData: """{app}\RemoteAnything.exe"" --tray"; Tasks: autorun; Check: FreshInstall
 
 [Run]
 Filename: "{app}\RemoteAnything.exe"; Description: "Launch RemoteAnything"; Flags: nowait postinstall skipifsilent
 
 [Code]
-procedure CurUninstallStepChanged(Step: TUninstallStep);
-var
-  Location, Command, Key: String;
-begin
-  if Step = usPostUninstall then begin
-    Key := 'Software\Microsoft\Windows\CurrentVersion\Run';
-    if RegQueryStringValue(HKCU, Key, 'RemoteAnything', Command) then
-      if Command = ExpandConstant('"{app}\RemoteAnything.exe" --tray') then
-        RegDeleteValue(HKCU, Key, 'RemoteAnything');
-    Location := ExpandConstant('{localappdata}\RemoteAnything');
-    if DirExists(Location) and (not UninstallSilent) then
-      if MsgBox('Remove RemoteAnything profiles, saved SSH credentials, history and logs for this user?', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then begin
-        DelTree(Location + '\archive', True, True, True);
-        DelTree(Location + '\logs', True, True, True);
-        RemoveDir(Location);
-      end;
-  end;
-end;
+#include "maintenance.iss"

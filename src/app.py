@@ -44,11 +44,13 @@ from files import Transfer
 from tasks.task_panel import task_panel, port_dialog
 from tasks.process_history import ProcessHistory
 from fleet import Connection, load_profiles, save_profiles
-from inspector import alert, refresh_host, refresh_watch, show_radar
+from notifications import alert
+from inspector import refresh_host, refresh_watch, show_radar
 from log_dialog import LogDialog
 from manager import Login, Manager
 from monitor import CPU, group_processes
-from native_icon import identify_app, set_native_icon
+from native_icon import identify_app, set_native_icon, overlay, taskbar_created
+from connection import RetryPolicy, Outage
 from preferences import choose_close, settings, setup_menus, split_layout
 from records import record_list
 from session import background
@@ -110,9 +112,6 @@ class Job:
         self.error = ""
 
 
-RETRY_DELAYS = (3, 6, 12, 24, 48)
-
-
 class Node:
     def __init__(self, server):
         self.server = server
@@ -136,6 +135,7 @@ class Node:
         self.host = Host()
         self.process_time = None
         self.retry_at = 0
+        self.outage = Outage()
         self.failures = 0
         self.secret = None
         self.skip_vault = False
@@ -158,8 +158,15 @@ class Window(QMainWindow):
         self.tray = None
         self.setWindowTitle(tr("RemoteAnything  ·  SSH 工作区"))
         self.normal_icon = QIcon(str(Path(__file__).with_name("app.ico")))
-        self.pending_icon = connection_icon(self.normal_icon)
-        self.is_connecting = False
+        self.online_icon = connection_icon(self.normal_icon)
+        self.has_online = False
+        self.policy = RetryPolicy.load(self.preferences)
+        from integration import Editors
+
+        self.editors = Editors(self)
+        from preview import Previews
+
+        self.previews = Previews(self, None if data == DATA else data / "preview")
         self.setWindowIcon(self.normal_icon)
         screen = QApplication.primaryScreen().availableGeometry()
         self.resize(min(1260, screen.width() - 30), min(845, screen.height() - 58))
@@ -176,6 +183,7 @@ class Window(QMainWindow):
             mode = self.theme_file.read_text(encoding="utf8").strip()
         except OSError:
             mode = "云白"
+        self.theme = mode
         theme(mode)
         self.file = data / "servers.json"
         self.vault = Vault(data / "credentials")
@@ -205,7 +213,7 @@ class Window(QMainWindow):
         self.filter = None
         self.seconds = 60
         self.views = {}
-        self.scrolls = [0] * 8
+        self.scrolls = [0] * 9
         self.nodes = []
         self.host_fields = {}
         self.watch_fields = {}
@@ -371,7 +379,8 @@ class Window(QMainWindow):
             n = active[0] if active else nodes[0]
         else:
             n = nodes[0]
-        self.hint.setText(tr("切换标签页后，终端和传输任务继续运行。"))
+        if self.page == 4:
+            self.hint.setText(tr("切换标签页后，终端和传输任务继续运行。"))
         label(self.overview, n.server.name, 15, INK, 650)
         badge(self.overview, n.state, 1 if n.active else 0)
         label(
@@ -389,8 +398,12 @@ class Window(QMainWindow):
                     from shell_view import ShellView
 
                     tool = ShellView(n.conn.transport)
+                    from integration import Launcher
+
+                    tool.launcher = Launcher(tool.pane, self, n)
                 else:
                     tool = Transfer(n.conn.transport)
+                self.previews.attach(tool.pane if self.page == 3 else tool.remote, n)
                 self.log(
                     tr("终端") if self.page == 3 else tr("文件传输"),
                     tr("打开工作区"),
@@ -476,23 +489,61 @@ class Window(QMainWindow):
     def visible(self):
         return [self.filter] if self.filter else self.nodes
 
+    def nativeEvent(self, kind, message):
+        if taskbar_created(message):
+            QTimer.singleShot(0, self, self.apply_overlay)
+        return super().nativeEvent(kind, message)
+
+    def changeEvent(self, event):
+        from PySide6.QtCore import QEvent
+
+        if (
+            event.type() == QEvent.WindowStateChange
+            and self.isMinimized()
+            and getattr(self, "templates", None)
+        ):
+            self.templates.mask()
+        super().changeEvent(event)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if sys.platform == "win32":
+            QTimer.singleShot(0, self, self.apply_overlay)
+
+    def apply_overlay(self):
+        if self.isVisible() and not self.closing and overlay(self, self.has_online):
+            # Explorer draws the separate badge over the unmarked executable icon.
+            set_native_icon(self)
+
     def update_connection_icon(self):
-        pending = any(n.state in ("连接中", "重连中") for n in self.nodes)
-        if pending == self.is_connecting:
+        online = any(n.active for n in self.nodes)
+        if online == self.has_online:
             return
-        self.is_connecting = pending
-        image = self.pending_icon if pending else self.normal_icon
+        self.has_online = online
+        image = self.online_icon if online else self.normal_icon
         self.setWindowIcon(image)
         self.brand_icon.setPixmap(image.pixmap(22, 22))
         if self.tray:
             self.tray.setIcon(image)
-        if not pending:
+        self.apply_overlay()
+        if not online:
             set_native_icon(self)
 
     def render(self, keep=True):
         if self.closing:
             return
         self.dirty = False
+        if (
+            hasattr(self, "templates")
+            and self.templates.node
+            and (self.page != 8 or not self.nodes)
+        ):
+            self.templates.mask()
+            self.templates.signature = None
+            self.templates.node = None
+            self.templates.nodes = []
+            self.templates.tasks.clear()
+            self.templates.body.clear()
         self.update_connection_icon()
         if self.tray:
             self.tray.refresh()
@@ -507,7 +558,9 @@ class Window(QMainWindow):
         self.host_fields = {}
         self.watch_fields = {}
         self.scroll.show()
-        self.workspaces.hide()
+        self.footer.parentWidget().setVisible(self.page not in (3, 8))
+        if self.page != 8:
+            self.workspaces.hide()
         scroll = self.scroll.verticalScrollBar()
         y = scroll.value() if keep else self.scrolls[self.page]
         self.views = {}
@@ -525,6 +578,21 @@ class Window(QMainWindow):
         label(self.top, title, 23, INK, 700)
         self.top.addStretch()
         nodes = self.visible()
+        if self.page == 8 and nodes:
+            from prompts import Templates
+
+            if not hasattr(self, "templates"):
+                self.templates = Templates(self)
+                self.workspaces.addWidget(self.templates)
+            self.templates.sync(nodes)
+            self.scroll.hide()
+            self.workspaces.setCurrentWidget(self.templates)
+            self.workspaces.show()
+            return
+        self.workspaces.hide()
+        if self.page == 8:
+            self.empty()
+            return
         if self.page == 6:
             show_radar(self)
             return
@@ -857,6 +925,21 @@ class Window(QMainWindow):
         if self.closing:
             return
         for n in self.nodes:
+            if n.retry_at and n.failures > self.policy.attempts and not n.conn:
+                if self.notice:
+                    self.notice.dismiss_ssh(n)
+                alert(
+                    self,
+                    n.server.display + tr("  ·  已停止重连"),
+                    [tr("已达到重连次数上限")],
+                    n,
+                )
+                self.forget_session(n)
+                n.state = "连接失败"
+                self.dirty = True
+            warning = n.outage.reminder(self.policy)
+            if warning:
+                alert(self, n.server.display + tr("  ·  SSH 连接中断"), [warning], n)
             if n.retry_at and time.monotonic() >= n.retry_at and not n.conn:
                 self.connect_node(n)
         if (
@@ -1081,6 +1164,8 @@ class Window(QMainWindow):
     def set_vault_enabled(self, enabled):
         if not enabled and self.form.filled:
             self.form.clear_secrets()
+        if not enabled and hasattr(self, "templates"):
+            self.templates.mask()
         self.preferences.setValue("vaultEnabled", enabled)
         self.preferences.sync()
         self.form.refresh_hint()
@@ -1202,6 +1287,8 @@ class Window(QMainWindow):
         self.open_nodes([n for n in self.visible() if not n.conn])
 
     def toggle(self, n, *, confirmed=False):
+        if self.notice:
+            self.notice.dismiss_ssh(n)
         if n.retry_at and not n.conn:
             self.forget_session(n)
             n.error = ""
@@ -1225,6 +1312,7 @@ class Window(QMainWindow):
     @staticmethod
     def forget_session(n):
         n.retry_at = n.failures = 0
+        n.outage.clear()
         n.secret = None
         n.recover = False
         n.resume.clear()
@@ -1384,11 +1472,14 @@ class Window(QMainWindow):
             n.host.latency = v
             return
         if kind == "offline":
+            cancelled = n.state == "断开中"
+            if getattr(self, "templates", None) and self.templates.node is n:
+                self.templates.mask()
             if n.used_stored and getattr(n.conn, "auth_failed", False) is True:
                 n.skip_vault = True
                 self.form.refresh_hint()
             lost = n.recover and bool(n.error) and not self.closing
-            again = lost and n.conn.retryable and n.failures < len(RETRY_DELAYS)
+            again = lost and n.conn.retryable and n.failures < self.policy.attempts
             self.release_tools(n)
             n.host = Host()
             n.cpu = CPU()
@@ -1410,13 +1501,14 @@ class Window(QMainWindow):
                     j.state = "已停止"
             self.radar.sample(n)
             if again:
-                delay = RETRY_DELAYS[n.failures]
+                n.outage.begin()
+                delay = self.policy.delay(n.failures)
                 n.failures += 1
                 n.retry_at = time.monotonic() + delay
                 n.state = "重连中"
                 n.error = (
                     tr("SSH 已断开，{0} 秒后进行第 {1} / {2} 次重连。").format(
-                        delay, n.failures, len(RETRY_DELAYS)
+                        delay, n.failures, self.policy.attempts
                     )
                     + n.error[:160]
                 )
@@ -1425,23 +1517,45 @@ class Window(QMainWindow):
                 self.log(name, n.error, n)
             else:
                 if lost:
+                    if self.notice:
+                        self.notice.dismiss_ssh(n)
                     message = (
                         tr("连续 {0} 次重连失败").format(n.failures)
-                        if n.failures >= len(RETRY_DELAYS)
+                        if n.failures >= self.policy.attempts
                         else tr("认证或配置异常，已停止重连")
                     )
                     alert(
                         self, n.server.display + "  ·  " + message, [n.error[:200]], n
                     )
+                elif n.error and not self.closing and not cancelled:
+                    alert(self, name + tr("  ·  SSH 连接失败"), [n.error[:200]], n)
                 self.forget_session(n)
                 self.log(name, tr("SSH 已断开"), n)
         elif kind == "error":
+            if n.active and n.recover and n.conn.retryable and not self.closing:
+                n.outage.begin()
+                n.state = "重连中"
+                self.update_connection_icon()
             n.error = v
             self.log(name, v, n)
         elif n.conn.stop.is_set():
             return
         elif kind == "connected":
             n.state = "在线"
+            if self.notice:
+                self.notice.dismiss_ssh(n)
+            if n.outage.start is not None and self.policy.recovery:
+                alert(
+                    self,
+                    name + tr("  ·  SSH 连接已恢复"),
+                    [
+                        tr("中断 {0} 秒，已于 {1} 恢复。").format(
+                            n.outage.duration(), time.strftime("%H:%M:%S")
+                        )
+                    ],
+                    n,
+                )
+            n.outage.clear()
             self.log(name, tr("SSH 已连接"), n)
             first_login = not n.recover
             n.recover = True
@@ -1655,6 +1769,9 @@ class Window(QMainWindow):
             for n in self.nodes:
                 self.forget_session(n)
                 self.release_tools(n)
+            if self.notice:
+                self.notice.hide()
+            self.previews.shutdown()
             self.clock.stop()
             self.timer.stop()
             self.flush_logs()

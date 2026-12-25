@@ -9,6 +9,7 @@ import threading
 from pathlib import Path
 
 from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal, Slot
+from PySide6.QtWidgets import QMenu
 from PySide6.QtWebChannel import QWebChannel
 from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineSettings
 from PySide6.QtWebEngineWidgets import QWebEngineView
@@ -16,7 +17,7 @@ from PySide6.QtWidgets import QApplication, QFrame, QMessageBox, QSplitter
 
 from files import Pane
 from session import background
-from visual import GRAY, button, frame, label, layout
+from visual import layout
 
 TERMINAL = Path(__file__).with_name("assets") / "terminal.html"
 RC = r"""
@@ -43,6 +44,11 @@ class Bridge(QObject):
     focusTerm = Signal()
     clearScreen = Signal()
     copyRequest = Signal()
+    selectAll = Signal()
+
+    @Slot()
+    def pasteRequest(self):
+        self.owner.paste()
 
     def __init__(self, owner):
         super().__init__(owner)
@@ -101,7 +107,8 @@ class ShellView(QFrame):
         self.web = QWebEngineView()
         self.web.setPage(TerminalPage(self.web))
         self.web.setAcceptDrops(False)
-        self.web.setContextMenuPolicy(Qt.NoContextMenu)
+        self.web.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.web.customContextMenuRequested.connect(self.menu)
         self.web.settings().setAttribute(
             QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, False
         )
@@ -114,18 +121,27 @@ class ShellView(QFrame):
         split.addWidget(self.pane)
         split.addWidget(self.web)
         split.setSizes([280, 710])
-        row = frame(box, "card", pad=(10, 7, 10, 7))
-        self.info = label(row, tr("正在打开终端…"), 12, GRAY, stretch=1)
-        button(row, tr("复制选区"), lambda: self.bridge.copyRequest.emit())
-        button(row, tr("粘贴"), self.paste)
-        button(row, tr("清屏"), lambda: self.bridge.clearScreen.emit())
-        button(row, tr("切到左侧目录"), self.change_dir)
-        self.restart = button(row, tr("重开"), self.restart_shell)
-        self.restart.setEnabled(False)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.poll)
         self.timer.start(25)
         self.web.load(QUrl.fromLocalFile(str(TERMINAL)))
+
+    def menu(self, point):
+        menu = QMenu(self.web)
+        menu.addAction(tr("复制选区") + "\tCtrl+Shift+C", self.bridge.copyRequest.emit)
+        menu.addAction(tr("粘贴") + "\tCtrl+Shift+V", self.paste).setEnabled(
+            self.running
+        )
+        menu.addAction(tr("全选"), self.bridge.selectAll.emit)
+        menu.addSeparator()
+        menu.addAction(tr("清屏") + "\tCtrl+L", self.bridge.clearScreen.emit)
+        menu.addAction(tr("切到左侧目录"), self.change_dir).setEnabled(
+            self.running and self.pane.tree.isEnabled()
+        )
+        menu.addSeparator()
+        menu.addAction(tr("重开"), self.restart_shell).setEnabled(not self.running)
+        menu.setAttribute(Qt.WA_DeleteOnClose)
+        menu.popup(self.web.mapToGlobal(point))
 
     def restart_shell(self):
         if not self.running and not self.closed.is_set():
@@ -138,8 +154,6 @@ class ShellView(QFrame):
         self.outgoing = queue.Queue(maxsize=128)
         self.pending = 0
         self.running = True
-        self.restart.setEnabled(False)
-        self.info.setText("Bash   ·   SSH PTY")
         background(self.pump, max(10, cols), max(3, rows))
 
     def enqueue(self, data):
@@ -155,7 +169,9 @@ class ShellView(QFrame):
                 and self.outgoing.qsize() > 4
             )
         ):
-            self.info.setText(tr("终端输入积压或内容太大，本次输入未发送"))
+            self.bridge.output.emit(
+                "\r\n" + tr("终端输入积压或内容太大，本次输入未发送") + "\r\n"
+            )
             return
         self.outgoing.put_nowait(data)
 
@@ -233,10 +249,10 @@ class ShellView(QFrame):
                 break
             if text is None:
                 self.running = False
-                self.info.setText(tr("终端已退出"))
                 self.report(tr("终端会话已结束"))
-                self.restart.setEnabled(True)
-                parts.append(tr("\r\n[终端已退出]\r\n"))
+                parts.append(
+                    "\r\n" + tr("终端已退出，右键选择「重开」可重新连接。") + "\r\n"
+                )
             else:
                 parts.append(text)
         if parts:

@@ -75,6 +75,8 @@ def children(client, path):
 
 class Pane(QFrame):
     directoryChanged = Signal(str)
+    loading = Signal()
+    openFile = Signal(str)
 
     def __init__(self, transport, compact=False):
         super().__init__()
@@ -187,6 +189,7 @@ class Pane(QFrame):
         self.seq += 1
         self.tree.clear()
         self.tree.setEnabled(False)
+        self.loading.emit()
         self.status.setText(tr("读取中…"))
         self.jobs.put((self.seq, path, newdir))
 
@@ -251,6 +254,9 @@ class Pane(QFrame):
             self.load(
                 (posixpath if self.remote else os.path).join(self.path, item.text(0))
             )
+
+        elif self.remote:
+            self.openFile.emit(item.text(0))
 
     def up(self):
         if self.path:

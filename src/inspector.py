@@ -2,17 +2,14 @@
 
 from i18n import tr
 
-from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
-    QApplication,
     QCheckBox,
     QComboBox,
     QFrame,
     QHeaderView,
     QLineEdit,
-    QMessageBox,
     QSpinBox,
     QTableWidget,
     QTableWidgetItem,
@@ -21,35 +18,6 @@ from PySide6.QtWidgets import (
 from curves import number
 from host_charts import HostCharts
 from visual import BLUE, GRAY, INK, TEAL, button, frame, label, layout
-
-
-def alert(w, title, lines, node=None):
-    if not lines or w.closing:
-        return
-    text = title + "\n" + "\n".join(lines[:10])
-    if len(lines) > 10:
-        text += tr("\n另有 {0} 条").format(len(lines) - 10)
-    w.log(tr("提醒"), text, node)
-    if w.tray and not w.isVisible():
-        w.tray.showMessage(title, "\n".join(lines[:5]))
-        return
-    if w.notice is None:
-        box = QMessageBox(
-            QMessageBox.Information,
-            tr("RemoteAnything · 监视提醒"),
-            "",
-            QMessageBox.Ok,
-            w,
-        )
-        box.setTextFormat(Qt.PlainText)
-        box.setWindowModality(Qt.NonModal)
-        box.setAttribute(Qt.WA_DeleteOnClose)
-        box.finished.connect(lambda *_: setattr(w, "notice", None))
-        w.notice = box
-    w.notice.setText((text + "\n\n" + w.notice.text()).strip()[:1300])
-    w.notice.show()
-    w.notice.raise_()
-    QApplication.alert(w, 5000)
 
 
 def host_panel(w, n, card):

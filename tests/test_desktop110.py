@@ -303,26 +303,26 @@ class PanelTests(unittest.TestCase):
             main.close()
             other.close()
 
-    def test_connection_icon_counts_background_retries(self):
+    def test_connection_icon_counts_only_online_servers(self):
         w, n = self.w, self.n
         with patch.object(Tray, "show"):
             w.tray = Tray(w)
             w.hide()
-            for state, pending in [
-                ("连接中", True),
-                ("重连中", True),
-                ("在线", False),
-                ("连接中", True),
+            for state, online in [
+                ("连接中", False),
+                ("重连中", False),
+                ("在线", True),
+                ("连接中", False),
                 ("连接失败", False),
             ]:
                 n.state = state
                 w.dirty = True
                 w.events()
-                self.assertEqual(w.is_connecting, pending)
+                self.assertEqual(w.has_online, online)
                 self.assertEqual(w.tray.icon().cacheKey(), w.windowIcon().cacheKey())
                 self.assertEqual(
                     w.windowIcon().cacheKey(),
-                    (w.pending_icon if pending else w.normal_icon).cacheKey(),
+                    (w.online_icon if online else w.normal_icon).cacheKey(),
                 )
             w.tray = None
 
