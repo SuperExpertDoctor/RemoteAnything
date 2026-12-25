@@ -27,7 +27,9 @@ class EditorTests(unittest.TestCase):
             patch("integration.WIN", True),
             patch("integration.shutil.which", return_value="ssh"),
         ):
-            root = Path(tmp)
+            # Windows runners can expose TEMP via an 8.3 alias. Editor paths
+            # are resolved to their full form by find_editor().
+            root = Path(tmp).resolve()
             for folder in ("env", "manual"):
                 base = root / folder
                 (base / "resources/app/out").mkdir(parents=True)
