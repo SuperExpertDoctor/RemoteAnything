@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
     QSizePolicy,
 )
 
-from files import Pane
+from files import Pane, complete_folders
 from i18n import tr
 from preferences import split_layout
 from visual import BLUE, GRAY, INK, button, frame, icon, label, layout
@@ -40,6 +40,7 @@ class Directory(QDialog):
         footer = frame(outer, "card", pad=(12, 9, 12, 9))
         label(footer, tr("已选目录"), 12, GRAY)
         self.selection = label(footer, "—", 13, INK, 550, stretch=1)
+        self.selection.setToolTip("")
         self.selection.setTextInteractionFlags(Qt.TextSelectableByMouse)
         actions = frame(outer)
         actions.addStretch()
@@ -49,18 +50,35 @@ class Directory(QDialog):
         self.use.setEnabled(False)
         self.pane.loading.connect(self.loading)
         self.pane.directoryChanged.connect(self.listed)
+        self.pane.address.textEdited.connect(self.editing)
         self.pane.tree.itemSelectionChanged.connect(self.update_choice)
         self.finished.connect(lambda _: self.pane.stop())
+        self.pane.address.setFocus()
 
     def loading(self):
         self.selection.setText("—")
         self.use.setEnabled(False)
 
     def listed(self):
+        path = self.pane.path
+        if not self.pane.tree.isEnabled() or self.pane.address.text() not in (
+            path,
+            path.rstrip("/") + "/",
+        ):
+            self.loading()
+            self.pane.status.setText(tr("请选择建议目录，或按回车读取输入的路径。"))
+            return
         self.use.setEnabled(True)
         self.update_choice()
 
+    def editing(self):
+        self.pane.tree.clearSelection()
+        self.listed()
+
     def update_choice(self):
+        if self.pane.tree.selectedItems() and self.pane.tree.isEnabled():
+            self.pane.address.setText(self.pane.path)
+            self.use.setEnabled(True)
         if self.use.isEnabled():
             path = self.chosen()
             self.selection.setText(
@@ -68,7 +86,6 @@ class Directory(QDialog):
                     path, Qt.ElideMiddle, max(120, self.selection.width() - 4)
                 )
             )
-            self.selection.setToolTip(path.replace("<", "‹"))
             self.pane.status.setText(
                 tr("单击选中目录，双击进入。未选中时使用当前目录。")
             )
@@ -107,6 +124,8 @@ class GitGraph(QFrame):
         self.path.setInsertPolicy(QComboBox.NoInsert)
         self.path.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.path.addItems(node.server.git_paths[:10])
+        self.path.setCompleter(None)
+        self.folders = complete_folders(self.path.lineEdit(), self.reader.transport)
         self.path.lineEdit().setPlaceholderText(tr("输入远端 Git 仓库路径"))
         self.path.lineEdit().addAction(icon("folder", BLUE), QLineEdit.LeadingPosition)
         self.path.lineEdit().setClearButtonEnabled(True)
@@ -231,6 +250,7 @@ class GitGraph(QFrame):
     def browse(self):
         if self.directory:
             return
+        self.folders.cancel()
         start = self.path.currentText().strip() or "."
         dlg = Directory(self, self.reader.transport, start)
         self.directory = dlg
@@ -297,6 +317,7 @@ class GitGraph(QFrame):
         dlg.open()
 
     def open_path(self, path=None):
+        self.folders.cancel()
         if path is None:
             path = self.path.currentText().strip()
         if not path or len(path) > 4096 or any(c in path for c in "\r\n\0"):
@@ -401,7 +422,6 @@ class GitGraph(QFrame):
         with QSignalBlocker(self.path):
             self.path.clear()
             self.path.addItems(paths)
-            self.path.setToolTip(root.replace("<", "‹"))
         if paths != previous and self.node.archived:
             self.owner.save()
 
@@ -513,6 +533,7 @@ class GitGraph(QFrame):
 
     def stop(self):
         self.delay.stop()
+        self.folders.stop()
         self.reader.stop()
         self.cache.clear()
         if self.directory:

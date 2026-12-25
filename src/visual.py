@@ -77,6 +77,10 @@ QLineEdit:disabled {background:#F1F4F9;color:#8998B2;}
 QComboBox::drop-down {width:24px;border:0;background:transparent;}
 QSpinBox::up-button, QSpinBox::down-button {border:none;background:transparent;width:20px;}
 QComboBox QAbstractItemView {background:white;selection-background-color:#E8EFFF;selection-color:#162339;padding:4px;}
+QListView#remoteFolders {background:#FFFFFF;border:1px solid #CCD6E4;outline:0;padding:0 3px;}
+QListView#remoteFolders::item {min-height:30px;padding:0 6px;border-radius:5px;}
+QListView#remoteFolders::item:hover {background:#EDF2FF;}
+QListView#remoteFolders::item:selected {background:#DFE8FF;color:#173999;}
 QPlainTextEdit {background:white;border:1px solid #DDE4F1;border-radius:8px;padding:8px;}
 QScrollArea {background:transparent;border:0;}
 QScrollBar:vertical {width:9px;background:transparent;margin:0;}

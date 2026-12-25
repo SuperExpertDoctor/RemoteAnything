@@ -1,13 +1,12 @@
 """Two-pane SSH file manager. Remote operations never run on the GUI thread."""
 
-from i18n import tr
-
 import os
 import posixpath
 import queue
 import stat
 import threading
 import time
+from functools import partial
 from pathlib import Path
 
 import paramiko
@@ -26,8 +25,10 @@ from PySide6.QtWidgets import (
     QTreeWidgetItem,
 )
 
-from transfer.transfer_worker import copy_batch, limited, safe_name
+from i18n import tr
+from path_completion import RemoteFolders, directory_names, remote_path
 from session import background
+from transfer.transfer_worker import copy_batch, limited, safe_name
 from visual import BLUE, GRAY, INK, button, frame, icon, label, layout
 
 
@@ -51,7 +52,7 @@ def sftp(transport):
 
 def children(client, path):
     if client is not None:
-        path = client.normalize(path)
+        path = client.normalize(path).rstrip("/") or "/"
         items = [
             (a.filename, a.st_mode, a.st_size or 0, a.st_mtime or 0)
             for a in limited(client.listdir_iter(path, read_aheads=12))
@@ -71,6 +72,23 @@ def children(client, path):
     return path, sorted(
         items, key=lambda x: (not stat.S_ISDIR(x[1] or 0), x[0].casefold())
     )
+
+
+def is_folder(mode):
+    return stat.S_ISDIR(mode or 0) or stat.S_ISLNK(mode or 0)
+
+
+def read_folders(transport, path):
+    with sftp(transport) as client:
+        return directory_names(
+            item.filename
+            for item in limited(client.listdir_iter(path, read_aheads=12))
+            if is_folder(item.st_mode)
+        )
+
+
+def complete_folders(edit, transport):
+    return RemoteFolders(edit, partial(read_folders, transport))
 
 
 class Pane(QFrame):
@@ -103,6 +121,10 @@ class Pane(QFrame):
         button(head, "", self.refresh, "icon", "refresh", tr("刷新"))
         self.address = QLineEdit()
         self.address.setPlaceholderText(tr("输入路径后回车"))
+        if self.remote:
+            self.address.setPlaceholderText(tr("输入远端路径，Tab 补全，回车进入"))
+            self.folders = complete_folders(self.address, transport)
+            self.folders.picked.connect(self.load)
         self.address.returnPressed.connect(lambda: self.load(self.address.text()))
         box.addWidget(self.address)
         self.tree = QTreeWidget()
@@ -131,6 +153,8 @@ class Pane(QFrame):
 
     def stop(self):
         self.timer.stop()
+        if self.remote:
+            self.folders.stop()
         self.dead.set()
         if not self.jobs.full():
             self.jobs.put_nowait(None)
@@ -161,6 +185,18 @@ class Pane(QFrame):
                     else:
                         os.mkdir(os.path.join(path, newdir))
                 self.publish((seq, children(c, path), None))
+            except (FileNotFoundError, NotADirectoryError) as exc:
+                message = (
+                    tr("该远端目录不存在，请检查路径后重试。")
+                    if self.remote
+                    else str(exc)
+                )
+                self.publish((seq, None, message))
+            except PermissionError as exc:
+                message = (
+                    tr("无法读取目录，请检查 SFTP 权限。") if self.remote else str(exc)
+                )
+                self.publish((seq, None, message))
             except Exception as exc:
                 self.publish(
                     (seq, None, str(exc) or tr("无法读取目录，请检查 SFTP 权限。"))
@@ -175,20 +211,14 @@ class Pane(QFrame):
     def load(self, path, newdir=None):
         if not path or self.dead.is_set():
             return
-        if self.remote and path.startswith("~/"):
-            path = path[2:] or "."
-        elif (
-            self.path
-            and not path.startswith("/")
-            and self.remote
-            and path not in (".", "~")
-        ):
-            path = posixpath.join(self.path, path)
-        if self.remote and path == "~":
-            path = "."
         if self.jobs.full():
             self.status.setText(tr("目录请求较多，请稍后刷新"))
             return
+        if self.remote:
+            self.folders.cancel()
+            self.requested = path
+            self.address.setText(path)
+            path = remote_path(path, self.path)
         self.seq += 1
         self.tree.clear()
         self.tree.setEnabled(False)
@@ -201,14 +231,24 @@ class Pane(QFrame):
             seq, result, error = self.listing.get()
             if seq != self.seq:
                 continue
+            editing = self.remote and self.address.text() != self.requested
             if error:
-                self.status.setText(error[:240])
-                self.address.setText(self.path)
+                if not editing:
+                    self.status.setText(error[:240])
+                if not self.remote:
+                    self.address.setText(self.path)
                 continue
             self.path, items = result
-            self.address.setText(self.path)
-            self.address.setToolTip(self.path)
-            self.address.setCursorPosition(len(self.path))
+            if self.remote:
+                self.folders.seed(
+                    self.path, (name for name, mode, *_ in items if is_folder(mode))
+                )
+            if not editing:
+                path = self.path
+                if self.remote and self.requested.endswith("/") and path != "/":
+                    path += "/"
+                self.address.setText(path)
+                self.address.end(False)
             self.tree.setEnabled(True)
             self.tree.clear()
             folder = icon("folder", BLUE)
@@ -237,7 +277,8 @@ class Pane(QFrame):
                 )
                 item.setIcon(0, folder if isdir else file)
                 item.setData(0, Qt.UserRole, isdir or link)
-                item.setToolTip(0, name)
+                if not self.folders_only:
+                    item.setToolTip(0, name)
                 self.tree.addTopLevelItem(item)
             self.summary()
             self.directoryChanged.emit(self.path)

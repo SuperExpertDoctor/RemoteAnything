@@ -309,6 +309,8 @@ MESSAGES = {
     "上一级": "Up",
     "刷新": "Refresh",
     "输入路径后回车": "Enter a path and press Enter",
+    "输入远端路径，Tab 补全，回车进入": "Type a remote path, Tab to complete, Enter to open",
+    "请选择建议目录，或按回车读取输入的路径。": "Choose a suggested folder or press Enter to open the typed path.",
     "正在读取…": "Loading…",
     "读取中…": "Loading…",
     "选择本地目录": "Choose local folder",
