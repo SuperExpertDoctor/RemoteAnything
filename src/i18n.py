@@ -122,4 +122,6 @@ def change_language(window, code):
                 from board_view import guide
 
                 job.instructions = guide(job.worker.cfg)
+    window.notice.hide()
+    window.notice.refresh()
     window.render()

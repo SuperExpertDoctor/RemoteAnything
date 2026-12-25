@@ -37,6 +37,10 @@ RED = "#BB3D49"
 CSS = """
 * {font-family:"Microsoft YaHei UI","Noto Sans CJK SC","WenQuanYi Micro Hei","Segoe UI",sans-serif;font-size:13px;color:#192842;}
 QMainWindow, QDialog {background:#F4F6FA;}
+QListWidget#notifications {background:transparent;border:none;outline:0;}
+QListWidget#notifications::item {padding:0 8px;border-radius:7px;}
+QListWidget#notifications::item:hover {background:#EDF2FF;}
+QListWidget#notifications::item:selected {background:#E9EFFF;color:#304EC4;}
 QListWidget#settingsList {background:white;border:1px solid #DFE5EF;border-radius:12px;padding:6px;outline:0;}
 QListWidget#settingsList::item {padding:9px 8px;border-radius:7px;}
 QListWidget#settingsList::item:selected {background:#E9EFFF;color:#304EC4;font-weight:600;}
@@ -87,6 +91,8 @@ QMenu::item {padding:7px 19px;}
 QMenu::item:selected {background:#EDF2FF;}
 """
 PATHS = {
+    "broom": "M21 3l-8 8M10 8l6 6-2 2-6-6zM8 10c-1 4-3 6-6 7 3 3 7 4 10 4l2-5M6 19l2-2M9 20l1-2",
+    "bell": "M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 20a2 2 0 0 0 4 0",
     "settings": "M10 2h4l.6 2.4 2 .9 2.2-1.2 2.5 3-1.4 2.2.6 1.5 2 .8v3l-2 .6-.8 1.7 1.1 2-2.8 2.6-2.1-1.1-1.7.6-.6 2H10l-.7-2-1.9-.7-2.2 1.1-2.6-2.7 1.2-2.1-.8-1.8-2-.7v-3.3l2-.6.8-1.9-1-2.1 2.6-2.7 2.1 1.1 1.9-.7z M15.5 12a3.5 3.5 0 1 0-7 0 3.5 3.5 0 1 0 7 0",
     "radar": "M12 2a10 10 0 1 0 10 10 M12 6a6 6 0 1 0 6 6 M12 12l8-8 M12 11a1 1 0 1 0 .1 0",
     "up": "M5 11l7-7 7 7M12 4v16",

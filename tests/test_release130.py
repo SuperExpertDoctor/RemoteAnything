@@ -9,8 +9,13 @@ from unittest.mock import Mock, patch
 from urllib.parse import urlsplit, parse_qs
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PySide6.QtWidgets import QApplication, QSpinBox, QCheckBox
-from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QApplication,
+    QSpinBox,
+    QCheckBox,
+    QPushButton,
+)
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtTest import QTest
 from app import Window, Node, application
 from connection import RetryPolicy
@@ -21,7 +26,9 @@ from notifications import alert
 from preferences import Preferences
 from preview.cache import Cache, LargeFile, entry_path
 from prompts import compose
-from vault import Stored
+from vault import Stored, VaultError
+from records import persist
+from cleanup import reset_archive, confirm
 from i18n import change_language
 
 
@@ -119,20 +126,68 @@ class Features(unittest.TestCase):
             self.w.update_connection_icon()
             self.assertEqual(self.w.has_online, show)
 
-    def test_nonblocking_popup_expiry_and_dedup(self):
+    def test_inbox_click_and_mark_all(self):
         w, n = self.w, self.n
-        w.preferences.setValue("notifications/duration", 1)
+        w.tray = Mock()
         alert(w, "SSH 连接中断", [], n)
-        self.assertIsNone(w.notice)
+        self.assertEqual(w.notice.unread, 0)
         alert(w, "SSH 连接中断", ["30 seconds"], n)
-        self.assertTrue(w.notice.isVisible())
         alert(w, "SSH 连接已恢复", ["reconnected"], n)
-        self.assertEqual(len(w.notice.entries), 1)
-        for i in range(5):
-            alert(w, f"message {i}", ["ok"], n)
-        self.assertEqual(len(w.notice.entries), 3)
-        QTest.qWait(1300)
-        self.assertFalse(w.notice.isVisible())
+        self.assertEqual(w.notice.unread, 2)
+        w.tray.showMessage.assert_not_called()
+        w.tray = None
+        self.assertIsNone(w.notice.panel)
+        self.assertEqual(len(w.notice.buttons), 3)
+        for button in w.notice.buttons:
+            self.assertIn("2", button.toolTip())
+        next(b for b in w.notice.buttons if b.isVisible()).click()
+        self.app.processEvents()
+        panel = w.notice.panel
+        self.assertEqual(w.notice.unread, 2)
+        listing = panel.listing
+        pos = listing.visualItemRect(listing.item(0)).center()
+        QTest.mouseClick(listing.viewport(), Qt.LeftButton, pos=pos)
+        self.assertEqual(w.notice.unread, 1)
+        self.assertIn("reconnected", panel.detail.toPlainText())
+        self.assertFalse(w.notice.entries[1].read)
+        w.notice.hide()
+        self.assertIsNone(w.notice.panel)
+        w.notice.open()
+        self.assertEqual(w.notice.unread, 1)
+        w.notice.panel.all.click()
+        self.assertEqual(w.notice.unread, 0)
+        self.assertFalse(w.notice.panel.all.isEnabled())
+        alert(w, "GPU", ["idle"], n)
+        self.assertEqual(w.notice.unread, 1)
+        self.assertTrue(w.notice.panel.all.isEnabled())
+        self.assertEqual(w.notice.panel.listing.count(), 3)
+        panel = w.notice.panel
+        panel.sweep.click()
+        self.assertEqual(w.notice.unread, 0)
+        self.assertEqual(len(w.notice.entries), 0)
+        self.assertTrue(panel.empty.isVisible())
+        self.assertFalse(panel.detail.isVisible())
+        self.assertFalse(panel.sweep.isEnabled())
+        self.assertFalse(panel.all.isEnabled())
+        alert(w, "SSH", ["ok"], n)
+        self.assertTrue(panel.sweep.isEnabled())
+        self.assertTrue(panel.listing.isVisible())
+        self.assertEqual(w.notice.unread, 1)
+        w.notice.hide()
+
+    def test_inbox_bound_and_language(self):
+        inbox = self.w.notice
+        inbox.open()
+        self.assertTrue(inbox.panel.empty.isVisible())
+        for i in range(102):
+            inbox.post(str(i), "example", self.n)
+        self.assertEqual(inbox.panel.listing.count(), 100)
+        self.assertEqual(inbox.unread, 100)
+        self.assertEqual(inbox.entries[-1].title, "2")
+        change_language(self.w, "en")
+        self.assertIsNone(inbox.panel)
+        self.assertIn("100 unread", inbox.buttons[0].toolTip())
+        change_language(self.w, "zh")
 
     def test_tray_notification(self):
         w = self.w
@@ -140,13 +195,122 @@ class Features(unittest.TestCase):
         w.tray = Mock()
         with patch("notifications.QSystemTrayIcon.supportsMessages", return_value=True):
             alert(w, "SSH", ["example"], self.n)
-            self.assertEqual(w.tray.showMessage.call_args.args[-1], 10000)
-            self.assertIsNone(w.notice)
+            w.tray.showMessage.assert_called_once()
+            self.assertEqual(len(w.tray.showMessage.call_args.args), 3)
+            self.assertIsNone(w.notice.panel)
+            self.assertEqual(w.notice.unread, 1)
+        with patch(
+            "notifications.QSystemTrayIcon.supportsMessages", return_value=False
+        ):
+            alert(w, "GPU", ["idle"], self.n)
+            w.tray.showMessage.assert_called_once()
+            self.assertEqual(w.notice.unread, 2)
         w.tray = None
+
+    def test_destructive_confirmation_defaults_to_cancel(self):
+        observations = []
+
+        def inspect():
+            box = QApplication.activeModalWidget()
+            observations.append(
+                (box.text(), box.defaultButton().text(), box.informativeText())
+            )
+            QTest.keyClick(box, Qt.Key_Return)
+
+        QTimer.singleShot(0, inspect)
+        self.assertFalse(confirm(self.w, "清空日志缓存", "范围", "确认清空"))
+        self.assertEqual(observations, [("清理后不可复原。是否继续？", "取消", "范围")])
+
+    def test_clear_log_cache_scoped_and_confirmed(self):
+        w = self.w
+        d = Preferences(w)
+        btn = next(b for b in d.findChildren(QPushButton) if b.text() == "清空日志缓存")
+        w.log("app", "prior")
+        previous = Node(Server("past", "past.test", "demo"))
+        inactive = w.journals.folder / (w.log_key(previous) + ".log")
+        w.log("server", "offline", previous)
+        w.log("server", "active viewer", self.n)
+        w.flush_logs()
+        server = w.journals.folder / (w.log_key(self.n) + ".log")
+        self.assertTrue(server.is_file())
+        self.assertTrue(inactive.is_file())
+        unrelated = server.with_name("server-unrelated.log")
+        unrelated.write_bytes(b"keep")
+        w.log("app", "pending")
+        w.show_logs(self.n)
+        w.log("app", "another pending entry")
+        with patch("cleanup.confirm", return_value=False):
+            btn.click()
+        self.assertTrue(w.logs.snapshot().used)
+        self.assertTrue(server.exists())
+        with patch("cleanup.confirm", return_value=True):
+            btn.click()
+        w.flush_logs()
+        self.assertEqual(w.logs.snapshot().used, 0)
+        self.assertEqual(w.logs.path.stat().st_size, 0)
+        self.assertFalse(inactive.exists())
+        self.assertEqual(server.stat().st_size, 0)
+        self.assertEqual(unrelated.read_bytes(), b"keep")
+        self.assertEqual(w.logbox.viewer.toPlainText(), "")
+        w.log("app", "fresh")
+        w.flush_logs()
+        self.assertIn(b"fresh", w.logs.path.read_bytes())
+        w.logbox.close()
+        d.close()
+
+    def test_reset_archive_preserves_sessions_and_other_files(self):
+        w, n = self.w, self.n
+        n.archived = True
+        n.conn = Mock()
+        n.state = "在线"
+        n.server.credential_id = "a" * 32
+        offline = Node(Server("offline", "offline.example", "user"))
+        w.nodes.append(offline)
+        w.save()
+        w.hosts.write_bytes(b"keep")
+        rec = persist(w.record_dir, {"title": "example"})
+        other = rec.parent / "unrelated.json.gz"
+        other.write_bytes(b"keep")
+        d = Preferences(w)
+        btn = next(
+            b for b in d.findChildren(QPushButton) if b.text() == "格式化存档信息"
+        )
+        with patch.object(w.vault, "access") as vault:
+            with patch("cleanup.confirm", return_value=False):
+                btn.click()
+            self.assertTrue(rec.exists())
+            vault.assert_not_called()
+            with patch("cleanup.confirm", return_value=True):
+                btn.click()
+            vault.assert_called_once_with(n.server, "a" * 32, "remove")
+        self.assertFalse(n.archived)
+        self.assertTrue(n.active)
+        self.assertEqual(w.nodes, [n])
+        self.assertFalse(n.server.credential_id)
+        self.assertFalse(w.form.suggestions)
+        w.save()
+        self.assertEqual(json.loads(w.file.read_text(encoding="utf8"))["servers"], [])
+        self.assertEqual(w.hosts.read_bytes(), b"keep")
+        self.assertFalse(rec.exists())
+        self.assertTrue(other.exists())
+        d.close()
+
+    def test_reset_archive_keeps_locked_profile(self):
+        w, n = self.w, self.n
+        n.archived = True
+        n.server.credential_id = "b" * 32
+        w.save()
+        with patch.object(w.vault, "access", side_effect=VaultError):
+            self.assertEqual(reset_archive(w), 1)
+        self.assertTrue(n.archived)
+        self.assertEqual(
+            len(json.loads(w.file.read_text(encoding="utf8"))["servers"]), 1
+        )
 
     def test_preferences(self):
         w = self.w
         d = Preferences(w)
+        self.assertIsNone(d.findChild(QSpinBox, "notifications/duration"))
         for i in range(d.list.count()):
             d.list.setCurrentRow(i)
             self.app.processEvents()

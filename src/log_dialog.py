@@ -150,17 +150,15 @@ class LogDialog(QDialog):
         self.check_changed()
 
     def clear_log(self):
-        if (
-            QMessageBox.question(
-                self,
-                "清空会话日志",
-                "清空当前所选日志的全部记录？其他服务器日志和远端文件会保留。"
-                if self.history.path
-                else "清空窗口中的记录？",
-                QMessageBox.Yes | QMessageBox.No,
-                QMessageBox.No,
-            )
-            == QMessageBox.Yes
+        from cleanup import confirm
+
+        if confirm(
+            self,
+            tr("清空会话日志"),
+            tr("清空当前所选日志的全部记录？其他服务器日志和远端文件会保留。")
+            if self.history.path
+            else tr("清空窗口中的记录？"),
+            tr("确认清空"),
         ):
             try:
                 self.history.clear()

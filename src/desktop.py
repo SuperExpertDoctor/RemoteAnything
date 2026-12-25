@@ -109,7 +109,7 @@ class Tray(QSystemTrayIcon):
         self.setContextMenu(self.menu)
         self.menu.aboutToShow.connect(self.refresh)
         self.activated.connect(self.activate)
-        self.messageClicked.connect(self.restore)
+        self.messageClicked.connect(self.open_notifications)
         self.refresh()
         self.show()
 
@@ -145,6 +145,10 @@ class Tray(QSystemTrayIcon):
 
     def restore(self):
         self.w.restore_window()
+
+    def open_notifications(self):
+        self.restore()
+        self.w.notice.open()
 
     def park(self):
         if not self.isSystemTrayAvailable():

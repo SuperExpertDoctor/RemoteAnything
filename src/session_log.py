@@ -229,6 +229,46 @@ class Journals:
                 except OSError as exc:
                     self.errors[key] = str(exc)
 
+    def clear_all(self):
+        """Clear pending writes and owned logs together. Keep capacity settings."""
+        with self.lock:
+            if (
+                self.enabled
+                and self.folder.resolve()
+                != self.folder.parent.resolve() / self.folder.name
+            ):
+                return 1
+            failures = 0
+            paths = set()
+            for key, item in self.items.items():
+                try:
+                    if item.path:
+                        paths.add(item.path)
+                        if item.path.is_symlink() or (
+                            item.path.exists() and item.path.stat().st_nlink > 1
+                        ):
+                            failures += 1
+                            continue
+                    item.clear()
+                    self.errors.pop(key, None)
+                except OSError as exc:
+                    failures += 1
+                    self.errors[key] = str(exc)
+            if not self.enabled:
+                # No session file lock: never modify another writer's files.
+                return failures + 1
+            for path in self.folder.iterdir():
+                if path in paths or not re.fullmatch(
+                    r"server-[A-Za-z0-9._-]+-[0-9a-f]{16}\.log", path.name
+                ):
+                    continue
+                try:
+                    if path.is_file() and not path.is_symlink():
+                        path.unlink()
+                except OSError:
+                    failures += 1
+            return failures
+
     def choices(self, nodes):
         choices = dict(nodes)
         for path in sorted(self.folder.glob("server-*.log")):

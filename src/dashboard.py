@@ -173,6 +173,7 @@ def switch_theme(w, btn):
 def set_theme(w, mode):
     w.theme = mode
     theme(mode)
+    w.notice.refresh()
     try:
         w.theme_file.write_text(mode, encoding="utf8")
     except OSError as err:

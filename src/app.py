@@ -44,7 +44,7 @@ from files import Transfer
 from tasks.task_panel import task_panel, port_dialog
 from tasks.process_history import ProcessHistory
 from fleet import Connection, load_profiles, save_profiles
-from notifications import alert
+from notifications import Inbox, alert
 from inspector import refresh_host, refresh_watch, show_radar
 from log_dialog import LogDialog
 from manager import Login, Manager
@@ -191,7 +191,7 @@ class Window(QMainWindow):
         self.q = queue.Queue(maxsize=128)
         self.radar = Radar(data / "radar.json")
         self.radar_view = None
-        self.notice = None
+        self.notice = Inbox(self)
         self.log_settings = data / "log_limits.json"
         self.log_lock = QLockFile(str(folder / "session.lock"))
         self.log_error = ""
@@ -265,6 +265,7 @@ class Window(QMainWindow):
         line(left)
         tools = frame(left, gap=4)
         button(tools, tr("设置"), lambda: settings(self), "link", "settings")
+        self.notice.attach(tools)
         tools.addStretch()
         style = button(
             tools, tr("主题"), lambda: switch_theme(self, style), "link", "theme"
@@ -440,6 +441,9 @@ class Window(QMainWindow):
             save_profiles(self.file, [n.server for n in self.nodes if n.archived])
         except OSError as exc:
             QMessageBox.warning(self, tr("无法保存配置"), str(exc))
+        self.refresh_profiles()
+
+    def refresh_profiles(self):
         self.form.refresh_hint()
         self.gateway.sync()
         self.manager.sync()
@@ -926,8 +930,6 @@ class Window(QMainWindow):
             return
         for n in self.nodes:
             if n.retry_at and n.failures > self.policy.attempts and not n.conn:
-                if self.notice:
-                    self.notice.dismiss_ssh(n)
                 alert(
                     self,
                     n.server.display + tr("  ·  已停止重连"),
@@ -1287,8 +1289,6 @@ class Window(QMainWindow):
         self.open_nodes([n for n in self.visible() if not n.conn])
 
     def toggle(self, n, *, confirmed=False):
-        if self.notice:
-            self.notice.dismiss_ssh(n)
         if n.retry_at and not n.conn:
             self.forget_session(n)
             n.error = ""
@@ -1517,8 +1517,6 @@ class Window(QMainWindow):
                 self.log(name, n.error, n)
             else:
                 if lost:
-                    if self.notice:
-                        self.notice.dismiss_ssh(n)
                     message = (
                         tr("连续 {0} 次重连失败").format(n.failures)
                         if n.failures >= self.policy.attempts
@@ -1542,8 +1540,6 @@ class Window(QMainWindow):
             return
         elif kind == "connected":
             n.state = "在线"
-            if self.notice:
-                self.notice.dismiss_ssh(n)
             if n.outage.start is not None and self.policy.recovery:
                 alert(
                     self,

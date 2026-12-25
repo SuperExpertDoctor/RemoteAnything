@@ -167,11 +167,10 @@ class Preferences(QDialog):
         if not w.tray:
             label(box, tr("系统托盘不可用，将最小化到任务栏。"), 12, GRAY)
         line(box)
-        spin(box, "notifications/duration", "弹窗驻留时间", 10, 300, "秒")
         label(
             box,
             tr(
-                "适用于监视提醒。鼠标悬停时暂停计时，确认操作需手动选择。系统托盘通知的实际时长由操作系统决定。"
+                "窗口打开时，点击设置旁的铃铛查看通知。最小化到托盘后，提醒通过系统通知发送。"
             ),
             12,
             GRAY,
@@ -251,6 +250,8 @@ class Preferences(QDialog):
             lambda i: self.trim(False) if i == 5 else None
         )
         box.addStretch()
+        from cleanup import add_cleanup
+
         for title, description, callback in [
             ("日志管理", "按服务器查看、清空日志及设置容量", w.show_logs),
             ("存档管理", "管理 SSH 连接和监控快照", lambda: w.view(5)),
@@ -258,6 +259,7 @@ class Preferences(QDialog):
             box = page(title)
             label(box, tr(description), 14, GRAY, wrap=True)
             button(box, tr(title), lambda cb=callback: self.open_page(cb))
+            add_cleanup(self, box, archives=title == "存档管理")
             box.addStretch()
         box = page("关于 RemoteAnything")
         label(box, "RemoteAnything  " + VERSION, 18, INK, 650)

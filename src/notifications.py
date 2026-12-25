@@ -1,130 +1,228 @@
-"""Transient monitoring notices. Confirmation dialogs never use this timer."""
+"""Bounded, session-only notification inbox shared by all workspace screens."""
 
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import QApplication, QFrame, QSystemTrayIcon
-from connection import number
+from collections import deque
+from dataclasses import dataclass
+import time
+import weakref
+
+from PySide6.QtCore import Qt, QPoint, QSize
+from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtWidgets import (
+    QFrame,
+    QListWidget,
+    QListWidgetItem,
+    QPlainTextEdit,
+    QSystemTrayIcon,
+)
+
 from i18n import tr
-from visual import BLUE, RED, TEAL, GRAY, INK, button, frame, label, layout
+from visual import BLUE, GRAY, INK, button, frame, icon, label, layout, line
 
 
-class Notice(QFrame):
+@dataclass(eq=False)
+class Message:
+    title: str
+    body: str
+    timestamp: str
+    server: object
+    read: bool = False
+
+
+def bell(unread):
+    base = icon("bell", BLUE, 22)
+    if not unread:
+        return base
+    pix = base.pixmap(44, 44)
+    with QPainter(pix) as painter:
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(QPen(Qt.white, 2))
+        painter.setBrush(QColor("#EF334E"))
+        painter.drawEllipse(26, 1, 16, 16)
+    return type(base)(pix)
+
+
+class Inbox:
+    """Do not keep SSH connections, dialogs or unbounded event history alive."""
+
     def __init__(self, w):
-        super().__init__(
-            w,
-            Qt.Tool
-            | Qt.FramelessWindowHint
-            | Qt.WindowStaysOnTopHint
-            | Qt.WindowDoesNotAcceptFocus,
-        )
-        self.setAttribute(Qt.WA_ShowWithoutActivating)
-        self.setAttribute(Qt.WA_TranslucentBackground)
         self.w = w
-        self.entries = []
-        self.outer = layout(self, True, gap=6)
+        self.entries = deque(maxlen=100)
+        self.buttons = []
+        self.panel = None
 
-    def dismiss_ssh(self, node):
-        for pane, title, owner in list(self.entries):
-            if owner is node and "SSH " in title:
-                self.drop(pane)
+    def attach(self, row):
+        btn = button(row, "", lambda: self.open(btn), "icon")
+        btn.setIconSize(QSize(21, 21))
+        btn.setFixedWidth(34)
+        self.buttons.append(btn)
+        self.refresh()
 
-    def add(self, title, message, node, milliseconds):
-        for card, old, owner in list(self.entries):
-            if (
-                node is not None
-                and owner is node
-                and (old == title or ("SSH " in old and "SSH " in title))
-            ):
-                self.drop(card)
-        if len(self.entries) >= 3:
-            self.drop(self.entries[0][0])
-        card = frame(self.outer, "card", True, (16, 12, 16, 12), 6)
-        pane = card.parentWidget()
-        pane.setMaximumWidth(404)
-        self.entries.append((pane, title, node))
-        row = frame(card)
-        color = (
-            TEAL
-            if ("GPU " in title or tr("  ·  SSH 连接已恢复") in title)
-            else RED
-            if node
-            else BLUE
+    @property
+    def unread(self):
+        return sum(not item.read for item in self.entries)
+
+    def refresh(self):
+        count = self.unread
+        tip = tr("通知中心 · {0} 条未读").format(count)
+        image = bell(bool(count))
+        for btn in self.buttons:
+            btn.setToolTip(tip)
+            btn.setAccessibleName(tip)
+            btn.setIcon(image)
+        if self.panel and self.panel.isVisible():
+            self.panel.count.setText(tr("{0} 条未读").format(count))
+            self.panel.all.setEnabled(bool(count))
+            self.panel.sweep.setEnabled(bool(self.entries))
+
+    def post(self, title, body, node):
+        item = Message(
+            title[:300],
+            body[:2000],
+            time.strftime("%m-%d  %H:%M:%S"),
+            weakref.ref(node) if node else None,
         )
-        label(row, "●", 15, color)
-        label(row, "RemoteAnything", 13, GRAY, 600)
+        self.entries.appendleft(item)
+        if self.panel and self.panel.isVisible():
+            self.panel.insert(item)
+        self.refresh()
+
+    def open(self, anchor=None):
+        if self.panel is not None:
+            self.panel.close()
+        panel = Panel(self)
+        self.panel = panel
+        anchor = anchor or next(
+            (b for b in self.buttons if b.isVisible()), self.buttons[0]
+        )
+        origin = anchor.mapToGlobal(QPoint(0, 0))
+        screen = anchor.screen().availableGeometry().adjusted(10, 10, -10, -10)
+        width = min(446, screen.width())
+        height = min(496, screen.height(), self.w.height() - 48)
+        panel.resize(width, height)
+        panel.move(
+            max(screen.left(), min(origin.x() - 12, screen.right() - width)),
+            max(screen.top(), min(origin.y() - height - 8, screen.bottom() - height)),
+        )
+        panel.show()
+        self.refresh()
+
+    def hide(self):
+        if self.panel:
+            self.panel.close()
+
+
+class Panel(QFrame):
+    def __init__(self, inbox):
+        super().__init__(inbox.w, Qt.Popup | Qt.FramelessWindowHint)
+        self.inbox = inbox
+        self.setAttribute(Qt.WA_DeleteOnClose)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.current = None
+        box = frame(layout(self, True), "card", True, 16, 10, 1)
+        row = frame(box, gap=4)
+        label(row, tr("通知中心"), 17, INK, 650)
+        self.count = label(row, "", 12, GRAY)
         row.addStretch()
-        button(row, "×", lambda: self.drop(pane), "icon", tip=tr("关闭"))
-        label(card, title[:150], 15, INK, 650, wrap=True)
-        label(card, message[:220], 13, GRAY, wrap=True)
-        if node:
-            actions = frame(card)
-            actions.addStretch()
-
-            def visit():
-                self.drop(pane)
-                self.w.restore_window()
-                if node in self.w.nodes:
-                    self.w.activate(node) if node.active else self.w.manage()
-
-            if node.state == "连接失败":
-
-                def retry():
-                    self.drop(pane)
-                    self.w.restore_window()
-                    if node in self.w.nodes and not node.conn and not node.retry_at:
-                        self.w.enter(node)
-
-                button(actions, tr("重新连接"), retry, "primary", "refresh")
-            else:
-                button(actions, tr("查看服务器"), visit, "link", "right")
-        timer = QTimer(pane)
-        timer.setSingleShot(True)
-        timer.timeout.connect(lambda: self.drop(pane))
-        if milliseconds:
-            timer.start(milliseconds)
-        pane.show()
-        self.place()
-        self.show()
-        self.raise_()
-
-    def enterEvent(self, event):
-        for pane, _, _ in self.entries:
-            timer = pane.findChild(QTimer)
-            if timer and timer.isActive():
-                timer.setProperty("left", max(1000, timer.remainingTime()))
-                timer.stop()
-        super().enterEvent(event)
-
-    def leaveEvent(self, event):
-        for pane, _, _ in self.entries:
-            timer = pane.findChild(QTimer)
-            if timer and not timer.isActive() and timer.property("left"):
-                timer.start(timer.property("left"))
-        super().leaveEvent(event)
-
-    def place(self):
-        screen = self.w.screen().availableGeometry()
-        self.setFixedWidth(min(404, screen.width() - 32))
-        self.outer.activate()
-        if len(self.entries) > 1 and self.sizeHint().height() > screen.height() - 40:
-            self.drop(self.entries[0][0])
-            return
-        self.resize(self.width(), self.sizeHint().height())
-        self.move(
-            screen.right() - self.width() - 18, screen.bottom() - self.height() - 18
+        self.all = button(row, tr("全部标记已读"), self.mark_all, "link")
+        self.sweep = button(
+            row, "", self.clear_all, "icon", "broom", tr("清空全部通知")
         )
+        self.sweep.setAccessibleName(tr("清空全部通知"))
+        self.sweep.setIconSize(QSize(19, 19))
+        button(row, "×", self.close, "icon", tip=tr("关闭"))
+        line(box)
+        self.listing = QListWidget()
+        self.listing.setObjectName("notifications")
+        self.listing.setSpacing(2)
+        self.listing.setIconSize(QSize(14, 14))
+        self.listing.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.listing.setTextElideMode(Qt.ElideMiddle)
+        self.listing.itemClicked.connect(self.select)
+        self.listing.itemActivated.connect(self.select)
+        self.empty = label(box, tr("暂无通知"), 14, GRAY, stretch=1)
+        self.empty.setAlignment(Qt.AlignCenter)
+        box.addWidget(self.listing, 1)
+        self.listing.setVisible(False)
+        self.detail = QPlainTextEdit()
+        self.detail.setReadOnly(True)
+        self.detail.setMaximumHeight(125)
+        box.addWidget(self.detail)
+        self.detail.hide()
+        self.visit = button(box, tr("查看服务器"), self.goto, "link", "right")
+        self.visit.hide()
+        for item in reversed(inbox.entries):
+            self.insert(item)
 
-    def drop(self, pane):
-        if not any(e[0] is pane for e in self.entries):
+    def insert(self, message):
+        self.listing.show()
+        self.empty.hide()
+        row = QListWidgetItem()
+        row.setData(Qt.UserRole, message)
+        row.setSizeHint(QSize(0, 62))
+        self.style_row(row)
+        self.listing.insertItem(0, row)
+        if self.listing.count() > self.inbox.entries.maxlen:
+            removed = self.listing.takeItem(self.listing.count() - 1)
+            if removed.data(Qt.UserRole) is self.current:
+                self.current = None
+                self.detail.hide()
+                self.visit.hide()
+
+    def style_row(self, row):
+        item = row.data(Qt.UserRole)
+        row.setIcon(
+            icon("clock" if item.read else "dot", GRAY if item.read else "#EF334E")
+        )
+        font = row.font()
+        font.setBold(not item.read)
+        row.setFont(font)
+        row.setText(item.title.replace("\n", " ") + "\n" + item.timestamp)
+        row.setToolTip(item.timestamp)
+
+    def select(self, row):
+        item = row.data(Qt.UserRole)
+        item.read = True
+        self.current = item
+        self.listing.setCurrentItem(row)
+        self.style_row(row)
+        self.detail.setPlainText(item.title + "\n" + item.body)
+        self.detail.show()
+        self.visit.setVisible(bool(item.server and item.server() in self.inbox.w.nodes))
+        self.inbox.refresh()
+
+    def mark_all(self):
+        for i in range(self.listing.count()):
+            row = self.listing.item(i)
+            row.data(Qt.UserRole).read = True
+            self.style_row(row)
+        self.inbox.refresh()
+
+    def clear_all(self):
+        self.inbox.entries.clear()
+        self.current = None
+        self.listing.clear()
+        self.listing.hide()
+        self.detail.clear()
+        self.detail.hide()
+        self.visit.hide()
+        self.empty.show()
+        self.inbox.refresh()
+
+    def goto(self):
+        if not self.current or not self.current.server:
             return
-        self.entries = [e for e in self.entries if e[0] is not pane]
-        pane.findChild(QTimer).stop()
-        self.outer.removeWidget(pane)
-        pane.hide()
-        pane.deleteLater()
-        if not self.entries:
-            self.hide()
+        node = self.current.server()
+        w = self.inbox.w
+        self.close()
+        if node in w.nodes and node.active:
+            w.activate(node)
         else:
-            self.place()
+            w.manage()
+
+    def closeEvent(self, event):
+        if self.inbox.panel is self:
+            self.inbox.panel = None
+        super().closeEvent(event)
 
 
 def alert(w, title, lines, node=None):
@@ -134,15 +232,10 @@ def alert(w, title, lines, node=None):
     if len(lines) > 10:
         message += tr("\n另有 {0} 条").format(len(lines) - 10)
     w.log(tr("提醒"), title + "\n" + message, node)
-    ms = number(w.preferences, "notifications/duration", 10, 300) * 1000
+    w.notice.post(title, message, node)
     if (
         w.tray
         and (not w.isVisible() or w.isMinimized())
         and QSystemTrayIcon.supportsMessages()
     ):
-        w.tray.showMessage(title, message[:300], QSystemTrayIcon.Information, ms)
-        return
-    if w.notice is None:
-        w.notice = Notice(w)
-    w.notice.add(title, message, node, ms)
-    QApplication.alert(w, min(ms, 5000))
+        w.tray.showMessage(title, message[:300], QSystemTrayIcon.Information)

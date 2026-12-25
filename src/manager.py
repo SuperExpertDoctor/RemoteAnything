@@ -309,6 +309,7 @@ class Login(QWidget):
         side.addWidget(self.listing, 1)
         bottom = frame(side)
         button(bottom, tr("设置"), lambda: settings(w), "link", "settings")
+        w.notice.attach(bottom)
         style = button(
             bottom, tr("主题"), lambda: switch_theme(w, style), "link", "theme"
         )
@@ -525,6 +526,7 @@ class Manager(QWidget):
         w.manager_split = split_layout(w, "manager", panes, [385, 252], True)
         foot = frame(outer, gap=6)
         button(foot, tr("设置"), lambda: settings(w), "link", "settings")
+        w.notice.attach(foot)
         style = button(
             foot, tr("主题"), lambda: switch_theme(w, style), "link", "theme"
         )
