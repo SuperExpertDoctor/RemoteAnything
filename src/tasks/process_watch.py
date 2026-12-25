@@ -84,7 +84,7 @@ class WatchPanel:
         line(card)
         row = frame(card)
         label(row, tr("进程存活监视"), 15, INK, 650, 1)
-        label(row, tr("当前用户  ·  连续两次确认退出后提醒"), 12, GRAY)
+        label(row, tr("当前用户  ·  连续两次确认退出后记录日志"), 12, GRAY)
         row = frame(card)
         mode = QComboBox()
         for key, title in MODES.items():

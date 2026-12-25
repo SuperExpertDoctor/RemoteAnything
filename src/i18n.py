@@ -84,18 +84,20 @@ def change_language(window, code):
         if root is None:
             continue
         for label in root.findChildren(QLabel):
-            if label.text() and label.text().strip() in (reverse or MESSAGES):
+            if not label.property("verbatim") and label.text() and label.text().strip() in (reverse or MESSAGES):
                 label.setText(relabel(label.text()))
         for field in root.findChildren(QLineEdit):
             field.setPlaceholderText(relabel(field.placeholderText()))
             if field.property("prompt"):
                 field.setProperty("prompt", relabel(field.property("prompt")))
         for combo in root.findChildren(QComboBox):
-            if combo.isEditable():
+            if combo.isEditable() or combo.property("verbatim"):
                 continue
             with QSignalBlocker(combo):
                 for i in range(combo.count()):
                     combo.setItemText(i, relabel(combo.itemText(i)))
+        if hasattr(root, "retranslate"):
+            root.retranslate()
         for spin in root.findChildren(QSpinBox):
             spin.setSuffix(relabel(spin.suffix()))
         for tree in root.findChildren(QTreeWidget):

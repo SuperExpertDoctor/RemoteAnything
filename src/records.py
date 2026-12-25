@@ -17,7 +17,6 @@ from visual import (
     TEAL,
     VIOLET,
     Plot,
-    button,
     frame,
     label,
     layout,
@@ -261,83 +260,18 @@ def archive_profile(w, n):
 
 
 def record_list(w):
-    paths = sorted(w.record_dir.glob("*.json.gz"), reverse=True)
-    count = sum(n.archived for n in w.nodes)
-    label(
-        w.overview,
-        tr("SSH 存档  {0}     ·     监控快照  {1}").format(count, len(paths)),
-        14,
-        INK,
-        600,
-    )
-    group = frame(w.stack, "card", True, 18, 10)
-    label(group, tr("SSH 连接信息"), 17, INK, 650)
-    if not w.nodes:
-        label(group, tr("暂无 SSH 存档，可从连接入口添加服务器。"), 13, GRAY)
-    for node in w.nodes:
-        s = node.server
-        line(group)
-        r = frame(group)
-        col = frame(r, vertical=True, gap=3, stretch=1)
-        label(col, s.name + ("" if node.archived else tr("  ·  临时")), 14, INK, 600)
-        label(
-            col,
-            tr("{0}@{1}:{2}   ·   {3} 个监视任务").format(
-                s.user, s.host, s.ssh, len(s.boards)
-            ),
-            12,
-            GRAY,
-            wrap=True,
-        )
-        button(
-            r,
-            tr("进入") if node.conn else tr("连接"),
-            lambda n=node: w.enter(n),
-            "",
-            "right",
-        )
-        if node.archived:
-            if s.credential_id:
-                button(r, tr("忘记凭据"), lambda n=node: w.forget_login(n))
-            button(r, tr("删除存档"), lambda n=node: remove_profile(w, n), "stop")
-        else:
-            button(r, tr("保存存档"), lambda n=node: archive_profile(w, n), "primary")
+    from archives import ArchiveView
+    from i18n import language
+
+    if hasattr(w, "archives") and w.archives.language != language():
+        w.workspaces.removeWidget(w.archives)
+        w.archives.deleteLater()
+        del w.archives
+    if not hasattr(w, "archives"):
+        w.archives = ArchiveView(w)
+        w.workspaces.addWidget(w.archives)
+    w.scroll.hide()
+    w.workspaces.setCurrentWidget(w.archives)
+    w.workspaces.show()
+    w.archives.sync()
     w.hint.setText(tr("删除 SSH 存档不会中断当前连接。移除本地记录不会修改远端文件。"))
-    if not paths:
-        return
-    label(w.stack, tr("历史监控快照"), 17, INK, 650)
-    page = min(getattr(w, "record_page", 0), max(0, (len(paths) - 1) // 12))
-
-    def goto(value):
-        w.record_page = value
-        w.render(False)
-
-    if len(paths) > 12:
-        r = frame(w.stack)
-        button(r, tr("上一页"), lambda: goto(page - 1)).setEnabled(page > 0)
-        label(r, f"{page + 1} / {(len(paths) + 11) // 12}", 13, GRAY)
-        button(r, tr("下一页"), lambda: goto(page + 1)).setEnabled(
-            (page + 1) * 12 < len(paths)
-        )
-        r.addStretch()
-    for path in paths[page * 12 : page * 12 + 12]:
-        card = frame(w.stack, "card", True, 16, 6)
-        row = frame(card)
-        try:
-            obj = load_record(path)
-            label(row, obj["title"], 16, INK, 650, 1)
-            button(row, tr("查看"), lambda p=path: detail(w, p), "", "chart")
-            servers = obj["servers"]
-            note = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(obj["time"])) + tr(
-                "    ·    {0} 台服务器    ·    {1} 个进程    ·    {2} 个任务"
-            ).format(
-                len(servers),
-                sum((len(n["processes"]) for n in servers)),
-                sum((len(n["boards"]) for n in servers)),
-            )
-        except Exception:
-            label(row, path.name, 14, INK, 500, 1)
-            note = tr("记录无法读取")
-        button(row, tr("移除"), lambda p=path: remove_record(w, p), "stop")
-        label(card, note, 12, GRAY)
-    w.stack.addStretch()

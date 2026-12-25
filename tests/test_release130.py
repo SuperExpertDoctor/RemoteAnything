@@ -22,7 +22,7 @@ from connection import RetryPolicy
 from fleet import Board, Server
 from integration import gateway_url, ssh_target, detect
 from key_input import PastedKey
-from notifications import alert
+from notifications import SSHStatus, alert
 from preferences import Preferences
 from preview.cache import Cache, LargeFile, entry_path
 from prompts import compose
@@ -126,13 +126,46 @@ class Features(unittest.TestCase):
             self.w.update_connection_icon()
             self.assertEqual(self.w.has_online, show)
 
+    def test_ssh_events_once_per_transition(self):
+        w, n = self.w, self.n
+
+        def transport():
+            n.conn = Mock(retryable=True)
+            n.conn.stop.is_set.return_value = False
+
+        transport()
+        w.node_event(n, "connected", None)
+        w.node_event(n, "connected", None)
+        self.assertEqual([x.status for x in w.notice.entries], [SSHStatus.CONNECTED])
+        w.policy = RetryPolicy(seconds=1, attempts=1)
+        with patch("connection.time.monotonic", return_value=100) as clock:
+            w.node_event(n, "error", "unavailable")
+            w.node_event(n, "offline", None)
+            w.tick()
+            self.assertEqual(len(w.notice.entries), 1)
+            clock.return_value = 101
+            w.tick()
+            self.assertEqual(w.notice.entries[0].status, SSHStatus.DISCONNECTED)
+            transport()
+            w.node_event(n, "offline", None)
+            self.assertEqual(len(w.notice.entries), 2)
+        transport()
+        w.node_event(n, "error", "unreachable")
+        w.node_event(n, "offline", None)
+        self.assertEqual(w.notice.entries[0].status, SSHStatus.FAILED)
+        self.assertEqual(len(w.notice.entries), 3)
+        transport()
+        w.toggle(n, confirmed=True)
+        w.node_event(n, "offline", None)
+        self.assertEqual(len(w.notice.entries), 3)
+
     def test_inbox_click_and_mark_all(self):
         w, n = self.w, self.n
         w.tray = Mock()
         alert(w, "SSH 连接中断", [], n)
         self.assertEqual(w.notice.unread, 0)
-        alert(w, "SSH 连接中断", ["30 seconds"], n)
-        alert(w, "SSH 连接已恢复", ["reconnected"], n)
+        alert(w, "SSH 连接中断", ["30 seconds"], n, status=SSHStatus.DISCONNECTED)
+        alert(w, "SSH 连接已恢复", ["reconnected"], n, status=SSHStatus.RECOVERED)
         self.assertEqual(w.notice.unread, 2)
         w.tray.showMessage.assert_not_called()
         w.tray = None
@@ -148,9 +181,23 @@ class Features(unittest.TestCase):
         pos = listing.visualItemRect(listing.item(0)).center()
         QTest.mouseClick(listing.viewport(), Qt.LeftButton, pos=pos)
         self.assertEqual(w.notice.unread, 1)
-        self.assertIn("reconnected", panel.detail.toPlainText())
+        card = listing.item(0).text()
+        self.assertEqual(
+            card.splitlines()[:3],
+            [
+                "服务器名称：Example",
+                "用户名@IP：demo@example.test",
+                "连接状态：重连成功",
+            ],
+        )
+        self.assertRegex(
+            card.splitlines()[3], r"^当前时间：\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}$"
+        )
+        self.assertFalse(
+            any(b.text() == "查看服务器" for b in panel.findChildren(QPushButton))
+        )
         self.assertFalse(w.notice.entries[1].read)
-        w.notice.hide()
+        panel.dismiss.click()
         self.assertIsNone(w.notice.panel)
         w.notice.open()
         self.assertEqual(w.notice.unread, 1)
@@ -158,6 +205,9 @@ class Features(unittest.TestCase):
         self.assertEqual(w.notice.unread, 0)
         self.assertFalse(w.notice.panel.all.isEnabled())
         alert(w, "GPU", ["idle"], n)
+        self.assertEqual(w.notice.unread, 0)
+        self.assertEqual(w.notice.panel.listing.count(), 2)
+        alert(w, "SSH", ["ok"], n, status=SSHStatus.CONNECTED)
         self.assertEqual(w.notice.unread, 1)
         self.assertTrue(w.notice.panel.all.isEnabled())
         self.assertEqual(w.notice.panel.listing.count(), 3)
@@ -166,10 +216,10 @@ class Features(unittest.TestCase):
         self.assertEqual(w.notice.unread, 0)
         self.assertEqual(len(w.notice.entries), 0)
         self.assertTrue(panel.empty.isVisible())
-        self.assertFalse(panel.detail.isVisible())
+        self.assertFalse(panel.listing.isVisible())
         self.assertFalse(panel.sweep.isEnabled())
         self.assertFalse(panel.all.isEnabled())
-        alert(w, "SSH", ["ok"], n)
+        alert(w, "SSH", ["ok"], n, status=SSHStatus.CONNECTED)
         self.assertTrue(panel.sweep.isEnabled())
         self.assertTrue(panel.listing.isVisible())
         self.assertEqual(w.notice.unread, 1)
@@ -180,13 +230,16 @@ class Features(unittest.TestCase):
         inbox.open()
         self.assertTrue(inbox.panel.empty.isVisible())
         for i in range(102):
-            inbox.post(str(i), "example", self.n)
+            self.n.server.name = str(i)
+            inbox.post(self.n, SSHStatus.CONNECTED)
         self.assertEqual(inbox.panel.listing.count(), 100)
         self.assertEqual(inbox.unread, 100)
-        self.assertEqual(inbox.entries[-1].title, "2")
+        self.assertEqual(inbox.entries[-1].name, "2")
         change_language(self.w, "en")
         self.assertIsNone(inbox.panel)
         self.assertIn("100 unread", inbox.buttons[0].toolTip())
+        inbox.open()
+        self.assertIn("Status: Connected", inbox.panel.listing.item(0).text())
         change_language(self.w, "zh")
 
     def test_tray_notification(self):
@@ -194,7 +247,15 @@ class Features(unittest.TestCase):
         w.hide()
         w.tray = Mock()
         with patch("notifications.QSystemTrayIcon.supportsMessages", return_value=True):
-            alert(w, "SSH", ["example"], self.n)
+            for title in ["GPU 空闲", "进程已退出", "文件已同步"]:
+                alert(w, title, ["test"], self.n)
+            self.assertEqual(w.notice.unread, 0)
+            w.tray.showMessage.assert_not_called()
+            alert(w, "SSH", ["example"], self.n, status=SSHStatus.FAILED)
+            text = w.tray.showMessage.call_args.args[1]
+            self.assertEqual(len(text.splitlines()), 4)
+            self.assertIn("连接状态：连接失败", text)
+            self.assertIn("用户名@IP：demo@example.test", text)
             w.tray.showMessage.assert_called_once()
             self.assertEqual(len(w.tray.showMessage.call_args.args), 3)
             self.assertIsNone(w.notice.panel)
@@ -202,7 +263,7 @@ class Features(unittest.TestCase):
         with patch(
             "notifications.QSystemTrayIcon.supportsMessages", return_value=False
         ):
-            alert(w, "GPU", ["idle"], self.n)
+            alert(w, "SSH", ["ok"], self.n, status=SSHStatus.CONNECTED)
             w.tray.showMessage.assert_called_once()
             self.assertEqual(w.notice.unread, 2)
         w.tray = None
@@ -479,9 +540,20 @@ class Files(unittest.TestCase):
         folder.mkdir(parents=True)
         for name in ("code.cmd", "code"):
             (folder / name).touch(mode=0o700)
-        with patch(
-            "integration.os.get_exec_path",
-            return_value=[str(folder), str(self.root / "missing")],
+        with (
+            patch(
+                "integration.os.get_exec_path",
+                return_value=[str(folder), str(self.root / "missing")],
+            ),
+            patch.dict(
+                os.environ,
+                {
+                    "VSCODE_PATH": "",
+                    "VSCODE_HOME": "",
+                    "PYCHARM_PATH": "",
+                    "PYCHARM_HOME": "",
+                },
+            ),
         ):
             result = detect()
         self.assertFalse(result["VS Code"].path)

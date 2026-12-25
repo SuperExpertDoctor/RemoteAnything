@@ -84,7 +84,7 @@ class RadarView(QFrame):
         self.util = spin(sub, tr("空闲条件    利用率 ≤"), "util", " %", 100)
         self.used = spin(sub, tr("已用显存 ≤"), "used", " GiB", 999)
         sub.addStretch()
-        self.notify = QCheckBox(tr("GPU 空闲通知"))
+        self.notify = QCheckBox(tr("记录 GPU 空闲事件"))
         self.notify.setChecked(f["notify"])
         sub.addWidget(self.notify)
         self.model.textChanged.connect(self.apply)
@@ -117,7 +117,7 @@ class RadarView(QFrame):
         label(
             box,
             tr(
-                "连续两次满足条件后提醒。通知覆盖所有在线服务器，应用型号和可用显存筛选。"
+                "连续两次符合条件后写入服务器日志。对所有在线服务器应用型号和可用显存筛选。"
             ),
             12,
             GRAY,
@@ -212,4 +212,4 @@ def show_radar(w):
         TEAL,
     )
     button(w.top, tr("立即采集"), w.refresh, "", "refresh")
-    w.hint.setText(tr("双击 GPU 查看服务器详情。利用率或显存未知时不会触发通知。"))
+    w.hint.setText(tr("双击 GPU 查看服务器详情。利用率或显存未知时不记录空闲事件。"))

@@ -45,6 +45,7 @@ PAGES = {
     7: ("任务管理", "controls"),
     3: ("终端", "terminal"),
     4: ("文件传输助手", "files"),
+    9: ("Git Graph", "git"),
     6: ("GPU 资源雷达", "radar"),
     8: ("Prompt Template", "copy"),
 }
@@ -69,6 +70,8 @@ QTabBar[paused="true"]::tab:selected {background:#F3F6FB;color:#607490;font-weig
 QTabBar::tab:hover {background:#EDF2FF;}
 QTreeWidget {background:#FFFFFF;alternate-background-color:#F6F8FC;border:0;outline:0;}
 QTreeWidget::item{min-height:30px;padding:0 3px;}
+QTreeWidget#folderPicker::item{min-height:36px;padding:0 6px;}
+QTreeWidget#folderPicker::item:hover:!selected{background:#EDF2FF;}
 QTreeWidget#connections::item {min-height:66px;padding:2px 0;border:none;}
 QTreeWidget::item:selected{background:#DFE8FF;color:#173999;}
 QHeaderView::section{background:#EFF3FA;color:#607490;text-align:left;border:0;padding:7px;}

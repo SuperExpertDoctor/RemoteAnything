@@ -127,6 +127,7 @@ class ServerEditor(Editor):
         row.addWidget(self.inline_key, 1)
         self.paste_button = button(row, tr("粘贴"), self.paste_key)
         f.addRow(tr("密钥内容"), row)
+        paste_row = row
         self.phrase = field(placeholder=tr("加密密钥的解锁口令（选填）"))
         self.phrase.setEchoMode(QLineEdit.Password)
         self.phrase.setClearButtonEnabled(True)
@@ -165,6 +166,25 @@ class ServerEditor(Editor):
         self.auto = QCheckBox(tr("保存后立即连接"))
         self.auto.setChecked(not current)
         self.box.addWidget(self.auto)
+
+        # Saving an offline profile stores parameters only. Never silently discard
+        # a password the user entered into what looks like an active field.
+        def login_fields():
+            if not self.auto.isChecked():
+                self.clear_secrets()
+            for widget in (self.password, paste_row, self.phrase):
+                f.setRowVisible(
+                    widget,
+                    self.auto.isChecked()
+                    and (
+                        widget is not self.phrase
+                        or self.auth.currentData() in ("key", "inline")
+                    ),
+                )
+
+        self.auto.toggled.connect(login_fields)
+        self.auth.currentIndexChanged.connect(login_fields)
+        login_fields()
         self.finish(tr("保存服务器"))
         for field_widget in (self.host, self.user, self.key):
             field_widget.textChanged.connect(self.refresh_hint)
@@ -503,6 +523,7 @@ class BoardEditor(Editor):
         self.auto = QCheckBox(tr("保存后启动此任务"))
         self.auto.setChecked(not current)
         self.box.addWidget(self.auto)
+
         self.finish(tr("保存任务"))
 
     def ports_only(self):

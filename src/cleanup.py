@@ -8,57 +8,82 @@ from PySide6.QtWidgets import QMessageBox
 from fleet import save_profiles
 from i18n import tr
 from vault import VaultError
-from visual import GRAY, INK, button, label, line
+from visual import GRAY, button, frame, label, line
+
+SNAPSHOT = re.compile(r"\d{8}-\d{6}-[a-f0-9]{10}\.json\.gz")
 
 
-def reset_archive(w):
-    """Keep live connections. Retain a profile if its keyring entry cannot be erased."""
+def remove_profiles(w, nodes):
+    """Remove selected saved profiles only. Keep a profile if its vault is locked."""
+    selected = set(nodes)
     if w.file.is_file():
-        # Check profile storage before touching entries kept by the OS keyring.
         with w.file.open("r+b"):
             pass
-    failed = []
-    removed = []
+    failures = 0
+    removed = set()
     for node in w.nodes:
-        if not node.archived:
+        if not node.archived or node not in selected:
             continue
         try:
             w.vault.remove(node.server)
         except VaultError:
-            failed.append(node.server)
+            failures += 1
         else:
-            removed.append(node)
-    if hasattr(w, "templates"):
+            removed.add(node)
+    # Keep an empty collection so an old settings.json cannot be reimported.
+    save_profiles(
+        w.file, [n.server for n in w.nodes if n.archived and n not in removed]
+    )
+    if getattr(w, "templates", None) and w.templates.node in removed:
         w.templates.mask()
-    w.form.clear_fields()
-    # Write even an empty collection so an old settings.json cannot be reimported.
-    save_profiles(w.file, failed)
+    if w.form.filled and w.form.filled[0] in removed:
+        w.form.clear_fields()
     for node in removed:
         node.archived = False
         if not (node.active or node.conn or node.retry_at):
             w.nodes.remove(node)
             if w.filter is node:
                 w.filter = None
-    failures = len(failed)
-    w.record_page = 0
-    try:
-        folder = w.record_dir
-        if folder.exists():
-            if folder.resolve() != folder.parent.resolve() / folder.name:
-                return failures + 1
-            for path in folder.iterdir():
-                if not re.fullmatch(r"\d{8}-\d{6}-[a-f0-9]{10}\.json\.gz", path.name):
-                    continue
-                try:
-                    if path.is_file() and not path.is_symlink():
-                        path.unlink()
-                except OSError:
-                    failures += 1
-    finally:
-        w.form.suggest()
-        w.refresh_profiles()
-        if w.logbox:
-            w.logbox.populate(w.logbox.key)
+    w.refresh_profiles()
+    for view in w.log_views:
+        view.populate(view.key)
+    return failures
+
+
+def snapshot_paths(w):
+    return (
+        p
+        for p in w.record_dir.glob("*.json.gz")
+        if SNAPSHOT.fullmatch(p.name) and p.is_file() and not p.is_symlink()
+    )
+
+
+def remove_snapshots(w, paths):
+    folder = w.record_dir
+    if not folder.exists():
+        return 0
+    if folder.resolve() != folder.parent.resolve() / folder.name:
+        return 1
+    failures = 0
+    for path in paths:
+        if path.parent != folder or not SNAPSHOT.fullmatch(path.name):
+            failures += 1
+            continue
+        try:
+            if path.is_file() and not path.is_symlink():
+                path.unlink()
+            else:
+                failures += 1
+        except OSError:
+            failures += 1
+    return failures
+
+
+def reset_archive(w):
+    failures = remove_profiles(w, w.nodes)
+    w.form.clear_fields()
+    failures += remove_snapshots(w, list(snapshot_paths(w)))
+    w.render()
     return failures
 
 
@@ -66,13 +91,16 @@ def clear_logs(w):
     try:
         return w.journals.clear_all()
     finally:
-        if w.logbox:
-            w.logbox.populate(w.logbox.key)
+        for view in w.log_views:
+            view.populate(view.key)
 
 
-def confirm(parent, title, description, action):
+def confirm(parent, title, description, action, question=None):
     dialog = QMessageBox(
-        QMessageBox.Warning, title, tr("清理后不可复原。是否继续？"), parent=parent
+        QMessageBox.Warning,
+        title,
+        question or tr("清理后不可复原。是否继续？"),
+        parent=parent,
     )
     dialog.setTextFormat(Qt.PlainText)
     dialog.setInformativeText(description)
@@ -102,13 +130,15 @@ def add_cleanup(dialog, box, archives):
     done = tr("已格式化存档信息。") if archives else tr("已清空日志缓存。")
 
     def clean():
-        result.clear()
+        result.setText(tr("清理后不可复原。"))
         if not confirm(dialog, title, description, action):
             return
         try:
             failures = (reset_archive if archives else clear_logs)(dialog.w)
         except OSError:
             failures = 1
+        if archives:
+            dialog.archives.sync()
         if failures:
             QMessageBox.warning(
                 dialog,
@@ -118,9 +148,9 @@ def add_cleanup(dialog, box, archives):
         else:
             result.setText(done)
 
-    box.addSpacing(12)
     line(box)
-    label(box, title, 15, INK, 600)
-    label(box, description + "\n" + tr("清理后不可复原。"), 13, GRAY, wrap=True)
-    button(box, title, clean, "stop")
-    result = label(box, "", 13, GRAY, wrap=True)
+
+    row = frame(box)
+    result = label(row, tr("清理后不可复原。"), 12, GRAY, stretch=1)
+    action_button = button(row, title, clean, "stop", "trash")
+    action_button.setToolTip(description)

@@ -4,7 +4,7 @@ from i18n import tr, language, change_language
 
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import QSpinBox, QLineEdit, QListWidget, QStackedWidget, QFrame
+from PySide6.QtWidgets import QSpinBox, QListWidget, QStackedWidget, QFrame
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -19,7 +19,7 @@ from desktop import autorun
 from titlebar import TitleBar
 from visual import GRAY, INK, button, frame, label, layout, line
 
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 MODES = {
     "ask": "每次询问",
     "tray": "最小化到系统托盘",
@@ -94,11 +94,13 @@ class Preferences(QDialog):
         self.w = w
         prefs = w.preferences
         self.setWindowTitle(tr("设置 · RemoteAnything"))
-        self.resize(750, 510)
+        available = w.screen().availableGeometry()
+        self.resize(min(960, available.width() - 28), min(630, available.height() - 42))
         root = layout(self, True, 16, 12)
         row = frame(root, gap=14, stretch=1)
         self.list = QListWidget()
-        self.list.setFixedWidth(178)
+        self.list.setFixedWidth(196 if language() == "en" else 176)
+        self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.list.setObjectName("settingsList")
         row.addWidget(self.list)
         pages = QStackedWidget()
@@ -177,6 +179,17 @@ class Preferences(QDialog):
             wrap=True,
         )
         box.addStretch()
+        group = frame(box, "settingGroup", True, 14, 7)
+        row = frame(group)
+        label(row, tr("恢复默认设置"), 14, INK, 600, stretch=1)
+        button(row, tr("格式化配置"), self.reset_settings, "stop", "refresh")
+        label(
+            group,
+            tr("重置客户端偏好和布局。SSH 存档、登录凭据和日志会保留。"),
+            12,
+            GRAY,
+            wrap=True,
+        )
 
         box = page("外观与语言")
         self.selector = selector = setting(box, "界面语言 / Language", QComboBox())
@@ -204,7 +217,7 @@ class Preferences(QDialog):
         label(
             box,
             tr(
-                "各服务器独立计时。每次意外断线只发一次超时提醒，主动断开不提醒。达到次数上限时单独报告最终失败。"
+                "各服务器独立计时。连接成功或失败时发送通知。意外断线超过设定时长或重连失败时，同一次中断只提醒一次。主动断开不提醒。"
             ),
             12,
             GRAY,
@@ -221,21 +234,9 @@ class Preferences(QDialog):
             box, tr("关闭后保留已有凭据。可在存档管理中单独忘记。"), 12, GRAY, wrap=True
         )
         box.addStretch()
-        box = page("远程开发")
-        self.locations = {}
-        for item in ["VS Code", "PyCharm"]:
-            label(box, item, 14, INK, 650)
-            self.locations[item] = label(box, "", 12, GRAY, wrap=True)
-        w.editors.changed.connect(self.display_editors)
-        self.display_editors()
-        backend = QLineEdit(prefs.value("ide/backend", ""))
-        backend.setPlaceholderText(tr("PyCharm 远端 IDE 安装目录（可选）"))
-        backend.editingFinished.connect(
-            lambda: prefs.setValue("ide/backend", backend.text().strip())
-        )
-        box.addWidget(backend)
-        button(box, tr("重新检测"), w.editors.refresh, "", "refresh")
-        box.addStretch()
+        from editor_settings import editor_settings
+
+        editor_settings(self, page("远程开发"))
 
         box = page("文件与缓存")
         spin(box, "cache/max", "文件缓存最大容量", 512, 102400, "MiB")
@@ -252,15 +253,17 @@ class Preferences(QDialog):
         box.addStretch()
         from cleanup import add_cleanup
 
-        for title, description, callback in [
-            ("日志管理", "按服务器查看、清空日志及设置容量", w.show_logs),
-            ("存档管理", "管理 SSH 连接和监控快照", lambda: w.view(5)),
-        ]:
-            box = page(title)
-            label(box, tr(description), 14, GRAY, wrap=True)
-            button(box, tr(title), lambda cb=callback: self.open_page(cb))
-            add_cleanup(self, box, archives=title == "存档管理")
-            box.addStretch()
+        from archives import ArchiveView
+        from log_dialog import LogDialog
+
+        box = page("日志管理")
+        self.log_view = LogDialog(w, None, embedded=True)
+        box.addWidget(self.log_view, 1)
+        add_cleanup(self, box, archives=False)
+        box = page("存档管理")
+        self.archives = ArchiveView(w, self)
+        box.addWidget(self.archives, 1)
+        add_cleanup(self, box, archives=True)
         box = page("关于 RemoteAnything")
         label(box, "RemoteAnything  " + VERSION, 18, INK, 650)
         label(box, tr("\nSSH 远程工作区 · TensorBoard 与资源监视"), 13, GRAY, wrap=True)
@@ -280,29 +283,61 @@ class Preferences(QDialog):
         row.addStretch()
         button(row, tr("完成"), self.accept, "primary")
 
+    def reset_settings(self):
+        from cleanup import confirm
+        from connection import RetryPolicy
+        from dashboard import set_theme
+        from integration import Launcher
+        from telemetry import Radar
+
+        description = tr(
+            "将恢复默认语言、主题、布局、启动与关闭方式、SSH 重连、编辑器路径、GPU 雷达和缓存偏好。密码库将恢复默认允许保存。保留 SSH 存档、登录凭据、主机指纹、监控快照、日志及其容量设置，当前连接不会断开。"
+        )
+        if not confirm(
+            self,
+            tr("格式化配置"),
+            description,
+            tr("确认格式化"),
+            tr("是否格式化当前软件的配置信息？清理后不可复原。"),
+        ):
+            return
+        w = self.w
+        try:
+            if getattr(sys, "frozen", False) and autorun():
+                autorun(False)
+            w.radar.path.unlink(missing_ok=True)
+            w.theme_file.unlink(missing_ok=True)
+            # Submit any pending edits before clearing the settings store.
+            self.selector.setCurrentIndex(self.selector.findData("zh"))
+            self.accept()
+            w.preferences.clear()
+            w.preferences.sync()
+            if w.preferences.status() != w.preferences.Status.NoError:
+                raise OSError(tr("无法保存配置"))
+            w.policy = RetryPolicy.load(w.preferences)
+            w.radar = Radar(w.radar.path)
+            if w.radar_view is not None:
+                w.workspaces.removeWidget(w.radar_view)
+                w.radar_view.deleteLater()
+                w.radar_view = None
+            w.editors.refresh()
+            for launcher in w.findChildren(Launcher):
+                launcher.combo.setCurrentIndex(0)
+            w.form.refresh_hint()
+            change_language(w, "zh")
+            set_theme(w, "云白")
+            reset_layout(w)
+        except OSError as exc:
+            QMessageBox.warning(w, tr("格式化配置"), str(exc))
+
     def update_value(self, key, value):
         from connection import RetryPolicy
 
         self.w.preferences.setValue(key, value)
         self.w.policy = RetryPolicy.load(self.w.preferences)
 
-    def open_page(self, callback):
-        self.accept()
-        callback()
-
     def display_editors(self):
-        for name, field in self.locations.items():
-            entry = self.w.editors.items.get(name)
-            text = tr("正在检测…")
-            if not self.w.editors.busy:
-                text = (
-                    tr("未检测到编辑器")
-                    if not entry
-                    else "\n".join(
-                        filter(None, [entry.path, tr(entry.error) or tr("可用")])
-                    )
-                )
-            field.setText(text)
+        self.update_paths()
 
     def open_cache(self):
         path = self.w.previews.cache.root
@@ -358,6 +393,9 @@ def reset_layout(w):
     w.workspace_split.setSizes([236, 980])
     w.entry_split.setSizes([565, 635])
     w.manager_split.setSizes([385, 252])
+    for node in w.nodes:
+        if 9 in node.tools:
+            node.tools[9].reset_layout()
     w.render()
 
 

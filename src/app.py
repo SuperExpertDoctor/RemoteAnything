@@ -44,7 +44,7 @@ from files import Transfer
 from tasks.task_panel import task_panel, port_dialog
 from tasks.process_history import ProcessHistory
 from fleet import Connection, load_profiles, save_profiles
-from notifications import Inbox, alert
+from notifications import Inbox, SSHStatus, alert
 from inspector import refresh_host, refresh_watch, show_radar
 from log_dialog import LogDialog
 from manager import Login, Manager
@@ -207,13 +207,14 @@ class Window(QMainWindow):
             self.logs = History(limit)
         self.journals = Journals(folder, self.log_settings, self.logs)
         self.logbox = None
+        self.log_views = set()
         self.closing = False
         self.cutoff = 0
         self.page = 0
         self.filter = None
         self.seconds = 60
         self.views = {}
-        self.scrolls = [0] * 9
+        self.scrolls = {}
         self.nodes = []
         self.host_fields = {}
         self.watch_fields = {}
@@ -382,15 +383,20 @@ class Window(QMainWindow):
             n = nodes[0]
         if self.page == 4:
             self.hint.setText(tr("切换标签页后，终端和传输任务继续运行。"))
-        label(self.overview, n.server.name, 15, INK, 650)
-        badge(self.overview, n.state, 1 if n.active else 0)
-        label(
-            self.overview,
-            f"{n.server.user}@{n.server.host}:{n.server.ssh}",
-            13,
-            GRAY,
-            stretch=1,
-        )
+        if self.page == 9:
+            badge(self.top, "只读", 2)
+            badge(self.top, n.state, 1 if n.active else 0)
+            label(self.top, f"{n.server.user}@{n.server.host}:{n.server.ssh}", 13, GRAY, stretch=1).setAlignment(Qt.AlignRight|Qt.AlignVCenter)
+        else:
+            label(self.overview, n.server.name, 15, INK, 650)
+            badge(self.overview, n.state, 1 if n.active else 0)
+            label(
+                self.overview,
+                f"{n.server.user}@{n.server.host}:{n.server.ssh}",
+                13,
+                GRAY,
+                stretch=1,
+            )
         if n.active:
             self.scroll.hide()
             self.workspaces.show()
@@ -402,19 +408,17 @@ class Window(QMainWindow):
                     from integration import Launcher
 
                     tool.launcher = Launcher(tool.pane, self, n)
+                elif self.page == 9:
+                    from gitgraph.panel import GitGraph
+
+                    tool = GitGraph(self, n)
                 else:
                     tool = Transfer(n.conn.transport)
-                self.previews.attach(tool.pane if self.page == 3 else tool.remote, n)
-                self.log(
-                    tr("终端") if self.page == 3 else tr("文件传输"),
-                    tr("打开工作区"),
-                    n,
-                )
-                tool.report = (
-                    lambda text, section=tr("终端") if self.page == 3 else tr("文件传输"): (
-                        self.log(section, text, n)
-                    )
-                )
+                section = tr(PAGES[self.page][0]) if self.page != 4 else tr("文件传输")
+                if self.page in (3, 4):
+                    self.previews.attach(tool.pane if self.page == 3 else tool.remote, n)
+                    tool.report = lambda text: self.log(section, text, n)
+                self.log(section, tr("打开工作区"), n)
                 self.workspaces.addWidget(tool)
                 n.tools[self.page] = tool
             self.workspaces.setCurrentWidget(n.tools[self.page])
@@ -423,6 +427,11 @@ class Window(QMainWindow):
             label(card, n.error or tr("请先连接服务器"), 16, INK, 600, wrap=True)
             button(card, tr("服务器管理"), self.manage, "primary", "server")
             self.stack.addStretch()
+
+    def open_git(self, node, path):
+        if node in self.nodes and node.active:
+            self.activate(node, 9)
+            node.tools[9].open_path(path)
 
     def scroll_area(self, box, gap):
         scroll = QScrollArea()
@@ -447,8 +456,8 @@ class Window(QMainWindow):
         self.form.refresh_hint()
         self.gateway.sync()
         self.manager.sync()
-        if self.logbox is not None:
-            self.logbox.refresh_names()
+        for view in self.log_views:
+            view.refresh_names()
         if self.radar_view is not None:
             self.radar_view.update_data()
         self.render()
@@ -463,8 +472,7 @@ class Window(QMainWindow):
 
     def flush_logs(self):
         keep = {self.log_key(n) for n in self.nodes if n.conn or n.retry_at}
-        if self.logbox is not None:
-            keep.add(self.logbox.key)
+        keep.update(view.key for view in self.log_views)
         self.journals.flush(keep)
 
     def show_logs(self, n=None):
@@ -486,7 +494,7 @@ class Window(QMainWindow):
             self.activate("records")
             return
         target = self.filter or "fleet"
-        if not self.filter and (self.tabs.active != "fleet" or page in (3, 4)):
+        if not self.filter and (self.tabs.active != "fleet" or page in (3, 4, 9)):
             target = next((n for n in self.nodes if n.active), "fleet")
         self.activate(target, page)
 
@@ -562,12 +570,14 @@ class Window(QMainWindow):
         self.host_fields = {}
         self.watch_fields = {}
         self.scroll.show()
-        self.footer.parentWidget().setVisible(self.page not in (3, 8))
-        if self.page != 8:
+        self.footer.parentWidget().setVisible(self.page not in (3, 8, 9))
+        if self.page not in (5, 8):
             self.workspaces.hide()
         scroll = self.scroll.verticalScrollBar()
-        y = scroll.value() if keep else self.scrolls[self.page]
+        y = scroll.value() if keep else self.scrolls.get(self.page, 0)
         self.views = {}
+        self.top.parentWidget().setFixedHeight(62 if self.page == 9 else 80)
+        self.overview.parentWidget().setVisible(self.page != 9)
         for box in (self.nav, self.top, self.overview, self.stack):
             clear(box)
         for i, (caption, glyph) in PAGES.items():
@@ -580,7 +590,8 @@ class Window(QMainWindow):
             )
         title = tr("存档中心") if self.page == 5 else tr(PAGES[self.page][0])
         label(self.top, title, 23, INK, 700)
-        self.top.addStretch()
+        if self.page != 9 or not self.visible():
+            self.top.addStretch()
         nodes = self.visible()
         if self.page == 8 and nodes:
             from prompts import Templates
@@ -593,6 +604,9 @@ class Window(QMainWindow):
             self.workspaces.setCurrentWidget(self.templates)
             self.workspaces.show()
             return
+        if self.page == 5:
+            record_list(self)
+            return
         self.workspaces.hide()
         if self.page == 8:
             self.empty()
@@ -600,10 +614,7 @@ class Window(QMainWindow):
         if self.page == 6:
             show_radar(self)
             return
-        if self.page == 5:
-            record_list(self)
-            return
-        if self.page in (3, 4):
+        if self.page in (3, 4, 9):
             if nodes:
                 self.show_tool(nodes)
             else:
@@ -935,13 +946,20 @@ class Window(QMainWindow):
                     n.server.display + tr("  ·  已停止重连"),
                     [tr("已达到重连次数上限")],
                     n,
+                    status=None if n.outage.notified else SSHStatus.DISCONNECTED,
                 )
                 self.forget_session(n)
                 n.state = "连接失败"
                 self.dirty = True
             warning = n.outage.reminder(self.policy)
             if warning:
-                alert(self, n.server.display + tr("  ·  SSH 连接中断"), [warning], n)
+                alert(
+                    self,
+                    n.server.display + tr("  ·  SSH 连接中断"),
+                    [warning],
+                    n,
+                    status=SSHStatus.DISCONNECTED,
+                )
             if n.retry_at and time.monotonic() >= n.retry_at and not n.conn:
                 self.connect_node(n)
         if (
@@ -995,10 +1013,12 @@ class Window(QMainWindow):
         s.name = name
         self.save()
 
-    def edit_server(self, n=None):
+    def edit_server(self, n=None, *, archive=False):
         dlg = ServerEditor(
             self, [a.server for a in self.nodes], n.server if n else None
         )
+        if archive:
+            dlg.auto.setChecked(False)
         if not dlg.exec():
             dlg.deleteLater()
             return
@@ -1021,6 +1041,7 @@ class Window(QMainWindow):
         self.save()
         if dlg.auto.isChecked():
             self.enter(n, secret=secret)
+        return n
 
     def server_menu(self, n, btn):
         menu = QMenu(self)
@@ -1130,6 +1151,8 @@ class Window(QMainWindow):
         self.save()
 
     def replace_server(self, n, server):
+        if identity(n.server) == identity(server):
+            server.git_paths = n.server.git_paths
         if binding(n.server) == binding(server):
             server.credential_id = n.server.credential_id
         else:
@@ -1478,7 +1501,7 @@ class Window(QMainWindow):
             if n.used_stored and getattr(n.conn, "auth_failed", False) is True:
                 n.skip_vault = True
                 self.form.refresh_hint()
-            lost = n.recover and bool(n.error) and not self.closing
+            lost = n.recover and bool(n.error) and not self.closing and not cancelled
             again = lost and n.conn.retryable and n.failures < self.policy.attempts
             self.release_tools(n)
             n.host = Host()
@@ -1523,10 +1546,20 @@ class Window(QMainWindow):
                         else tr("认证或配置异常，已停止重连")
                     )
                     alert(
-                        self, n.server.display + "  ·  " + message, [n.error[:200]], n
+                        self,
+                        n.server.display + "  ·  " + message,
+                        [n.error[:200]],
+                        n,
+                        status=None if n.outage.notified else SSHStatus.DISCONNECTED,
                     )
                 elif n.error and not self.closing and not cancelled:
-                    alert(self, name + tr("  ·  SSH 连接失败"), [n.error[:200]], n)
+                    alert(
+                        self,
+                        name + tr("  ·  SSH 连接失败"),
+                        [n.error[:200]],
+                        n,
+                        status=SSHStatus.FAILED,
+                    )
                 self.forget_session(n)
                 self.log(name, tr("SSH 已断开"), n)
         elif kind == "error":
@@ -1540,7 +1573,10 @@ class Window(QMainWindow):
             return
         elif kind == "connected":
             n.state = "在线"
-            if n.outage.start is not None and self.policy.recovery:
+            first_login = not n.recover
+            if first_login:
+                alert(self, name, [tr("SSH 已连接")], n, status=SSHStatus.CONNECTED)
+            elif n.outage.start is not None and self.policy.recovery:
                 alert(
                     self,
                     name + tr("  ·  SSH 连接已恢复"),
@@ -1550,10 +1586,11 @@ class Window(QMainWindow):
                         )
                     ],
                     n,
+                    status=SSHStatus.RECOVERED,
                 )
+            elif n.outage.start is not None:
+                self.log(name, tr("SSH 已连接"), n)
             n.outage.clear()
-            self.log(name, tr("SSH 已连接"), n)
-            first_login = not n.recover
             n.recover = True
             n.failures = 0
             if (

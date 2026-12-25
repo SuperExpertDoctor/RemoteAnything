@@ -78,13 +78,14 @@ class Pane(QFrame):
     loading = Signal()
     openFile = Signal(str)
 
-    def __init__(self, transport, compact=False):
+    def __init__(self, transport, compact=False, initial=None, folders_only=False):
         super().__init__()
         self.setObjectName("card")
         self.transport = transport
         self.remote = transport is not None
         self.path = ""
         self.compact = compact
+        self.folders_only = folders_only
         self.seq = 0
         self.jobs = queue.Queue(maxsize=16)
         self.listing = queue.Queue(maxsize=2)
@@ -94,6 +95,8 @@ class Pane(QFrame):
         label(head, tr("远端目录") if self.remote else tr("本地电脑"), 15, INK, 650, 1)
         if not self.remote:
             button(head, "", self.choose_folder, "icon", "folder", tr("选择磁盘或目录"))
+        if folders_only:
+            button(head, "~", lambda: self.load("."), "link", tip=tr("返回主目录"))
         button(head, "", self.up, "icon", "up", tr("上一级"))
         if not compact:
             button(head, "", self.mkdir, "icon", "add", tr("新建文件夹"))
@@ -119,12 +122,12 @@ class Pane(QFrame):
         self.timer.timeout.connect(self.poll)
         self.timer.start(100)
         background(self.worker)
-        self.load("." if self.remote else str(Path.home()))
+        self.load(initial or ("." if self.remote else str(Path.home())))
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
         self.tree.setColumnHidden(2, self.width() < 485)
-        self.tree.setColumnHidden(1, self.width() < 300)
+        self.tree.setColumnHidden(1, self.folders_only or self.width() < 300)
 
     def stop(self):
         self.timer.stop()
@@ -213,6 +216,8 @@ class Pane(QFrame):
             for name, mode, size, mtime in items:
                 isdir = stat.S_ISDIR(mode or 0)
                 link = stat.S_ISLNK(mode or 0)
+                if self.folders_only and not (isdir or link):
+                    continue
                 if name in (".", "..") or "/" in name:
                     continue
                 try:

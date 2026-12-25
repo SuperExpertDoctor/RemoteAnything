@@ -63,6 +63,7 @@ class Server:
     boards: list[Board] = field(default_factory=list)
     watches: list = field(default_factory=list)
     credential_id: str = field(default="", compare=False)
+    git_paths: list[str] = field(default_factory=list, compare=False)
 
     @property
     def default_name(self):

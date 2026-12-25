@@ -102,16 +102,19 @@ class Previews(QObject):
 
         def menu(point):
             item = pane.tree.itemAt(point)
-            if not item or item.data(0, Qt.UserRole):
+            if not pane.path:
                 return
             popup = QMenu(pane)
             popup.setAttribute(Qt.WA_DeleteOnClose)
-            name = posixpath.join(pane.path, item.text(0))
-            for title, choose in [(tr("打开"), False), (tr("打开方式…"), True)]:
-                popup.addAction(
-                    title,
-                    lambda checked=False, choice=choose: self.fetch(n, name, choice),
-                )
+            name = posixpath.join(pane.path, item.text(0)) if item else pane.path
+            if not item or item.data(0, Qt.UserRole):
+                popup.addAction(tr("使用 Git Graph 打开"), lambda: self.w.open_git(n, name))
+            else:
+                for title, choose in [(tr("打开"), False), (tr("打开方式…"), True)]:
+                    popup.addAction(
+                        title,
+                        lambda checked=False, choice=choose: self.fetch(n, name, choice),
+                    )
             popup.popup(pane.tree.viewport().mapToGlobal(point))
 
         pane.tree.customContextMenuRequested.connect(menu)

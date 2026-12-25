@@ -40,47 +40,83 @@ def vscode_cli(exe):
     return root / "resources/app/out/cli.js"
 
 
-def detect():
-    code = Editor(error="未检测到有效的 VS Code")
-    pycharm = Editor(error="未检测到有效的 PyCharm")
-    for directory in os.get_exec_path():
-        folder = Path(directory.strip('"'))
-        if not folder.is_absolute():
+EDITOR_KEYS = {"VS Code": "ide/vscode", "PyCharm": "ide/pycharm"}
+EDITOR_ENV = {
+    "VS Code": ("VSCODE_PATH", "VSCODE_HOME"),
+    "PyCharm": ("PYCHARM_PATH", "PYCHARM_HOME"),
+}
+
+
+def candidates(name, override):
+    """An explicit location is authoritative. Never auto-launch another IDE in its place."""
+    if name == "VS Code":
+        files = ("Code.exe", "code.cmd") if WIN else ("code",)
+    else:
+        files = ("pycharm64.exe", "pycharm.exe") if WIN else ("pycharm", "pycharm.sh")
+    configured = [override] if override else [os.getenv(k) for k in EDITOR_ENV[name]]
+    paths = [(p, True) for p in configured]
+    if not override:
+        paths.extend((p, False) for p in os.get_exec_path())
+    seen = set()
+    for directory, include_bin in paths:
+        if not directory:
             continue
-        for file in ("code.cmd", "Code.exe") if WIN else ("code",):
-            path = folder / file
+        folder = Path(
+            os.path.expandvars(os.path.expanduser(directory.strip().strip('"')))
+        )
+        if not folder.is_absolute() or folder in seen:
+            continue
+        seen.add(folder)
+        if folder.name.lower() in files:
+            yield folder
+        for parent in (folder, folder / "bin") if include_bin else (folder,):
+            for file in files:
+                yield parent / file
+
+
+def find_editor(name, override):
+    for path in candidates(name, override):
+        try:
             if not path.is_file():
                 continue
-            if WIN:
-                exe = path.parent.parent / "Code.exe" if path.suffix == ".cmd" else path
-                cli = vscode_cli(exe)
-                if not exe.is_file() or not cli.is_file():
+            exe = path.resolve()
+            if name == "VS Code":
+                if WIN:
+                    if exe.suffix.lower() == ".cmd":
+                        exe = exe.parent.parent / "Code.exe"
+                    if not exe.is_file() or not vscode_cli(exe).is_file():
+                        continue
+                if "cursor" in str(exe).lower():
                     continue
-            else:
-                exe = path.resolve()
-                if "cursor" in str(exe).lower() or not os.access(exe, os.X_OK):
-                    continue
-            if "cursor" in str(exe).lower():
-                continue
-            extensions = Path(
-                os.environ.get("VSCODE_EXTENSIONS", Path.home() / ".vscode/extensions")
-            )
-            portable = exe.parent / "data/extensions"
-            if portable.is_dir():
-                extensions = portable
-            reason = ""
-            if not any(
-                (p / "package.json").is_file()
-                for p in extensions.glob("ms-vscode-remote.remote-ssh-[0-9]*")
-            ):
-                reason = "缺少 VS Code Remote - SSH 扩展"
-            code = Editor(str(exe), reason)
-        for file in (
-            ("pycharm64.exe", "pycharm.exe") if WIN else ("pycharm", "pycharm.sh")
+            if os.access(exe, os.X_OK):
+                return exe
+        except (OSError, RuntimeError, ValueError):
+            continue
+    return None
+
+
+def detect(overrides=None):
+    overrides = overrides or {}
+    code = Editor(error="未检测到有效的 VS Code")
+    pycharm = Editor(error="未检测到有效的 PyCharm")
+    exe = find_editor("VS Code", overrides.get("VS Code", ""))
+    if exe:
+        extensions = Path(
+            os.environ.get("VSCODE_EXTENSIONS", Path.home() / ".vscode/extensions")
+        )
+        portable = exe.parent / "data/extensions"
+        if portable.is_dir():
+            extensions = portable
+        reason = ""
+        if not any(
+            (p / "package.json").is_file()
+            for p in extensions.glob("ms-vscode-remote.remote-ssh-[0-9]*")
         ):
-            path = folder / file
-            if path.is_file() and os.access(path, os.X_OK):
-                pycharm = Editor(str(path.resolve()))
+            reason = "缺少 VS Code Remote - SSH 扩展"
+        code = Editor(str(exe), reason)
+    exe = find_editor("PyCharm", overrides.get("PyCharm", ""))
+    if exe:
+        pycharm = Editor(str(exe))
     if pycharm.path:
         ready = False
         if WIN:
@@ -124,19 +160,26 @@ class Editors(QObject):
         super().__init__(window)
         self.scanned.connect(self.finish)
         self.busy = False
+        self.pending = False
         self.items = {}
         self.refresh()
 
     def refresh(self):
-        if not self.busy:
-            self.busy = True
-            self.changed.emit()
-            background(self.worker)
+        if self.busy:
+            self.pending = True
+            return
+        self.busy = True
+        values = {
+            name: self.parent().preferences.value(key, "").strip()
+            for name, key in EDITOR_KEYS.items()
+        }
+        self.changed.emit()
+        background(self.worker, values)
 
-    def worker(self):
+    def worker(self, values):
         try:
-            result = detect()
-        except OSError:
+            result = detect(values)
+        except (OSError, ValueError):
             result = {}
         try:
             self.scanned.emit(result)
@@ -144,8 +187,12 @@ class Editors(QObject):
             pass  # the application already exited
 
     def finish(self, items):
-        self.items = items
         self.busy = False
+        if self.pending:
+            self.pending = False
+            self.refresh()
+            return
+        self.items = items
         self.changed.emit()
 
 

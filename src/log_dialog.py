@@ -3,33 +3,53 @@
 from i18n import tr
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import QComboBox, QDialog, QMessageBox, QPlainTextEdit, QSpinBox
+from PySide6.QtWidgets import (
+    QComboBox,
+    QDialog,
+    QMessageBox,
+    QPlainTextEdit,
+    QSpinBox,
+    QProgressBar,
+)
 
 from session_log import KIB, MAX_KIB, MAX_RECORDS, MIN_KIB, save_limit
-from visual import BLUE, GRAY, INK, button, frame, label, layout
+from visual import BLUE, GRAY, INK, button, frame, label, layout, line
 
 
 class LogDialog(QDialog):
-    def __init__(self, parent, selected):
+    def __init__(self, parent, selected, *, embedded=False):
         super().__init__(parent)
+        self.w = parent
+        self.embedded = embedded
         self.store = parent.journals
         self.cursor = None
-        self.setAttribute(Qt.WA_DeleteOnClose)
+        self.key = selected
+        self.history = None
         self.setWindowTitle(tr("会话日志 · RemoteAnything"))
-        self.resize(860, 530)
-        self.setMinimumWidth(680)
-        box = layout(self, True, 18, 12)
+        if embedded:
+            self.setWindowFlags(Qt.Widget)
+            self.setObjectName("embedded")
+        else:
+            self.setAttribute(Qt.WA_DeleteOnClose)
+            self.resize(880, 565)
+            self.setMinimumWidth(640)
+        box = layout(self, True, 0 if embedded else 18, 10)
         head = frame(box)
-        label(head, tr("日志管理"), 20, INK, 700)
+        label(
+            head,
+            tr("日志来源") if embedded else tr("日志管理"),
+            14 if embedded else 20,
+            INK,
+            650,
+        )
         self.source = QComboBox()
         self.source.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
-        self.source.setMinimumContentsLength(26)
+        self.source.setMinimumContentsLength(12)
         head.addWidget(self.source, 1)
-        head.addStretch()
-        button(head, tr("清空日志"), self.clear_log, "stop")
-        settings = frame(box, "card", True, (16, 12, 16, 12), 8)
+        button(head, tr("清空日志"), self.clear_log, "stop", "trash")
+        settings = frame(box, "settingGroup", True, (14, 10, 14, 10), 8)
         row = frame(settings)
-        label(row, tr("容量上限"), 14, INK, 600)
+        label(row, tr("容量上限"), 13, INK, 600)
         self.limit = QSpinBox()
         self.limit.setButtonSymbols(QSpinBox.NoButtons)
         self.limit.setRange(MIN_KIB, MAX_KIB)
@@ -38,39 +58,51 @@ class LogDialog(QDialog):
         self.limit.setFixedWidth(108)
         row.addWidget(self.limit)
         self.apply_button = button(row, tr("应用"), self.apply_limit, "primary")
-        self.apply_button.setDefault(True)
         row.addStretch()
         self.usage = label(row, "", 13, BLUE, 600)
-        label(
-            settings,
-            tr(
-                "每个连接的各项功能共用一份日志。容量可设为 {0}–{1} KiB，达到上限后保留最新记录。"
-            ).format(MIN_KIB, MAX_KIB),
-            12,
-            GRAY,
-            wrap=True,
-        )
+        self.meter = QProgressBar()
+        self.meter.setTextVisible(False)
+        self.meter.setFixedHeight(6)
+        settings.addWidget(self.meter)
+        hint = tr(
+            "每个连接的各项功能共用一份日志。容量可设为 {0}–{1} KiB，达到上限后保留最新记录。"
+        ).format(MIN_KIB, MAX_KIB)
+        label(settings, hint, 12, GRAY, wrap=True)
+        paper = frame(box, "logpaper", True, (1, 1, 1, 1), 0, 1)
+        foot = frame(paper, pad=(12, 8, 12, 8))
+        self.file_info = label(foot, "", 12, GRAY, stretch=1)
+        self.count = label(foot, "", 12, GRAY)
+        line(paper)
         self.viewer = QPlainTextEdit()
+        self.viewer.setObjectName("journal")
         self.viewer.setReadOnly(True)
         self.viewer.setUndoRedoEnabled(False)
         self.viewer.setPlaceholderText(
             tr("暂无会话日志。连接服务器后，运行信息会显示在这里。")
         )
-        box.addWidget(self.viewer, 1)
-        foot = frame(box)
-        self.file_info = label(foot, "", 12, GRAY, stretch=1)
-        foot.addStretch()
-        self.count = label(foot, "", 12, GRAY)
-        self.populate(selected)
+        paper.addWidget(self.viewer, 1)
         self.source.currentIndexChanged.connect(self.switch)
         self.limit.valueChanged.connect(self.check_changed)
-        self.check_changed()
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.refresh)
-        self.timer.start(300)
+        self.timer.setInterval(300)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        selected = self.key or (
+            self.w.log_key(self.w.filter) if self.w.filter else None
+        )
+        self.populate(selected)
+        self.w.log_views.add(self)
+        self.timer.start()
+
+    def hideEvent(self, event):
+        self.timer.stop()
+        self.w.log_views.discard(self)
+        super().hideEvent(event)
 
     def populate(self, selected):
-        w = self.parent()
+        w = self.w
         choices = self.store.choices((w.log_key(n), n.server.display) for n in w.nodes)
         self.source.blockSignals(True)
         self.source.clear()
@@ -81,7 +113,7 @@ class LogDialog(QDialog):
         self.switch()
 
     def refresh_names(self):
-        w = self.parent()
+        w = self.w
         for n in w.nodes:
             i = self.source.findData(w.log_key(n))
             if i >= 0:
@@ -94,6 +126,7 @@ class LogDialog(QDialog):
         self.limit.setEnabled(self.history.path is not None)
         self.cursor = None
         self.viewer.clear()
+        self.source.setToolTip(self.source.currentText())
         self.refresh()
         self.limit.setValue(self.active_kib)
         self.check_changed()
@@ -104,7 +137,7 @@ class LogDialog(QDialog):
         )
 
     def refresh(self):
-        issue = self.store.errors.get(self.key) or self.parent().log_error
+        issue = self.store.errors.get(self.key) or self.w.log_error
         self.file_info.setText(
             tr("暂未写入文件  ·  ") + issue
             if issue
@@ -118,6 +151,8 @@ class LogDialog(QDialog):
         follow = self.cursor is None or bar.value() >= bar.maximum()
         self.cursor = state.cursor
         self.active_kib = state.limit // KIB
+        self.meter.setRange(0, state.limit)
+        self.meter.setValue(state.used)
         self.viewer.setMaximumBlockCount(max(1, state.count))
         text = "\n".join(state.lines)
         if state.replace:
