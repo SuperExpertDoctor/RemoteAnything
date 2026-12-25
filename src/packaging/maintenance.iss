@@ -105,11 +105,17 @@ begin
     if Command = ExpandConstant('"{app}\RemoteAnything.exe" --tray') then RegDeleteValue(HKCU, Key, 'RemoteAnything');
   Root := ExpandConstant('{localappdata}\RemoteAnything');
   if UninstallSilent or not DirExists(Root) then exit;
+#if Ver >= EncodeVer(6, 6, 0)
+  Form := CreateCustomForm(490, 225, False, False);
+#else
   Form := CreateCustomForm;
+#endif
   try
     Form.Caption := Localize('选择要删除的本地数据（默认保留）','Select local data to remove (kept by default)');
+#if Ver < EncodeVer(6, 6, 0)
     Form.ClientWidth := ScaleX(490);
     Form.ClientHeight := ScaleY(225);
+#endif
     List := TNewCheckListBox.Create(Form);
     List.Parent := Form;
     List.SetBounds(ScaleX(18),ScaleY(15),ScaleX(454),ScaleY(147));
