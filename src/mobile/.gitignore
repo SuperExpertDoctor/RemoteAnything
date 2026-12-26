@@ -1,0 +1,13 @@
+.local/
+.gradle/
+.kotlin/
+**/build/
+**/.cxx/
+**/.hvigor/
+**/oh_modules/
+local.properties
+*.p12
+*.jks
+*.p7b
+*.cer
+harmony/entry/src/main/resources/rawfile/

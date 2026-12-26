@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.22.1)
+project(metrics LANGUAGES CXX)
+add_library(metrics SHARED bridge.cpp)
+target_compile_features(metrics PRIVATE cxx_std_17)
+target_include_directories(metrics PRIVATE ../../shared)
