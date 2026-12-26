@@ -2,6 +2,12 @@ name: Apple client
 
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: macOS build host
+        type: choice
+        default: macos-15-intel
+        options: [macos-15-intel, macos-26, macos-15]
   push:
     branches: [main]
     paths:
@@ -15,12 +21,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: apple-client-current-${{ github.ref }}
+  group: apple-client-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   build:
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
     timeout-minutes: 32
     defaults:
       run:
@@ -72,6 +78,7 @@ jobs:
           name: apple-simulator
           path: |
             src/mobile/ios/.sim-results/*.png
+            src/mobile/ios/.sim-results/simulator-rss.txt
             src/mobile/ios/build-output.log
           include-hidden-files: true
           retention-days: 5

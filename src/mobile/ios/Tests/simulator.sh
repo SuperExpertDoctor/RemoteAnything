@@ -22,9 +22,9 @@ capture() {
   shift
   local pid
   pid=$(xcrun simctl launch --terminate-running-process "$target" "$bundle" -demo -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN "$@" | awk '{print $NF}')
-  sleep 4
+  sleep 5
   xcrun simctl io "$target" screenshot "$out/$name.png"
-  xcrun simctl spawn "$target" launchctl list | grep -F "$bundle" | grep -E "^$pid[[:space:]]" > /dev/null || {
+  ps -o pid=,rss=,comm= -p "$pid" >> "$out/simulator-rss.txt" || {
     echo "::error::Simulator process exited unexpectedly ($name)"
     exit 1
   }
