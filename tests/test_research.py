@@ -438,7 +438,10 @@ class UiTests(unittest.TestCase):
         dialog.tree.selectAll()
         with patch("research.dialog.ask", return_value=False) as ask:
             dialog.cleanup()
-            self.assertIn(str(folder), ask.call_args.args[2])
+            # Windows runners can give tempfile a short 8.3 path. The reader
+            # canonicalizes the source directory before the consent prompt.
+            self.assertIn(str(folder.resolve()), ask.call_args.args[2])
+            self.assertIn("old.pt", ask.call_args.args[2])
             self.assertIn("6 B", ask.call_args.args[2])
             self.assertNotIn("latest.pth", ask.call_args.args[2])
         self.assertFalse(dialog.running)
