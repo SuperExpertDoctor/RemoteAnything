@@ -20,14 +20,17 @@ private struct PlotLine: Identifiable {
     // The async boundary keeps conversion to C++ input and smoothing off
     // the main actor. Only a few hundred extrema reach Swift Charts.
     static func prepare(_ spec: PlotSpec, lines: [SeriesID: [MetricPoint]]) async -> [PlotLine] {
+        let passes = spec.rawOverlay && spec.smoothing > 0 ? 2 : 1
+        // Bound the total number of Swift Charts marks for a five-run comparison.
+        let budget = min(180, 720 / max(1, spec.runs.count * passes))
         var plots: [PlotLine] = []
         for (index, run) in spec.runs.enumerated() {
             if Task.isCancelled { return [] }
             let key = SeriesID(run: run, tag: spec.tag)
             guard let values = lines[key], !values.isEmpty else { continue }
-            let curve = MetricPoint.plot(values, smoothing: spec.smoothing)
+            let curve = MetricPoint.plot(values, smoothing: spec.smoothing, budget: budget)
             let raw = spec.rawOverlay && spec.smoothing > 0
-                ? MetricPoint.plot(values, smoothing: 0) : []
+                ? MetricPoint.plot(values, smoothing: 0, budget: budget) : []
             plots.append(PlotLine(key: key, slot: index, smooth: curve, raw: raw))
         }
         return plots

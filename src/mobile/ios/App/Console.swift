@@ -11,11 +11,13 @@ final class ConsoleBuffer: ObservableObject {
     private var active = false
     func clear() {
         output = ""
+        text = ""
         pending = ""
         generation = UUID()
         busy = false
     }
     func send(_ input: String) {
+        guard active && error == nil else { return }
         guard pending.utf8.count + input.utf8.count <= 16384 else { error = "待发送内容过长"; return }
         pending += input
     }
@@ -23,7 +25,7 @@ final class ConsoleBuffer: ObservableObject {
         while active && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(160)) }
         guard !Task.isCancelled else { return }
         active = true
-        defer { active = false; busy = false }
+        defer { active = false; busy = false; pending = "" }
         error = nil
         while !Task.isCancelled {
             let batch = pending

@@ -73,6 +73,53 @@ struct BoardEndpoint {
     var url: URL? { URL(string: "http://127.0.0.1:\(local)/") }
 }
 
+// Limit the peak memory of simultaneous remote responses and JSON decoders.
+// Foreground polls and manual refreshes share this FIFO, including during
+// server/directory switches. A queued request never retains a response body.
+@MainActor
+final class TrainingPollBudget {
+    static let shared = TrainingPollBudget()
+    private(set) var active: Set<UUID> = []
+    private var waiting: [(id: UUID, continuation: CheckedContinuation<Bool, Never>)] = []
+    var queuedCount: Int { waiting.count }
+
+    func acquire(_ id: UUID) async throws {
+        try Task.checkCancellation()
+        if active.count < 2 {
+            active.insert(id)
+            return
+        }
+        guard waiting.count < 8 else {
+            throw MetricsFailure("正在同步其他服务器，下一轮将自动重试。")
+        }
+        let granted = await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+                if Task.isCancelled {
+                    continuation.resume(returning: false)
+                } else {
+                    waiting.append((id, continuation))
+                }
+            }
+        } onCancel: {
+            Task { @MainActor in self.withdraw(id) }
+        }
+        if !granted { throw CancellationError() }
+    }
+
+    func withdraw(_ id: UUID) {
+        if let index = waiting.firstIndex(where: { $0.id == id }) {
+            waiting.remove(at: index).continuation.resume(returning: false)
+        }
+    }
+
+    func release(_ id: UUID) {
+        guard active.remove(id) != nil, !waiting.isEmpty else { return }
+        let next = waiting.removeFirst()
+        active.insert(next.id)
+        next.continuation.resume(returning: true)
+    }
+}
+
 @MainActor
 final class MetricsModel: ObservableObject {
     enum Pin: Equatable {
@@ -103,12 +150,15 @@ final class MetricsModel: ObservableObject {
     @Published private(set) var pin: Pin?
     var idleChanged: ((String) -> Void)?
     var pinned: ((String, String, String, [Double]) -> Void)?
+    var unpinned: (() -> Void)?
 
     private var previousIdle = Set<String>()
     private var alerted = Set<String>()
+    private var gpuSamples = 0
     private var sampling = false
     private var session = UUID()
     private var folder = UUID()
+    private var queuedPoll: UUID?
 
     var gpu: GPUReading? { current?.gpu.first { $0.id == chosenGPU } ?? current?.gpu.first }
     var runs: [String] {
@@ -127,8 +177,11 @@ final class MetricsModel: ObservableObject {
     private func append(_ reading: ProbeReading, date: Date) {
         let sample = ResourceSample.make(reading, after: current?.counters ?? [], at: date)
         history.append(sample)
+        gpuSamples += reading.gpu.count
         let limit = ResourceSample.limit(gpuCount: reading.gpu.count)
-        if history.count > limit { history.removeFirst(history.count - limit) }
+        while history.count > limit || gpuSamples > 24_000 {
+            gpuSamples -= history.removeFirst().load.count
+        }
         current = reading
         if !reading.gpu.contains(where: { $0.id == chosenGPU }) {
             chosenGPU = reading.gpu.first?.id ?? ""
@@ -173,25 +226,40 @@ final class MetricsModel: ObservableObject {
     }
 
     private func clearTraining() {
+        if let queuedPoll { TrainingPollBudget.shared.withdraw(queuedPoll) }
+        queuedPoll = nil
         folder = UUID()
         training = TrainingCache()
         selected = []
         readError = nil
         lastSync = nil
         syncing = false
-        if case .metric = pin { pin = nil }
+        if case .metric = pin { unpin() }
     }
 
     func syncTraining(_ remote: RemoteClient) async throws {
         guard !syncing, !path.isEmpty else { return }
         let token = folder
+        let poll = UUID()
         syncing = true
-        defer { if token == folder { syncing = false } }
+        defer {
+            if token == folder {
+                queuedPoll = nil
+                syncing = false
+            }
+        }
         do {
             if remote.demo {
                 if training.lines.isEmpty { seedTraining() }
                 return
             }
+            let budget = TrainingPollBudget.shared
+            queuedPoll = poll
+            try await budget.acquire(poll)
+            defer { budget.release(poll) }
+            try Task.checkCancellation()
+            guard token == folder else { return }
+            queuedPoll = nil
             if endpoint != nil, !boardBusy {
                 let active = try await remote.boardActive()
                 guard token == folder else { return }
@@ -210,6 +278,8 @@ final class MetricsModel: ObservableObject {
                 try Task.checkCancellation()
                 guard token == folder else { return }
                 let response = try await remote.exec(try MonitorScripts.command("events"), input: input)
+                try Task.checkCancellation()
+                guard token == folder else { return }
                 let updated = try await cache.applying(response)
                 try Task.checkCancellation()
                 guard token == folder else { return }
@@ -241,7 +311,11 @@ final class MetricsModel: ObservableObject {
         updatePin()
     }
 
-    func unpin() { pin = nil }
+    func unpin() {
+        guard pin != nil else { return }
+        pin = nil
+        unpinned?()
+    }
 
     private func updatePin() {
         switch pin {
@@ -325,6 +399,7 @@ final class MetricsModel: ObservableObject {
         session = UUID()
         sampling = false
         history = []
+        gpuSamples = 0
         current = nil
         resetIdle()
         delayMS = 0
@@ -332,7 +407,7 @@ final class MetricsModel: ObservableObject {
         endpoint = nil
         boardBusy = false
         boardIssue = nil
-        pin = nil
+        unpin()
         clearTraining()
     }
 

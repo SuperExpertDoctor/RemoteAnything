@@ -130,7 +130,6 @@ struct ResourceView: View {
 
     private func interval(_ latest: ResourceSample) -> some View {
         HStack {
-            if remote.demo { Text("演示").foregroundStyle(.blue) }
             Text(latest.date, style: .time)
                 .foregroundStyle(.secondary)
             Spacer()
@@ -214,7 +213,7 @@ struct ResourceView: View {
                     .frame(width: 4, height: 4)
             }
             .foregroundStyle(selected ? Color.white : idle ? Color.teal : Color.primary)
-            .frame(minWidth: 41, minHeight: 44)
+            .frame(minWidth: 44, minHeight: 44)
             .background(selected ? Color.blue : tint.opacity(0.11), in: RoundedRectangle(cornerRadius: 12))
         }
         .accessibilityLabel("GPU \(item.id) \(idle ? "空闲" : "未空闲")")

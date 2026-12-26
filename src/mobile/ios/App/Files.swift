@@ -158,10 +158,10 @@ struct FilesView: View {
         .sheet(item:$browser.export,onDismiss:{ browser.cleanup() }) { item in
             SavePicker(file:item.file) { browser.export = nil }
         }
-        .onChange(of:workspace.pendingFile,initial:true) { _,url in
+        .onChange(of:session.pendingFile,initial:true) { _,url in
             if workspace.current == session.id, let url {
                 chosen = url
-                workspace.pendingFile = nil
+                session.pendingFile = nil
             }
         }
         .confirmationDialog("上传到 \(session.host.name)？",isPresented:Binding(

@@ -96,7 +96,7 @@ public:
         address.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
         socklen_t size=sizeof(address);
         auto ptr=reinterpret_cast<sockaddr*>(&address);
-        require(listener>=0 && !fcntl(listener,F_SETFL,O_NONBLOCK) && !bind(listener,ptr,size)
+        require(listener>=0 && !fcntl(listener,F_SETFL,O_NONBLOCK) && !::bind(listener,ptr,size)
             && !listen(listener,8) && !getsockname(listener,ptr,&size),"本地端口分配失败");
         service=libssh2_channel_open_session(ssh);
         require(service && !libssh2_channel_request_pty(service,"dumb")

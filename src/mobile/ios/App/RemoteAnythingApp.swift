@@ -42,7 +42,7 @@ struct RootView: View {
                 workspace.issue = "请先连接目标服务器，再选择需要上传的文件。"
                 return
             }
-            workspace.pendingFile = url
+            session.pendingFile = url
             session.pane = .files
         }
         .onChange(of:live.problem) { _,error in

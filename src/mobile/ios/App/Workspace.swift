@@ -20,13 +20,14 @@ enum Pane: Int, CaseIterable, Identifiable {
 
 @MainActor
 final class HostSession: ObservableObject, Identifiable {
-    let host: HostProfile
-    var id: UUID { host.id }
+    nonisolated let host: HostProfile
+    nonisolated var id: UUID { host.id }
     let remote: RemoteClient
     let metrics = MetricsModel()
     let console = ConsoleBuffer()
     let files = FileBrowser()
     @Published var pane = Pane.resources
+    @Published var pendingFile: URL?
     @Published var stale = false
     private var poll: Task<Void, Never>?
     private var generation = UUID()
@@ -84,6 +85,7 @@ final class HostSession: ObservableObject, Identifiable {
         generation = UUID()
         poll?.cancel()
         poll = nil
+        pendingFile = nil
         metrics.reset()
         files.reset()
         console.clear()
@@ -101,7 +103,6 @@ final class Workspace: ObservableObject {
     @Published var showServers = false
     @Published var showNotices = false
     @Published var active = true
-    @Published var pendingFile: URL?
     let live = LiveMonitor()
     var selected: HostSession? { sessions.first { $0.id == current } ?? sessions.first }
     private let key = "profiles.v1"
@@ -146,6 +147,9 @@ final class Workspace: ObservableObject {
         let profile = session.host
         sessions.append(session)
         session.metrics.idleChanged = { [weak self] message in self?.notify(message, host: profile) }
+        session.metrics.unpinned = { [weak self] in
+            if self?.live.active == profile.id { self?.live.end() }
+        }
         session.metrics.pinned = { [weak self] title, value, detail, trend in
             guard let self else { return }
             for other in self.sessions where other.id != profile.id { other.metrics.unpin() }

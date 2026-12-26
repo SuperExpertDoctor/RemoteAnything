@@ -111,7 +111,8 @@ struct Session {
         require(handshake(a)==a.at(2),"主机密钥不一致，已拒绝连接");
         const auto &user=a.at(3), &password=a.at(4), &key=a.at(5);
         int rc=key.empty() ?
-            libssh2_userauth_password_ex(ssh,user.data(),user.size(),password.data(),password.size(),nullptr) :
+            libssh2_userauth_password_ex(ssh,user.data(),static_cast<unsigned int>(user.size()),
+                                         password.data(),static_cast<unsigned int>(password.size()),nullptr) :
             libssh2_userauth_publickey_frommemory(ssh,user.data(),user.size(),nullptr,0,key.data(),key.size(),
                                                 password.empty()?nullptr:password.c_str());
         require(rc==0,"认证失败，请核对用户名、密码或密钥格式");

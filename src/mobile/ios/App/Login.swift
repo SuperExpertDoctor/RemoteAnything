@@ -198,12 +198,12 @@ private struct Login: View {
             try await remote.connect(target, fingerprint: fingerprint, credential: credential)
             if Task.isCancelled { await remote.disconnect(); return }
             target.fingerprint = fingerprint
-            target.saved = false
+            target.saved = workspace.profiles.first(where: { $0.id == target.id })?.saved ?? false
             do {
                 if retain {
                     if auth != .saved { try Keychain.save(credential, for: target) }
                     target.saved = true
-                } else { try Keychain.remove(target.id) }
+                } else { try Keychain.remove(target.id); target.saved = false }
             } catch { workspace.issue = error.localizedDescription }
             workspace.update(target)
             let session = HostSession(host: target, remote: remote)

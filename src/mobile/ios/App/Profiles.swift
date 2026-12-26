@@ -1,5 +1,6 @@
 import Foundation
 import Security
+import LocalAuthentication
 
 struct HostProfile: Codable, Identifiable, Equatable {
     var id = UUID()
@@ -54,9 +55,12 @@ enum Keychain {
         let record = Record(host: target.host, user: target.user, port: target.port,
                             fingerprint: target.fingerprint, secret: secret)
         settings[kSecAttrAccessControl as String] = acl
-        settings[kSecValueData as String] = try JSONEncoder().encode(record)
-        try remove(target.id)
-        guard SecItemAdd(settings as CFDictionary, nil) == errSecSuccess else {
+        let encoded = try JSONEncoder().encode(record)
+        settings[kSecValueData as String] = encoded
+        let update = [kSecValueData as String: encoded]
+        let status = SecItemUpdate(query(target.id) as CFDictionary, update as CFDictionary)
+        if status == errSecSuccess { return }
+        guard status == errSecItemNotFound, SecItemAdd(settings as CFDictionary, nil) == errSecSuccess else {
             throw ClientError("凭据未保存，请检查设备密码及钥匙串容量")
         }
     }
@@ -64,7 +68,9 @@ enum Keychain {
         try await Task.detached(priority: .userInitiated) {
             var settings = query(target.id)
             settings[kSecReturnData as String] = true
-            settings[kSecUseOperationPrompt as String] = "解锁 \(target.endpoint) 的 SSH 凭据"
+            let context = LAContext()
+            settings[kSecUseAuthenticationContext as String] = context
+            context.localizedReason = "解锁 \(target.endpoint) 的 SSH 凭据"
             var item: CFTypeRef?
             guard SecItemCopyMatching(settings as CFDictionary, &item) == errSecSuccess,
                   let data = item as? Data else { throw ClientError("凭据未解锁，请重试或手动输入") }

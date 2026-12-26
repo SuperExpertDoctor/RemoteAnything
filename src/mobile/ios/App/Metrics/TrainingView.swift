@@ -1,6 +1,5 @@
 import SwiftUI
 import Charts
-import SafariServices
 
 private enum TrainingPanel: String, Identifiable {
     case directory, settings
@@ -26,6 +25,7 @@ struct TrainingView: View {
     @State private var limits: [String: Int] = [:]
     @State private var filter = ""
     @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.horizontalSizeClass) private var width
 
     private var sections: [TagSection] {
         let query = filter.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -64,9 +64,14 @@ struct TrainingView: View {
         .background(Color(uiColor: .systemGroupedBackground))
         .navigationTitle("训练看板")
         .toolbar {
-            ToolbarItem(placement: .secondaryAction) {
-                Button("看板设置", systemImage: "slider.horizontal.3") { panel = .settings }
-                    .accessibilityIdentifier("metrics.settings")
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    panel = .settings
+                } label: {
+                    Image(systemName: "slider.horizontal.3")
+                }
+                .accessibilityLabel("看板设置")
+                .accessibilityIdentifier("metrics.settings")
             }
         }
         .accessibilityIdentifier("metrics.training")
@@ -152,8 +157,10 @@ struct TrainingView: View {
                 groupHeader(section)
                 if !folded.contains(section.id) {
                     let count = limits[section.id] ?? 4
-                    let minimum: CGFloat = textSize.isAccessibilitySize ? 600 : 345
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: minimum), spacing: 12)], spacing: 12) {
+                    let columns: [GridItem] = width == .regular && !textSize.isAccessibilitySize
+                        ? [GridItem(.adaptive(minimum: 340), spacing: 12)]
+                        : [GridItem(.flexible())]
+                    LazyVGrid(columns: columns, spacing: 12) {
                         ForEach(Array(section.tags.prefix(count)), id: \.self) { tag in
                             MetricCard(model: model, tag: tag)
                         }
@@ -299,9 +306,6 @@ private struct ChartSettings: View {
                     }
                     Slider(value: $smoothing, in: 0...0.99, step: 0.01)
                         .accessibilityLabel("指数平滑")
-                        .onChange(of: smoothing) { _, value in
-                            if abs(model.smooth - value) > 0.009 { model.smooth = value }
-                        }
                 }
                 Section("读取状态") {
                     if let last = model.lastSync {
@@ -314,6 +318,7 @@ private struct ChartSettings: View {
             }
             .navigationTitle("看板设置").navigationBarTitleDisplayMode(.inline)
             .onAppear { smoothing = model.smooth }
+            .onDisappear { model.smooth = smoothing }
             .toolbar { Button("完成") { dismiss() } }
         }
     }

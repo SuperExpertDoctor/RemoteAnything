@@ -11,7 +11,18 @@ enum MonitorScripts {
         "'" + text.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 
+    // Bundle scripts are immutable for the lifetime of this process.
+    private static let probe = Result { try load("probe") }
+    private static let events = Result { try load("events") }
     static func command(_ name: String) throws -> String {
+        switch name {
+        case "probe": return try probe.get()
+        case "events": return try events.get()
+        default: throw MetricsFailure("未知采样脚本")
+        }
+    }
+
+    private static func load(_ name: String) throws -> String {
         guard let url = Bundle.main.url(forResource: name, withExtension: "py") else {
             throw MetricsFailure("缺少内置脚本 \(name).py")
         }
@@ -19,11 +30,17 @@ enum MonitorScripts {
     }
 
     static func message(_ output: String, prefix: String, maximum: Int) throws -> Data {
-        guard output.utf8.count <= maximum,
-              let row = output.split(whereSeparator: \.isNewline).first(where: { $0.hasPrefix(prefix) }) else {
-            throw MetricsFailure("未收到有效的采样结果，请检查服务器 Python 3 和执行权限。")
+        guard output.utf8.count <= maximum else { throw MetricsFailure("采样结果超过读取上限。") }
+        // Shell startup banners may have many lines. Avoid materializing every line.
+        var rest = output[...]
+        while !rest.isEmpty {
+            let end = rest.firstIndex(where: \.isNewline) ?? rest.endIndex
+            let row = rest[..<end]
+            if row.hasPrefix(prefix) { return Data(row.dropFirst(prefix.count).utf8) }
+            if end == rest.endIndex { break }
+            rest = rest[rest.index(after: end)...]
         }
-        return Data(row.dropFirst(prefix.count).utf8)
+        throw MetricsFailure("未收到有效的采样结果，请检查服务器 Python 3 和执行权限。")
     }
 }
 
@@ -202,6 +219,22 @@ private struct EventCursor: Codable {
     let next: String?
 }
 
+private enum EventReply: Decodable {
+    case failure(String)
+    case page(EventBatch)
+
+    private enum Keys: String, CodingKey { case error }
+
+    init(from decoder: Decoder) throws {
+        let header = try decoder.container(keyedBy: Keys.self)
+        if let error = try header.decodeIfPresent(String.self, forKey: .error) {
+            self = .failure(error)
+        } else {
+            self = .page(try EventBatch(from: decoder))
+        }
+    }
+}
+
 private struct EventBatch: Decodable {
     let points: [String: [String: [EventRow]]]
     let resets: [String]
@@ -236,10 +269,11 @@ struct TrainingCache {
     }
 
     func applying(_ output: String) async throws -> TrainingCache {
-        struct Diagnostic: Decodable { let error: String? }
         let row = try MonitorScripts.message(output, prefix: "RA_EVENTS ", maximum: 8 * 1024 * 1024 + 256)
-        let decoder = JSONDecoder()
-        if let reason = try decoder.decode(Diagnostic.self, from: row).error {
+        let batch: EventBatch
+        switch try JSONDecoder().decode(EventReply.self, from: row) {
+        case .page(let result): batch = result
+        case .failure(let reason):
             switch reason {
             case "missing": throw MetricsFailure("日志路径不存在。")
             case "permission": throw MetricsFailure("无权读取日志。")
@@ -247,7 +281,6 @@ struct TrainingCache {
             default: throw MetricsFailure("读取失败，请确认日志路径和服务器权限。")
             }
         }
-        let batch = try decoder.decode(EventBatch.self, from: row)
         try Task.checkCancellation()
 
         let resets = Set(batch.resets)
