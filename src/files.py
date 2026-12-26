@@ -129,6 +129,11 @@ class Pane(QFrame):
         box.addWidget(self.address)
         self.tree = QTreeWidget()
         self.tree.setRootIsDecorated(False)
+        self.tree.setUniformRowHeights(True)
+        self.chunk = QTimer(self)
+        self.chunk.setSingleShot(True)
+        self.chunk.timeout.connect(self.render_more)
+        self.pending_rows = []
         self.tree.setAlternatingRowColors(True)
         self.tree.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.tree.setHeaderLabels([tr("名称"), tr("大小"), tr("修改时间")])
@@ -153,6 +158,8 @@ class Pane(QFrame):
 
     def stop(self):
         self.timer.stop()
+        self.chunk.stop()
+        self.pending_rows = []
         if self.remote:
             self.folders.stop()
         self.dead.set()
@@ -220,6 +227,9 @@ class Pane(QFrame):
             self.address.setText(path)
             path = remote_path(path, self.path)
         self.seq += 1
+        self.chunk.stop()
+        self.pending_rows = []
+        self.timer.setInterval(90)
         self.tree.clear()
         self.tree.setEnabled(False)
         self.loading.emit()
@@ -227,6 +237,8 @@ class Pane(QFrame):
         self.jobs.put((self.seq, path, newdir))
 
     def poll(self):
+        if self.listing.empty() and self.tree.isEnabled():
+            self.timer.setInterval(400 if self.isVisible() else 1200)
         while not self.listing.empty():
             seq, result, error = self.listing.get()
             if seq != self.seq:
@@ -251,37 +263,49 @@ class Pane(QFrame):
                 self.address.end(False)
             self.tree.setEnabled(True)
             self.tree.clear()
-            folder = icon("folder", BLUE)
-            file = icon("log", GRAY)
-            for name, mode, size, mtime in items:
-                isdir = stat.S_ISDIR(mode or 0)
-                link = stat.S_ISLNK(mode or 0)
-                if self.folders_only and not (isdir or link):
-                    continue
-                if name in (".", "..") or "/" in name:
-                    continue
-                try:
-                    date = (
-                        time.strftime("%y-%m-%d %H:%M", time.localtime(mtime))
-                        if mtime
-                        else "—"
-                    )
-                except (OSError, OverflowError, ValueError):
-                    date = "—"
-                item = QTreeWidgetItem(
-                    [
-                        name,
-                        tr("链接") if link else "—" if isdir else fmt_size(size),
-                        date,
-                    ]
-                )
-                item.setIcon(0, folder if isdir else file)
-                item.setData(0, Qt.UserRole, isdir or link)
-                if not self.folders_only:
-                    item.setToolTip(0, name)
-                self.tree.addTopLevelItem(item)
-            self.summary()
+            self.pending_rows = items
+            self.offset = 0
+            self.render_more()
             self.directoryChanged.emit(self.path)
+
+    def render_more(self):
+        folder, file = icon("folder", BLUE), icon("log", GRAY)
+        start = self.offset
+        chunk = self.pending_rows[start : start + 240]
+        self.offset += len(chunk)
+        batch = []
+        for name, mode, size, mtime in chunk:
+            isdir = stat.S_ISDIR(mode or 0)
+            link = stat.S_ISLNK(mode or 0)
+            if self.folders_only and not (isdir or link):
+                continue
+            if name in (".", "..") or "/" in name:
+                continue
+            try:
+                date = (
+                    time.strftime("%y-%m-%d %H:%M", time.localtime(mtime))
+                    if mtime
+                    else "—"
+                )
+            except (OSError, OverflowError, ValueError):
+                date = "—"
+            item = QTreeWidgetItem(
+                [
+                    name,
+                    tr("链接") if link else "—" if isdir else fmt_size(size),
+                    date,
+                ]
+            )
+            item.setIcon(0, folder if isdir else file)
+            item.setData(0, Qt.UserRole, isdir or link)
+            item.setData(1, Qt.UserRole, None if isdir or link else size)
+            batch.append(item)
+        self.tree.addTopLevelItems(batch)
+        self.summary()
+        if self.offset < len(self.pending_rows):
+            self.chunk.start(5 if self.isVisible() else 100)
+        else:
+            self.pending_rows = []
 
     def summary(self):
         self.status.setText(
@@ -342,7 +366,7 @@ class Transfer(QFrame):
         split.setChildrenCollapsible(False)
         split.setHandleWidth(8)
         mid = QWidget()
-        mid.setFixedWidth(48)
+        mid.setFixedWidth(66)
         col = layout(mid, True, gap=14)
         col.addStretch()
         self.send = button(
@@ -351,17 +375,17 @@ class Transfer(QFrame):
         self.receive = button(
             col, "", lambda: self.choose(False), "icon", "left", tr("下载到本地"), BLUE
         )
-        for arrow in (self.send, self.receive):
-            arrow.setAccessibleName(arrow.toolTip())
+        for arrow, text in ((self.send, tr("上传")), (self.receive, tr("下载"))):
+            arrow.setText(text)
             arrow.setCheckable(True)
-            arrow.setFixedSize(46, 42)
+            arrow.setFixedSize(66, 52)
             arrow.setStyleSheet(
-                "QPushButton:checked {background:#3759DB;border-color:#3759DB;}"
+                "QPushButton{padding:2px;border:1px solid #BCCBE6;border-radius:10px;font-weight:600;} QPushButton:checked {background:#3759DB;color:white;border-color:#3759DB;}"
             )
         col.addStretch()
         for pane in (self.local, mid, self.remote):
             split.addWidget(pane)
-        split.setSizes([500, 48, 500])
+        split.setSizes([500, 66, 500])
         box.addWidget(split, 1)
         bottom = frame(box, "card", True, 14, 8)
         row = frame(bottom)
@@ -386,23 +410,47 @@ class Transfer(QFrame):
         self.timer.start(120)
 
     def choose(self, upload):
-        self.upload = upload
+        if self.busy:
+            return
+        self.upload = None if self.upload is upload else upload
         self.failed = False
+        self.stats = None
+        self.progress.setValue(0)
+        self.current.setText(tr("等待传输"))
+        self.status.setText("")
         self.direction.setText(
-            tr("本地电脑  →  远端服务器") if upload else tr("远端服务器  →  本地电脑")
+            tr("选择文件和传输方向")
+            if self.upload is None
+            else tr("本地电脑  →  远端服务器")
+            if self.upload
+            else tr("远端服务器  →  本地电脑")
         )
         for arrow, selected, glyph in [
-            (self.send, upload, "right"),
-            (self.receive, not upload, "left"),
+            (self.send, self.upload is True, "right"),
+            (self.receive, self.upload is False, "left"),
         ]:
             arrow.setChecked(selected)
-            arrow.setIcon(icon(glyph, "white" if selected else BLUE, 21))
+            arrow.setIcon(icon(glyph, "white" if selected else BLUE, 19))
         self.controls()
 
     def controls(self, *args):
         for item in (self.send, self.receive, self.local, self.remote):
             item.setEnabled(not self.busy)
         src = self.local if self.upload else self.remote
+        if (
+            not self.busy
+            and not self.failed
+            and not self.stats
+            and self.upload is not None
+        ):
+            files = src.tree.selectedItems()
+            sizes = [item.data(1, Qt.UserRole) for item in files]
+            self.status.setText(
+                tr("已选 {0} 项  ·  {1}").format(
+                    len(files),
+                    tr("开始后统计目录大小") if None in sizes else fmt_size(sum(sizes)),
+                )
+            )
         self.start_btn.setEnabled(
             not self.busy
             and self.upload is not None
@@ -439,6 +487,7 @@ class Transfer(QFrame):
         self.current.setText(tr("正在准备 {0} 项").format(len(names)))
         self.status.setText(tr("正在计算文件大小…"))
         self.progress.setValue(0)
+        self.timer.setInterval(120)
         background(self.transfer, self.upload, src.path, dst.path, names)
 
     def resolve(self, *info):
@@ -547,6 +596,8 @@ class Transfer(QFrame):
         )
 
     def poll(self):
+        if not self.busy:
+            self.timer.setInterval(800)
         while not self.messages.empty() and not self.abort.is_set():
             kind, value, reply = self.messages.get_nowait()
             if kind == "stats":

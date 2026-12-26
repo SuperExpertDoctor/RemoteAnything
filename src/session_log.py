@@ -4,6 +4,7 @@ import hashlib
 import json
 import re
 import threading
+import time
 from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
@@ -64,6 +65,8 @@ class History:
         if not valid_limit(kib):
             raise ValueError("会话日志容量超出可选范围。")
         self._lock = threading.Lock()
+        self._disk = threading.Lock()
+        self.reserve = False
         self._limit = kib * KIB
         self._view = deque(maxlen=MAX_RECORDS)
         self._data = bytearray()
@@ -103,14 +106,35 @@ class History:
         self._written = len(self._data)
 
     def flush(self):
-        with self._lock:
-            if self._written != len(self._data):
-                self._write()
+        # Snapshot only dirty bytes. Never hold the producer lock over disk I/O.
+        if self.path is None:
+            return
+        with self._disk:
+            with self._lock:
+                start, end = self._written, len(self._data)
+                if start == end:
+                    return
+                data = bytes(self._data[start:])
+                dropped = self._dropped
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            if self.path.is_symlink() or (
+                self.path.exists() and self.path.stat().st_nlink > 1
+            ):
+                raise OSError("Unsafe log destination")
+            if start and (not self.path.exists() or self.path.stat().st_size != start):
+                with self._lock:
+                    data = bytes(self._data)
+                    start, end, dropped = 0, len(data), self._dropped
+            with self.path.open("ab" if start else "wb") as f:
+                f.write(data)
+            with self._lock:
+                if dropped == self._dropped:
+                    self._written = end
 
     def resize(self, kib):
         if not valid_limit(kib):
             raise ValueError("会话日志容量超出可选范围。")
-        with self._lock:
+        with self._disk, self._lock:
             self._limit = kib * KIB
             self._trim()
             self._generation += 1
@@ -120,7 +144,11 @@ class History:
         excess = len(self._data) - self._limit
         if excess <= 0:
             return
-        cut = self._data.index(b"\n", excess - 1) + 1
+        # Amortize rollovers, keeping at least the newest complete record.
+        if self.reserve:
+            last = self._data.rfind(b"\n", 0, -1) + 1
+            excess = min(last, excess + self._limit // 8)
+        cut = self._data.index(b"\n", max(0, excess - 1)) + 1
         self._dropped += self._data.count(b"\n", 0, cut)
         del self._data[:cut]
         self._written = 0
@@ -130,7 +158,7 @@ class History:
                 self._view_size -= len(self._view.popleft()) + 1
 
     def clear(self):
-        with self._lock:
+        with self._disk, self._lock:
             self._data.clear()
             self._view.clear()
             self._view_size = 0
@@ -190,6 +218,11 @@ class Journals:
         self.enabled = system.path is not None
         self.lock = threading.RLock()
         self.errors = {}
+        system.reserve = True
+        self.retry = {}
+        self.writer = None
+        self.retain = set()
+        self.discarded = 0
 
     def limit_path(self, key):
         return (
@@ -210,28 +243,90 @@ class Journals:
                 except OSError as exc:
                     self.errors[key] = str(exc)
                     self.items[key] = History(limit)
+            self.items[key].reserve = True
             return self.items[key]
 
     def append(self, key, text):
         with self.lock:
             self.history(key).append(text)
 
-    def flush(self, retain):
+    def schedule(self, retain):
         with self.lock:
-            for key, item in list(self.items.items()):
-                if item.path is None:
-                    continue
-                try:
-                    item.flush()
+            self.retain = set(retain)
+            if self.writer and self.writer.is_alive():
+                return
+            if not any(
+                k != "session"
+                and k not in retain
+                or h.path
+                and h._written != len(h._data)
+                for k, h in self.items.items()
+            ):
+                return
+            self.writer = threading.Thread(
+                target=self._batch, args=(False,), daemon=True
+            )
+            self.writer.start()
+
+    def wait(self):
+        worker = self.writer
+        if worker:
+            worker.join()
+
+    def flush(self, retain):
+        self.wait()
+        self.retain = set(retain)
+        self._batch(True)
+
+    def _batch(self, force):
+        with self.lock:
+            pending = list(self.items.items())
+        now = time.monotonic()
+        for key, item in pending:
+            if not force and self.retry.get(key, (0, 0))[0] > now:
+                continue
+            try:
+                item.flush()
+            except OSError as exc:
+                with self.lock:
+                    attempts = self.retry.get(key, (0, 0))[1] + 1
+                    self.errors[key] = str(exc)[:256]
+                    self.retry[key] = (now + min(60, 2 ** min(6, attempts)), attempts)
+                continue
+            with self.lock:
+                if item.path is not None:
                     self.errors.pop(key, None)
-                    if key != "session" and key not in retain:
-                        del self.items[key]
-                except OSError as exc:
-                    self.errors[key] = str(exc)
+                    self.retry.pop(key, None)
+                if (
+                    key != "session"
+                    and key not in self.retain
+                    and (item.path is None or item._written == len(item._data))
+                ):
+                    self._forget(key)
+
+        # Bound the backlog for inactive failed destinations, even during a
+        # persistent outage. Active histories are separately capped per login.
+        with self.lock:
+            failed = [k for k in self.retry if k not in self.retain and k != "session"]
+            used = 0
+            for i, key in enumerate(reversed(failed)):
+                size = len(self.items[key]._data)
+                if i >= 16 or used + size > 8 * 1024 * KIB or self.retry[key][1] >= 5:
+                    self.discarded += 1
+                    self._forget(key)
+                else:
+                    used += size
+
+    def _forget(self, key):
+        self.items.pop(key, None)
+        self.errors.pop(key, None)
+        self.retry.pop(key, None)
 
     def clear_all(self):
         """Clear pending writes and owned logs together. Keep capacity settings."""
+        self.wait()
         with self.lock:
+            self.retry.clear()
             if (
                 self.enabled
                 and self.folder.resolve()

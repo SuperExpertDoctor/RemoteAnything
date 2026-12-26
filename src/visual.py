@@ -3,6 +3,8 @@
 from i18n import tr
 
 import time
+from bisect import bisect_left
+from functools import lru_cache
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import (
@@ -87,7 +89,7 @@ QScrollBar:vertical {width:9px;background:transparent;margin:0;}
 QScrollBar::handle:vertical {background:#CDD6E5;border-radius:4px;min-height:36px;}
 QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical {height:0;}
 QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical {background:transparent;}
-QToolTip {color:white;background:#182743;padding:6px;border:none;}
+
 QMenuBar {background:white; padding:0;border-bottom:1px solid #DFE5EF;}
 QMenuBar::item {padding:8px 13px;border-radius:4px;}
 QMenuBar::item:selected {background:#EDF2FF;}
@@ -143,6 +145,7 @@ PATHS = {
 }
 
 
+@lru_cache(maxsize=256)
 def icon(name, color=GRAY, size=18):
     color = tone(color)
     fill = color if name == "dot" else "none"
@@ -180,7 +183,7 @@ def label(box, text, size=13, color=INK, weight=400, stretch=0, wrap=False):
     w.setStyleSheet(f"font-size:{size}px;color:{tone(color)};font-weight:{weight}")
     if stretch:
         w.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        w.setToolTip(text)
+        w.setAccessibleName(text)
     box.addWidget(w, stretch)
     return w
 
@@ -201,7 +204,7 @@ def button(box, text, callback, kind="", glyph=None, tip="", color=None):
         b.setIcon(icon(glyph, ink))
         b.setIconSize(QSize(19, 19) if kind in ("nav", "selected") else QSize(16, 16))
     if tip:
-        b.setToolTip(tip)
+        b.setAccessibleName(tip)
     b.clicked.connect(lambda checked=False: callback())
     box.addWidget(b)
     return b
@@ -239,6 +242,19 @@ def clear(box):
             clear(item.layout())
 
 
+def envelope(points, pixels):
+    if len(points) <= pixels * 2:
+        return points
+    stride = max(2, len(points) // pixels)
+    result = [points[0]]
+    for start in range(1, len(points) - 1, stride):
+        section = points[start : min(start + stride, len(points) - 1)]
+        lo, hi = min(section, key=lambda v: v[1]), max(section, key=lambda v: v[1])
+        result.extend(sorted([lo, hi]) if lo != hi else [lo])
+    result.append(points[-1])
+    return result
+
+
 class Plot(QWidget):
     def __init__(self, color, scalar=False):
         super().__init__()
@@ -248,6 +264,8 @@ class Plot(QWidget):
         self.setMinimumHeight(118 if not scalar else 108)
         self.setMouseTracking(True)
         self.data = []
+        self._paths = {}
+        self._series_key = None
         self.pointer = None
         self.unit = ""
         self.low = 0
@@ -257,9 +275,22 @@ class Plot(QWidget):
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
 
     def series(self, samples, column, gap, seconds, top, unit, end=None):
+        now = time.time() if end is None else end
+        signature = (
+            samples[-1] if len(samples) else None,
+            len(samples),
+            seconds,
+            gap,
+            top,
+            unit,
+            column,
+        )
+        if self._series_key == signature and 0 <= now - self.end < min(gap, 4):
+            return
+        self._series_key = signature
         self.unit = unit
         self.high = max(1, top)
-        self.end = time.time() if end is None else end
+        self.end = now
         self.start = self.end - seconds
         valid = [p for p in samples if self.start <= p[0] <= self.end]
         self.data = segment(valid, column, gap)
@@ -290,12 +321,12 @@ class Plot(QWidget):
     def paintEvent(self, event):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        f = QFont("Segoe UI")
+        f = QFont(self.font())
         f.setPixelSize(11)
         p.setFont(f)
         left = 57 if self.scalar else 46 if self.unit.endswith("/s") else 36
         right = max(left + 10, self.width() - 6)
-        top, bottom = 10, self.height() - 24
+        top, bottom = 18, self.height() - 24
 
         def xy(x, y):
             return QPointF(
@@ -343,6 +374,7 @@ class Plot(QWidget):
         if self.traces == []:
             p.setPen(QColor(tone(GRAY)))
             p.drawText(self.rect(), Qt.AlignCenter, tr("暂无监视数据"))
+        paths = {}
         for tag, ink, group in groups:
             color = QColor(tone(ink))
             grad = QLinearGradient(0, top, 0, bottom)
@@ -351,13 +383,19 @@ class Plot(QWidget):
             grad.setColorAt(0, soft)
             soft.setAlpha(2)
             grad.setColorAt(1, soft)
-            path = QPainterPath(xy(*group[0]))
-            if self.scalar:
-                for point in group[1:]:
-                    path.lineTo(xy(*point))
+            key = (id(group), right, bottom, self.start, self.end, self.low, self.high)
+            cached = self._paths.get(key)
+            if cached and cached[0] is group:
+                path = cached[1]
             else:
-                for a, b, c in cubics(group):
-                    path.cubicTo(xy(*a), xy(*b), xy(*c))
+                path = QPainterPath(xy(*group[0]))
+                if self.scalar:
+                    for point in group[1:]:
+                        path.lineTo(xy(*point))
+                else:
+                    for a, b, c in cubics(envelope(group, max(80, int(right - left)))):
+                        path.cubicTo(xy(*a), xy(*b), xy(*c))
+            paths[key] = group, path
             fill = QPainterPath(path)
             fill.lineTo(xy(group[-1][0], self.low))
             fill.lineTo(xy(group[0][0], self.low))
@@ -373,12 +411,19 @@ class Plot(QWidget):
                     p.drawEllipse(xy(*point), 2, 2)
             p.drawEllipse(xy(*group[-1]), 3.4, 3.4)
             if self.pointer is not None:
-                near = min(group, key=lambda pt: abs(xy(*pt).x() - self.pointer))
+                target = self.start + (self.pointer - left) * (
+                    self.end - self.start
+                ) / (right - left)
+                i = bisect_left(group, target, key=lambda pt: pt[0])
+                near = min(
+                    group[max(0, i - 1) : i + 1], key=lambda pt: abs(pt[0] - target)
+                )
                 dist = abs(xy(*near).x() - self.pointer)
                 if tag:
                     dist += abs(xy(*near).y() - self.pointer_y)
                 if closest is None or dist < closest[0]:
                     closest = (dist, near, color, tag)
+        self._paths = paths
         if closest:
             x, y = closest[1]
             color, tag = closest[2:]
@@ -394,15 +439,12 @@ class Plot(QWidget):
                 + (f"{y:.6g}" if self.scalar else f"{y:.2f}")
                 + self.unit
             )
-            width = p.fontMetrics().horizontalAdvance(caption) + 20
-            rect = QRectF(
-                max(0, min(right - width, pt.x() - width / 2)), top + 2, width, 23
+            p.setPen(color)
+            p.drawText(
+                QRectF(1, 0, self.width() - 4, 15),
+                Qt.AlignRight | Qt.AlignVCenter,
+                caption,
             )
-            p.setPen(Qt.NoPen)
-            p.setBrush(QColor(INK))
-            p.drawRoundedRect(rect, 5, 5)
-            p.setPen(Qt.white)
-            p.drawText(rect, Qt.AlignCenter, caption)
         p.end()
 
 

@@ -43,7 +43,7 @@ class Branch(QCheckBox):
         self.setObjectName("branch")
         self.setCursor(Qt.PointingHandCursor)
         self.setAccessibleName(title)
-        self.setToolTip(nodes[0].server.display if depth == 3 else title)
+        self.setAccessibleDescription(nodes[0].server.display if depth == 3 else title)
         self.clicked.connect(lambda checked: tree.manager.choose(self.nodes, checked))
         self.show()
 
@@ -120,7 +120,7 @@ class ServerMap(QWidget):
             n = branch.nodes[0]
             text += "    " + tr(n.state)
             branch.setIcon(icon("dot", state_color(n), 14))
-            branch.setToolTip(n.server.display + "  ·  " + tr(n.state))
+            branch.setAccessibleDescription(n.server.display + "  ·  " + tr(n.state))
         elif branch.depth == 0:
             branch.setIcon(icon("server", BLUE, 17))
         width = branch.width() - (64 if branch.depth in (0, 3) else 40)
@@ -237,7 +237,7 @@ class ConnectionSwitch(QAbstractButton):
             max(110, self.fontMetrics().horizontalAdvance(self.text()) + 64)
         )
         self.setAccessibleName(action + " " + n.server.display)
-        self.setToolTip(
+        self.setAccessibleDescription(
             tr("{0} · 点击{1}").format(n.server.display, action)
             + ("\n" + n.error if n.error else "")
         )
@@ -287,7 +287,7 @@ class Login(QWidget):
         label(side, tr("我的服务器"), 19, INK, 700)
         label(
             side,
-            tr("点击名称改名，点击地址填入配置或进入工作区。"),
+            tr("点击地址填入配置或进入工作区，在服务器管理中编辑连接。"),
             13,
             GRAY,
             wrap=True,
@@ -357,22 +357,13 @@ class Login(QWidget):
                 text = f"IP：{s.host}   User：{s.user}   Port：{s.ssh}"
                 item = QTreeWidgetItem(self.listing, [text, ""])
                 item.setData(0, Qt.UserRole, n)
-                item.setToolTip(
-                    0,
-                    text + "   ·   " + s.name + ("" if n.archived else tr("（临时）")),
-                )
+                item.setData(0, Qt.AccessibleDescriptionRole, text + " · " + s.name)
                 row = QWidget()
                 row.setObjectName("endpointRow")
                 strip = layout(row, pad=(6, 4, 2, 5), gap=4)
                 box = frame(strip, vertical=True, gap=0, stretch=1)
-                key = button(
-                    box,
-                    s.name.replace("&", "&&"),
-                    lambda n=n: w.rename_server(n),
-                    "rename",
-                    "edit",
-                    s.name + tr(" · 点击重命名"),
-                )
+                key = label(box, s.name, 14, INK, 650, 1)
+                key.setProperty("verbatim", True)
                 key.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
                 details = button(
                     box,
@@ -387,7 +378,6 @@ class Login(QWidget):
                 details.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
                 self.switches[n] = ConnectionSwitch(w, n)
                 strip.addWidget(self.switches[n])
-                menu_button(w, strip, n)
                 self.listing.setItemWidget(item, 0, row)
                 self.items[n] = item
             self.listing.verticalScrollBar().setValue(y)
@@ -438,7 +428,7 @@ class SessionAction(QPushButton):
         self.setChecked(connected)
         self.setText(tr("断开") if connected else tr("连接"))
         self.setEnabled(node.state not in ("连接中", "断开中"))
-        self.setToolTip(
+        self.setAccessibleDescription(
             tr("停止重连")
             if node.retry_at
             else tr("断开 SSH 连接")
@@ -489,7 +479,7 @@ class Manager(QWidget):
         row = frame(bottom)
         label(row, tr("连接明细"), 16, INK, 650)
         self.selection = label(row, "", 13, BLUE, 550, 1)
-        label(row, tr("双击 IP 进入工作区"), 12, GRAY)
+        label(row, tr("双击 IP 进入工作区，右键管理服务器"), 12, GRAY)
         self.table = QTreeWidget()
         self.table.setRootIsDecorated(False)
         self.table.setUniformRowHeights(True)
@@ -513,6 +503,8 @@ class Manager(QWidget):
             if width:
                 self.table.setColumnWidth(col, width)
         head.setMinimumSectionSize(75)
+        self.table.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.table.customContextMenuRequested.connect(self.manage_at)
         self.table.itemChanged.connect(self.change_row)
         self.table.itemClicked.connect(
             lambda item, col: (
@@ -563,6 +555,15 @@ class Manager(QWidget):
             tr("已选 {0} / {1} 个端口").format(size, len(self.order))
         )
 
+    def manage_at(self, pos):
+        row = self.table.itemAt(pos)
+        if row:
+            self.w.server_menu(
+                row.data(0, Qt.UserRole),
+                self.table,
+                self.table.viewport().mapToGlobal(pos),
+            )
+
     def build_table(self):
         self.rows.clear()
         self.table.clear()
@@ -580,8 +581,8 @@ class Manager(QWidget):
             )
             item.setData(0, Qt.UserRole, n)
             for col in (0, 1):
-                item.setToolTip(col, s.display)
-            item.setToolTip(4, s.name + tr(" · 点击重命名"))
+                item.setData(col, Qt.AccessibleDescriptionRole, s.display)
+            item.setData(4, Qt.AccessibleDescriptionRole, s.name + tr(" · 点击重命名"))
             item.setIcon(4, icon("edit", GRAY, 14))
             tools = QWidget()
             box = layout(tools, pad=(3, 1, 3, 1), gap=6)

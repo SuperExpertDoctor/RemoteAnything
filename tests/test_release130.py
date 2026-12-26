@@ -172,7 +172,7 @@ class Features(unittest.TestCase):
         self.assertIsNone(w.notice.panel)
         self.assertEqual(len(w.notice.buttons), 3)
         for button in w.notice.buttons:
-            self.assertIn("2", button.toolTip())
+            self.assertIn("2", button.accessibleName())
         next(b for b in w.notice.buttons if b.isVisible()).click()
         self.app.processEvents()
         panel = w.notice.panel
@@ -237,7 +237,7 @@ class Features(unittest.TestCase):
         self.assertEqual(inbox.entries[-1].name, "2")
         change_language(self.w, "en")
         self.assertIsNone(inbox.panel)
-        self.assertIn("100 unread", inbox.buttons[0].toolTip())
+        self.assertIn("100 unread", inbox.buttons[0].accessibleName())
         inbox.open()
         self.assertIn("Status: Connected", inbox.panel.listing.item(0).text())
         change_language(self.w, "zh")

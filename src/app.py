@@ -40,7 +40,6 @@ from dashboard import (
 from desktop import Tray, data_root, connection_icon
 from instance import Instance
 from dialogs import BoardEditor, PasteKeyDialog, ServerEditor
-from files import Transfer
 from tasks.task_panel import task_panel, port_dialog
 from tasks.process_history import ProcessHistory
 from fleet import Connection, load_profiles, save_profiles
@@ -158,7 +157,10 @@ class Window(QMainWindow):
         self.tray = None
         self.setWindowTitle(tr("RemoteAnything  ·  SSH 工作区"))
         self.normal_icon = QIcon(str(Path(__file__).with_name("app.ico")))
-        self.online_icon = connection_icon(self.normal_icon)
+        self.corner = self.preferences.value("ui/corner", "br")
+        if self.corner not in ("tl", "tr", "bl", "br"):
+            self.corner = "br"
+        self.online_icon = connection_icon(self.normal_icon, self.corner)
         self.has_online = False
         self.policy = RetryPolicy.load(self.preferences)
         from integration import Editors
@@ -166,6 +168,9 @@ class Window(QMainWindow):
         self.editors = Editors(self)
         from preview import Previews
 
+        from gitgraph.watch import Watches
+
+        self.watches = Watches(self)
         self.previews = Previews(self, None if data == DATA else data / "preview")
         self.setWindowIcon(self.normal_icon)
         screen = QApplication.primaryScreen().availableGeometry()
@@ -184,7 +189,7 @@ class Window(QMainWindow):
         except OSError:
             mode = "云白"
         self.theme = mode
-        theme(mode)
+        theme(mode, self.preferences)
         self.file = data / "servers.json"
         self.vault = Vault(data / "credentials")
         self.hosts = data / "known_hosts"
@@ -242,7 +247,7 @@ class Window(QMainWindow):
         self.timer.start(120)
         self.clock = QTimer(self)
         self.clock.timeout.connect(self.tick)
-        self.clock.timeout.connect(self.flush_logs)
+        self.clock.timeout.connect(lambda: self.flush_logs(defer=True))
         self.clock.start(1000)
 
     def shell(self):
@@ -369,6 +374,7 @@ class Window(QMainWindow):
         self.activate(next(iter(ready)))
 
     def release_tools(self, n):
+        self.watches.disconnect(n)
         for tool in n.tools.values():
             tool.stop()
             self.workspaces.removeWidget(tool)
@@ -384,9 +390,10 @@ class Window(QMainWindow):
         if self.page == 4:
             self.hint.setText(tr("切换标签页后，终端和传输任务继续运行。"))
         if self.page == 9:
-            badge(self.top, "只读", 2)
-            badge(self.top, n.state, 1 if n.active else 0)
-            label(self.top, f"{n.server.user}@{n.server.host}:{n.server.ssh}", 13, GRAY, stretch=1).setAlignment(Qt.AlignRight|Qt.AlignVCenter)
+            if not self.filter:
+                badge(self.top, tr(n.state), 1 if n.active else 0)
+            badge(self.top, tr("只读"), 2)
+            self.top.addStretch()
         else:
             label(self.overview, n.server.name, 15, INK, 650)
             badge(self.overview, n.state, 1 if n.active else 0)
@@ -413,15 +420,21 @@ class Window(QMainWindow):
 
                     tool = GitGraph(self, n)
                 else:
+                    from files import Transfer
+
                     tool = Transfer(n.conn.transport)
                 section = tr(PAGES[self.page][0]) if self.page != 4 else tr("文件传输")
                 if self.page in (3, 4):
-                    self.previews.attach(tool.pane if self.page == 3 else tool.remote, n)
+                    self.previews.attach(
+                        tool.pane if self.page == 3 else tool.remote, n
+                    )
                     tool.report = lambda text: self.log(section, text, n)
                 self.log(section, tr("打开工作区"), n)
                 self.workspaces.addWidget(tool)
                 n.tools[self.page] = tool
             self.workspaces.setCurrentWidget(n.tools[self.page])
+            if self.page == 9:
+                n.tools[9].controls.attach(self.top)
         else:
             card = frame(self.stack, "card", True, 28, 12)
             label(card, n.error or tr("请先连接服务器"), 16, INK, 600, wrap=True)
@@ -470,10 +483,10 @@ class Window(QMainWindow):
         msg = f"{time.strftime('%Y-%m-%d %H:%M:%S')}   [{name}]  {text}"
         self.journals.append(self.log_key(node) if node else "session", msg)
 
-    def flush_logs(self):
+    def flush_logs(self, defer=False):
         keep = {self.log_key(n) for n in self.nodes if n.conn or n.retry_at}
         keep.update(view.key for view in self.log_views)
-        self.journals.flush(keep)
+        (self.journals.schedule if defer else self.journals.flush)(keep)
 
     def show_logs(self, n=None):
         target = n or self.filter
@@ -523,15 +536,36 @@ class Window(QMainWindow):
             QTimer.singleShot(0, self, self.apply_overlay)
 
     def apply_overlay(self):
-        if self.isVisible() and not self.closing and overlay(self, self.has_online):
+        if not self.isVisible() or self.closing:
+            return
+        if self.corner != "br":
+            overlay(self, False)
+            if self.has_online:
+                from native_icon import window_icons
+
+                window_icons(self, self.online_icon)
+            else:
+                set_native_icon(self)
+            return
+        if overlay(self, self.has_online):
             # Explorer draws the separate badge over the unmarked executable icon.
             set_native_icon(self)
 
-    def update_connection_icon(self):
+    def change_corner(self, corner):
+        self.corner = corner
+        self.preferences.setValue("ui/corner", corner)
+        self.online_icon = connection_icon(self.normal_icon, corner)
+        self.update_connection_icon(force=True)
+
+    def update_connection_icon(self, force=False):
         online = any(n.active for n in self.nodes)
-        if online == self.has_online:
+        if online == self.has_online and not force:
             return
         self.has_online = online
+        from native_icon import free_icons
+
+        if not online or self.corner == "br":
+            free_icons(self)
         image = self.online_icon if online else self.normal_icon
         self.setWindowIcon(image)
         self.brand_icon.setPixmap(image.pixmap(22, 22))
@@ -577,19 +611,43 @@ class Window(QMainWindow):
         y = scroll.value() if keep else self.scrolls.get(self.page, 0)
         self.views = {}
         self.top.parentWidget().setFixedHeight(62 if self.page == 9 else 80)
-        self.overview.parentWidget().setVisible(self.page != 9)
-        for box in (self.nav, self.top, self.overview, self.stack):
+        self.overview.parentWidget().setVisible(
+            self.page != 9 and (not self.filter or self.page in (3, 4))
+        )
+        for box in (self.top, self.overview, self.stack):
             clear(box)
-        for i, (caption, glyph) in PAGES.items():
-            button(
-                self.nav,
-                "   " + tr(caption),
-                lambda i=i: self.view(i),
-                "selected" if self.page == i else "nav",
-                glyph,
-            )
+        from i18n import language
+
+        nav_key = (language(), self.theme)
+        if getattr(self, "nav_key", None) != nav_key:
+            self.nav_key = nav_key
+            clear(self.nav)
+            self.navigation = {
+                i: button(
+                    self.nav,
+                    "   " + tr(caption),
+                    lambda i=i: self.view(i),
+                    "nav",
+                    glyph,
+                )
+                for i, (caption, glyph) in PAGES.items()
+            }
+        for i, b in self.navigation.items():
+            kind = "selected" if self.page == i else "nav"
+            if b.objectName() != kind:
+                b.setObjectName(kind)
+                b.setIcon(icon(PAGES[i][1], BLUE if i == self.page else GRAY))
+                b.style().unpolish(b)
+                b.style().polish(b)
         title = tr("存档中心") if self.page == 5 else tr(PAGES[self.page][0])
         label(self.top, title, 23, INK, 700)
+        if self.filter and self.page in (0, 1, 2, 6, 7, 9):
+            n = self.filter
+            badge(self.top, tr(n.state), 1 if n.active else 3 if n.error else 0)
+            if self.page in (0, 2, 6):
+                from inspector import available_text
+
+                self.gpu_count = label(self.top, available_text(n), 14, BLUE, 600)
         if self.page != 9 or not self.visible():
             self.top.addStretch()
         nodes = self.visible()
@@ -660,14 +718,6 @@ class Window(QMainWindow):
             button(
                 self.top, "", self.refresh, "", "refresh", tr("立即采集资源和进程数据")
             ).setEnabled(any(n.active for n in nodes))
-            if nodes and any(not n.conn for n in nodes):
-                button(
-                    self.top,
-                    tr("连接所选") if self.filter else tr("全部连接"),
-                    self.connect_visible,
-                    "primary",
-                    "power",
-                )
             self.hint.setText(
                 tr("时间轴按本机时间显示  ·  PCHIP 保形插值  ·  悬停查看实测值")
             )
@@ -751,36 +801,15 @@ class Window(QMainWindow):
     def group(self, n):
         s = n.server
         card = frame(self.stack, "card", True, (20, 15, 20, 16), 12)
-        header = frame(card)
-        ico = label(header, "")
-        ico.setPixmap(icon("server", BLUE, 21).pixmap(21, 21))
-        button(
-            header,
-            self.fontMetrics()
-            .elidedText(s.name, Qt.ElideMiddle, 190)
-            .replace("&", "&&"),
-            lambda: self.rename_server(n),
-            "rename",
-            tip=s.name + tr(" · 点击重命名"),
-        )
-        badge(header, n.state, 1 if n.active else 3 if n.error else 2 if n.conn else 0)
-        label(header, f"{s.user}@{s.host}:{s.ssh}", 12, GRAY, 400, 1)
-        if self.page == 1 and n.active:
-            button(header, tr("添加目录"), lambda: self.edit_task(n), "link", "add")
-        else:
-            label(header, tr("{0} 秒采样").format(s.interval), 12, GRAY)
-        menu = button(
-            header,
-            "",
-            lambda: self.server_menu(n, menu),
-            "icon",
-            "more",
-            tr("服务器管理"),
-        )
-        if not n.archived:
-            button(
-                header, tr("保存配置"), lambda: self.store_profile(n), "link", "save"
-            )
+        if not self.filter:
+            header = frame(card)
+            label(header, s.name, 15, INK, 650)
+            badge(header, tr(n.state), 1 if n.active else 3 if n.error else 0)
+            label(header, f"{s.user}@{s.host}:{s.ssh}", 12, GRAY, 400, 1)
+            if self.page == 1 and n.active:
+                button(header, tr("添加目录"), lambda: self.edit_task(n), "link", "add")
+            else:
+                label(header, tr("{0} 秒采样").format(s.interval), 12, GRAY)
         if n.error:
             label(card, tr(n.error), 13, RED, wrap=True)
         if self.page == 0:
@@ -873,8 +902,8 @@ class Window(QMainWindow):
 
     def job_card(self, card, n, j):
         b = j.board
-        row = frame(card, gap=10)
-        label(row, b.name, 16, INK, 650, 1)
+        row = frame(card, gap=8)
+        label(row, b.name, 17, INK, 650, 1, True)
         ready = j.state == "运行中" and j.worker is not None
         badge(
             row,
@@ -891,6 +920,14 @@ class Window(QMainWindow):
             )
             button(row, tr("连接教程"), lambda: show_guide(self, j), "link", "log")
         active = j.worker or j in n.waiting
+        if ready or not active:
+            button(
+                row,
+                tr("修改端口") if ready else tr("编辑任务"),
+                lambda: self.edit_task(n, j, True) if ready else self.edit_task(n, j),
+                "",
+                "edit",
+            ).setEnabled(not j.changing)
         go = button(
             row,
             tr("停止") if active else tr("启动"),
@@ -909,37 +946,53 @@ class Window(QMainWindow):
             tr("管理监视任务"),
         )
         cfg = j.worker.cfg if ready else b
-        info = frame(card, vertical=True, gap=6)
-        status = "在线" if ready and n.active else j.state if n.active else "离线"
-        fields = [
-            (
-                tr("TensorBoard 路径"),
-                b.env if b.mode == "launch" else tr("仅转发现有实例"),
+        info = frame(card, "settingGroup", True, 14, 10)
+        env = frame(info, gap=8)
+        label(env, tr("Conda 环境"), 13, GRAY, 550)
+        badge(env, b.env if b.mode == "launch" else tr("仅转发现有实例"), 2)
+        env.addStretch()
+        label(env, tr("端口映射"), 13, GRAY, 550)
+        label(
+            env,
+            tr("{0}（远端） → {1}（本地）").format(
+                cfg.remote or tr("自动"), cfg.local or tr("自动")
             ),
-            (
-                tr("端口映射"),
-                tr("{0}（远端） → {1}（本地）").format(
-                    cfg.remote or tr("自动"), cfg.local or tr("自动")
-                ),
-            ),
-            (tr("日志目录"), b.logdir if b.mode == "launch" else tr("由远端实例管理")),
-            (tr("进程状态"), tr(status)),
-        ]
-        for title, value in fields:
-            detail = frame(info, gap=6)
-            label(detail, title + "：", 13, GRAY, 500).setFixedWidth(138)
-            field = label(
-                detail, value, 13, TEAL if value == tr("在线") else INK, 550, wrap=True
+            14,
+            BLUE,
+            600,
+        )
+
+        def field(caption, value):
+            detail = frame(info)
+            label(detail, tr(caption), 13, GRAY, 550).setMinimumWidth(94)
+            content = QLineEdit(value)
+            content.setReadOnly(True)
+            content.setCursorPosition(0)
+            content.setStyleSheet("font-family:Consolas,monospace;font-size:14px")
+            detail.addWidget(content, 1)
+            button(
+                detail,
+                "",
+                lambda: QApplication.clipboard().setText(value),
+                "icon",
+                "copy",
+                tr("复制"),
             )
-            field.setTextInteractionFlags(Qt.TextSelectableByMouse)
-            detail.setStretch(detail.count() - 1, 1)
+
+        if b.mode == "launch":
+            field("日志目录", b.logdir)
+        if ready:
+            field("本地地址", cfg.url)
         if j.error:
             label(card, tr(j.error), 13, RED, wrap=True)
 
     def tick(self):
         if self.closing:
             return
+        self.watches.tick()
         for n in self.nodes:
+            if 9 in n.tools:
+                n.tools[9].controls.tick()
             if n.retry_at and n.failures > self.policy.attempts and not n.conn:
                 alert(
                     self,
@@ -968,13 +1021,18 @@ class Window(QMainWindow):
             or not self.isVisible()
         ):
             return
+        if self.filter and self.page in (0, 2, 6) and hasattr(self, "gpu_count"):
+            from inspector import available_text
+
+            self.gpu_count.setText(available_text(self.filter))
         if self.page == 6 and self.radar_view:
             self.radar_view.update_data()
         if self.page == 0:
             for n in self.host_fields:
                 refresh_host(self, n)
-            for dev in self.views:
-                self.update_gpu(dev)
+            for dev, (extra, _, _) in self.views.items():
+                if not extra.visibleRegion().isEmpty():
+                    self.update_gpu(dev)
         if self.page in (0, 2):
             for target in self.series:
                 refresh_pair(self, target)
@@ -1043,7 +1101,7 @@ class Window(QMainWindow):
             self.enter(n, secret=secret)
         return n
 
-    def server_menu(self, n, btn):
+    def server_menu(self, n, btn, pos=None):
         menu = QMenu(self)
         rename = menu.addAction(tr("重命名"))
         edit = menu.addAction(tr("编辑服务器"))
@@ -1052,7 +1110,9 @@ class Window(QMainWindow):
         archive = menu.addAction(tr("保存 SSH 存档")) if not n.archived else None
         remove = menu.addAction(tr("移除服务器"))
         remove.setEnabled(not n.conn and not n.retry_at)
-        result = menu.exec(btn.mapToGlobal(btn.rect().bottomLeft()))
+        result = menu.exec(
+            pos if pos is not None else btn.mapToGlobal(btn.rect().bottomLeft())
+        )
         if archive and result == archive:
             self.store_profile(n)
         elif result == rename:
@@ -1071,6 +1131,7 @@ class Window(QMainWindow):
             )
         ):
             if not self.erase_login(n):
+                menu.deleteLater()
                 return
             self.nodes.remove(n)
             if self.filter is n:
@@ -1159,6 +1220,8 @@ class Window(QMainWindow):
             if not self.erase_login(n):
                 return False
             n.skip_vault = False
+        if identity(n.server) != identity(server):
+            self.watches.remove(n)
         n.server = server
         return True
 
@@ -1804,6 +1867,12 @@ class Window(QMainWindow):
                 self.release_tools(n)
             if self.notice:
                 self.notice.hide()
+            if self.radar_view and self.radar_view.delay.isActive():
+                self.radar_view.persist()
+            from native_icon import free_icons
+
+            free_icons(self)
+            self.watches.clear()
             self.previews.shutdown()
             self.clock.stop()
             self.timer.stop()

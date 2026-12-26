@@ -239,6 +239,14 @@ class ShellView(QFrame):
             post(None)
 
     def poll(self):
+        # Keep draining hidden PTYs with backpressure but avoid a 40 Hz idle wakeup.
+        rate = (
+            (25 if self.isVisible() else 65)
+            if not self.incoming.empty()
+            else (70 if self.isVisible() else 350)
+        )
+        if self.timer.interval() != rate:
+            self.timer.setInterval(rate)
         if self.pending >= 3:
             return
         parts = []

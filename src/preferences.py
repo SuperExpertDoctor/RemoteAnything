@@ -192,6 +192,7 @@ class Preferences(QDialog):
         )
 
         box = page("外观与语言")
+        box.setSpacing(8)
         self.selector = selector = setting(box, "界面语言 / Language", QComboBox())
         selector.setObjectName("languageSelector")
         selector.addItem("简体中文", "zh")
@@ -204,6 +205,69 @@ class Preferences(QDialog):
             themes.addItem(tr(name), name)
         themes.setCurrentIndex(max(0, themes.findData(w.theme)))
         themes.activated.connect(lambda *_: set_theme(w, themes.currentData()))
+        from ui_fonts import controls
+
+        controls(box, w)
+        from desktop import connection_icon
+        from PySide6.QtWidgets import QToolButton, QButtonGroup
+        from PySide6.QtCore import QSize
+
+        line(box)
+        head = frame(box)
+        label(head, tr("服务器在线红点"), 16, INK, 650, 1)
+        options = frame(box)
+        group = QButtonGroup(self)
+        entries = {}
+        previews = frame(box, "settingGroup", False, 10)
+        icons = []
+        for title, size in [
+            ("任务栏", 32),
+            ("系统托盘", 19),
+            ("标题栏", 22),
+            ("全部离线", 28),
+        ]:
+            part = frame(previews, vertical=True, stretch=1)
+            pic = label(part, "")
+            pic.setAlignment(Qt.AlignCenter)
+            label(part, tr(title), 12, GRAY).setAlignment(Qt.AlignCenter)
+            icons.append((pic, size))
+
+        def preview(pos):
+            image = connection_icon(w.normal_icon, pos)
+            for i, (pic, size) in enumerate(icons):
+                pic.setPixmap((w.normal_icon if i == 3 else image).pixmap(size, size))
+
+        def choose(pos):
+            entries[pos].setChecked(True)
+            w.change_corner(pos)
+            preview(pos)
+
+        for pos, text in (
+            ("tl", "左上"),
+            ("bl", "左下"),
+            ("tr", "右上"),
+            ("br", "右下"),
+        ):
+            b = QToolButton()
+            b.setObjectName("corner_" + pos)
+            b.setText(tr(text))
+            b.setCheckable(True)
+            b.setCursor(Qt.PointingHandCursor)
+            b.setIcon(connection_icon(w.normal_icon, pos))
+            b.setIconSize(QSize(42, 42))
+            b.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
+            b.setFixedHeight(76)
+            b.setMinimumWidth(80)
+            b.setStyleSheet(
+                "QToolButton {border:1px solid #AABBD4;border-radius:10px;} QToolButton:hover{border-color:#7895FA;} QToolButton:checked{background:#EAF0FF;color:#284FC9;border:2px solid #365BD9;font-weight:bold;}"
+            )
+            options.addWidget(b, 1)
+            b.setChecked(w.corner == pos)
+            group.addButton(b)
+            entries[pos] = b
+            b.clicked.connect(lambda _, pos=pos: choose(pos))
+        preview(w.corner)
+        button(head, tr("恢复默认位置"), lambda: choose("br"), "link")
         button(box, tr("恢复默认布局"), lambda: reset_layout(w))
         box.addStretch()
 
@@ -264,6 +328,83 @@ class Preferences(QDialog):
         self.archives = ArchiveView(w, self)
         box.addWidget(self.archives, 1)
         add_cleanup(self, box, archives=True)
+        box = page("Git 监视")
+        label(
+            box,
+            tr("默认设置仅用于新建监视任务。已开启的任务在切换标签时继续运行。"),
+            13,
+            GRAY,
+            wrap=True,
+        )
+        spin(box, "git/seconds", "检查间隔", 30, 3600, "秒").setMinimum(5)
+        checkbox(box, "git/commits", "本地提交", True)
+        checkbox(box, "git/pushes", "推送成功", True)
+        line(box)
+        label(box, tr("本次会话的监视任务"), 14, INK, 600)
+        subscriptions = QListWidget()
+        box.addWidget(subscriptions, 1)
+        keys = list(w.watches.entries)
+        for n, path in keys:
+            sub = w.watches.entries[n, path]
+            subscriptions.addItem(
+                n.server.display
+                + "   ·   "
+                + (sub.branch or tr("全部本地分支"))
+                + "   ·   "
+                + path
+            )
+
+        def remove_task():
+            index = subscriptions.currentRow()
+            if index >= 0:
+                w.watches.entries.pop(keys.pop(index), None)
+                subscriptions.takeItem(index)
+
+        row = frame(box)
+        row.addStretch()
+        remove = button(row, tr("停止监视"), remove_task, "stop")
+        remove.setEnabled(False)
+        subscriptions.currentRowChanged.connect(lambda i: remove.setEnabled(i >= 0))
+
+        from gitgraph.network import revoke_all
+
+        box = page("GitHub 网络")
+        label(
+            box,
+            tr("点击 Git Graph 中的「检测 GitHub」后，优先通过服务器查询公开分支。"),
+            13,
+            GRAY,
+            wrap=True,
+        )
+        spin(box, "git/timeout", "连接超时", 5, 10, "秒")
+        spin(
+            box,
+            "git/attempts",
+            "直连尝试次数",
+            1,
+            3,
+            "次" if language() == "zh" else "",
+        )
+        line(box)
+        assist = checkbox(box, "git/assist", "直连失败时询问是否使用本地网络", True)
+        auto = checkbox(box, "git/autoReturn", "刷新时优先尝试恢复服务器直连", True)
+        auto.setEnabled(assist.isChecked())
+        assist.toggled.connect(auto.setEnabled)
+        assist.toggled.connect(lambda allowed: None if allowed else revoke_all(w))
+        label(
+            box,
+            tr(
+                "仅查询当前仓库的公开分支，不发送 SSH 凭据，不修改 Git 配置。授权在切换仓库、恢复直连或断开 SSH 后失效。"
+            ),
+            13,
+            GRAY,
+            wrap=True,
+        )
+        row = frame(box)
+        button(row, tr("清除本次会话的网络授权"), lambda: revoke_all(w))
+        row.addStretch()
+        box.addStretch()
+
         box = page("关于 RemoteAnything")
         label(box, "RemoteAnything  " + VERSION, 18, INK, 650)
         label(box, tr("\nSSH 远程工作区 · TensorBoard 与资源监视"), 13, GRAY, wrap=True)
@@ -305,11 +446,18 @@ class Preferences(QDialog):
         try:
             if getattr(sys, "frozen", False) and autorun():
                 autorun(False)
+            if w.radar_view:
+                w.radar_view.delay.stop()
+            from gitgraph.network import revoke_all
+
+            revoke_all(w)
+            w.watches.clear()
             w.radar.path.unlink(missing_ok=True)
             w.theme_file.unlink(missing_ok=True)
             # Submit any pending edits before clearing the settings store.
             self.selector.setCurrentIndex(self.selector.findData("zh"))
             self.accept()
+            w.change_corner("br")
             w.preferences.clear()
             w.preferences.sync()
             if w.preferences.status() != w.preferences.Status.NoError:
@@ -352,7 +500,7 @@ class Preferences(QDialog):
         if service.pending or service.asking:
             self.usage.setText(tr("正在处理其他文件，请稍后重试。"))
             return
-        if clear and service.active:
+        if clear and (service.active or service.cache.pinned):
             if not self.w.ask(
                 tr(
                     "请先关闭本地编辑器中的预览文件。继续将停止监视这些副本并清理缓存，未同步的修改会保留。"

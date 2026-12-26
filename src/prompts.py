@@ -199,7 +199,7 @@ class Templates(QFrame):
         self.kind.setItemText(0, tr("SSH 访问"))
         self.kind.setItemText(1, tr("TensorBoard 本地可视化"))
         self.head.setText(tr("提示词预览"))
-        self.head.setToolTip("")
+        self.head.setAccessibleDescription("")
         self.reveal.setText(tr("包含登录凭据"))
         self.key.setText(tr("包含私钥正文"))
         self.copy.setText(tr("复制提示词"))

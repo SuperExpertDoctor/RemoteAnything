@@ -153,4 +153,4 @@ def add_cleanup(dialog, box, archives):
     row = frame(box)
     result = label(row, tr("清理后不可复原。"), 12, GRAY, stretch=1)
     action_button = button(row, title, clean, "stop", "trash")
-    action_button.setToolTip(description)
+    action_button.setAccessibleDescription(description)

@@ -20,7 +20,7 @@ class CaptionButton(QAbstractButton):
 
     def describe(self, name):
         self.setAccessibleName(name)
-        self.setToolTip(tr(name))
+        self.setAccessibleDescription(tr(name))
         self.update()
 
     def paintEvent(self, event):

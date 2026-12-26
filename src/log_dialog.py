@@ -126,7 +126,7 @@ class LogDialog(QDialog):
         self.limit.setEnabled(self.history.path is not None)
         self.cursor = None
         self.viewer.clear()
-        self.source.setToolTip(self.source.currentText())
+        self.source.setAccessibleDescription(self.source.currentText())
         self.refresh()
         self.limit.setValue(self.active_kib)
         self.check_changed()
@@ -143,7 +143,11 @@ class LogDialog(QDialog):
             if issue
             else tr("logs/{0}.log  ·  最近 {1} 条").format(self.key, MAX_RECORDS)
         )
-        self.file_info.setToolTip(issue or str(self.history.path))
+        if self.store.discarded:
+            self.file_info.setText(
+                self.file_info.text()
+                + tr(" · 写入失败，已释放 {0} 份过期缓存").format(self.store.discarded)
+            )
         state = self.history.snapshot(self.cursor)
         if state is None:
             return

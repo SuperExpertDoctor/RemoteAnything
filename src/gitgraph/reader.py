@@ -114,6 +114,114 @@ def locate(stream, query, position, direction):
         i += 1
 
 
+def github_project():
+    # Never return credentials or an arbitrary server-provided URL to the GUI.
+    url = text(
+        git(
+            "config", "--local", "--get", "remote.origin.url", optional=True, limit=4096
+        )
+    ).strip()
+    m = re.fullmatch(
+        r"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)([a-zA-Z0-9-]{1,39})/([a-zA-Z0-9_.-]{1,104})/?",
+        url,
+        re.I,
+    )
+    if m:
+        name = re.sub(r"\.git$", "", m.group(2), flags=re.I)
+        if name and name not in (".", ".."):
+            return m.group(1) + "/" + name
+    return ""
+
+
+def activity():
+    """Bounded native reflog records. A moving HEAD alone does not prove a push."""
+    raw = git(
+        "log",
+        "-g",
+        "--all",
+        "--date=raw",
+        "-n",
+        "256",
+        "--no-notes",
+        "--format=%H%x00%gD%x00%gs%x00%s",
+        "--",
+        limit=512 * 1024,
+    )
+    events = []
+    for line in raw.splitlines():
+        fields = text(line).split("\0")
+        if len(fields) != 4:
+            continue
+        sha, sel, reason, subject = fields
+        ref, _, when = sel.rpartition("@{")
+        if ref.startswith("refs/heads/") and re.match(
+            r"^commit(?: \((?:initial|amend|merge)\))?:", reason
+        ):
+            event, branch = "commit", ref[11:]
+        elif ref.startswith("refs/remotes/") and reason == "update by push":
+            event, branch = "push", ref[13:]
+        else:
+            continue
+        events.append([event, branch[:256], revision(sha), when[:32], subject[:180]])
+    return {"events": events}
+
+
+def github_heads(project, timeout):
+    """Read only public ref advertisements over validated HTTPS. No redirects."""
+    import http.client
+    import ssl
+
+    if (
+        not isinstance(project, str)
+        or not re.fullmatch(r"[a-zA-Z0-9-]{1,39}/[a-zA-Z0-9_.-]{1,104}", project)
+        or project.split("/")[-1] in (".", "..")
+    ):
+        return {"error": "origin"}
+    client = http.client
+    conn = client.HTTPSConnection("github.com", timeout=timeout)
+    try:
+        conn.request(
+            "GET",
+            "/" + project + ".git/info/refs?service=git-upload-pack",
+            headers={"User-Agent": "RemoteAnything"},
+        )
+        response = conn.getresponse()
+        if response.status != 200:
+            return {"error": "denied" if response.status in (401, 403, 404) else "http"}
+        if (
+            response.getheader("Content-Type", "").split(";")[0]
+            != "application/x-git-upload-pack-advertisement"
+        ):
+            return {"error": "http"}
+        data = response.read(1048577)
+        if len(data) > 1048576:
+            return {"error": "large"}
+        refs = {}
+        while len(data) >= 4:
+            size = int(data[:4], 16)
+            if size == 0:
+                data = data[4:]
+                continue
+            if not 4 <= size <= len(data):
+                return {"error": "http"}
+            entry = data[4:size].split(b"\0", 1)[0].rstrip(b"\n")
+            data = data[size:]
+            match = re.fullmatch(
+                rb"([a-f0-9]{40}|[a-f0-9]{64}) refs/heads/([^\s]+)", entry
+            )
+            if match:
+                refs[text(match.group(2))] = text(match.group(1))
+        return {"refs": refs}
+    except ssl.SSLError:
+        return {"error": "tls"}
+    except (ValueError, client.HTTPException):
+        return {"error": "http"}
+    except OSError:
+        return {"error": "network"}
+    finally:
+        conn.close()
+
+
 def page(request):
     refs = git(
         "for-each-ref",
@@ -142,6 +250,7 @@ def page(request):
     skip = max(0, int(request.get("skip", 0)))
     result = {"root": os.getcwd(), "stamp": stamp, "rows": [], "more": False}
     if not request.get("stamp"):
+        result["github"] = github_project()
         result.update(
             refs=targets, current=text(current), head=text(head), branch=branch
         )
@@ -250,6 +359,13 @@ def run(request):
     if request.get("exact") and not os.path.samefile(os.fsdecode(root), "."):
         return {"error": "subfolder", "parent": os.fsdecode(root)}
     os.chdir(os.fsdecode(root))
+    if request["action"] == "activity":
+        return activity()
+    if request["action"] == "network":
+        project = github_project()
+        if not project or project != request.get("project"):
+            return {"error": "origin"}
+        return github_heads(project, max(1, min(10, int(request.get("timeout", 5)))))
     return page(request) if request["action"] == "page" else changes(request)
 
 

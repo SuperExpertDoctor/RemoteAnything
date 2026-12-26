@@ -3,6 +3,7 @@
 from i18n import tr
 
 import time
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QComboBox,
     QLineEdit,
@@ -118,7 +119,7 @@ class WatchPanel:
             item = QTreeWidgetItem(
                 self.table, [tr(MODES.get(key, key)), pattern, "0", tr("等待匹配"), ""]
             )
-            item.setToolTip(1, pattern)
+            item.setData(1, Qt.AccessibleDescriptionRole, pattern)
             cell = QWidget()
             button(layout(cell), tr("移除"), lambda i=i: self.remove(i), "link")
             self.table.setItemWidget(item, 4, cell)

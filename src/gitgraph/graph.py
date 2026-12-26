@@ -123,7 +123,7 @@ class History(QAbstractTableModel):
         sha, parents, author, at, subject = self.rows[index.row()]
         if role == Qt.DisplayRole:
             return ("", subject, author, timestamp(at)[5:], sha[:8])[index.column()]
-        if role == Qt.ToolTipRole:
+        if role == Qt.AccessibleDescriptionRole:
             refs = ", ".join(name for name, _ in self.labels.get(sha, []))
             return "\n".join(
                 s for s in (subject, refs, sha, author + "   " + timestamp(at)) if s

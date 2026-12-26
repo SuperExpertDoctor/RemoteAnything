@@ -361,7 +361,7 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(w.page, 2)
         switch(a)
         self.assertEqual((w.page, w.seconds), (1, 900))
-        self.assertIn(a.server.display, w.tabs.tabToolTip(w.tabs.index(a)))
+        self.assertIn(a.server.display, w.tabs.accessibleTabName(w.tabs.index(a)))
         w.open_nodes([b, a])
         self.assertEqual(w.tabs.count(), 2)
         w.tabs.close_tab(w.tabs.index(b))
@@ -374,7 +374,7 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(w.tabs.count(), 0)
         self.assertEqual(len(load_profiles(w.file)), 3)
 
-    def test_rename_via_list_tab_and_manager(self):
+    def test_rename_only_from_manager(self):
         from PySide6.QtWidgets import QPushButton
 
         w = self.w
@@ -383,18 +383,25 @@ class WorkspaceTests(unittest.TestCase):
         a.conn = Mock()
         a.state = "在线"
         item = w.gateway.items[a]
-        btn = w.gateway.listing.itemWidget(item, 0).findChild(QPushButton, "rename")
-        with patch("app.QInputDialog.getText", return_value=("训练组 A", True)):
-            btn.click()
-        self.assertEqual(load_profiles(w.file)[0].name, "训练组 A")
+        self.assertIsNone(
+            w.gateway.listing.itemWidget(item, 0).findChild(QPushButton, "rename")
+        )
+        old = a.server.name
         w.enter(a)
         w.view(1)
         self.app.processEvents()
-        with patch("app.QInputDialog.getText", return_value=("新名称", True)):
+        with patch("app.QInputDialog.getText") as prompt:
             QTest.mouseClick(w.tabs, Qt.LeftButton, pos=w.tabs.tabRect(0).center())
+            prompt.assert_not_called()
+        self.assertEqual(w.tabs.tabText(0), old)
+        w.manage()
+        with patch("app.QInputDialog.getText", return_value=("新名称", True)):
+            w.manager.table.itemClicked.emit(w.manager.rows[a][0], 4)
         self.assertEqual(w.tabs.tabText(0), "新名称")
         self.assertEqual(w.manager.rows[a][0].text(4), "新名称")
-        self.assertIn("新名称", w.gateway.items[a].toolTip(0))
+        self.assertIn(
+            "新名称", w.gateway.items[a].data(0, Qt.AccessibleDescriptionRole)
+        )
         self.assertIn("新名称", w.form.model.stringList()[0])
         self.assertEqual(w.page, 1)
         w.tabs.manager.click()
@@ -443,7 +450,7 @@ class WorkspaceTests(unittest.TestCase):
         self.assertFalse(ctrl.isChecked())
         self.assertEqual(ctrl.text(), "未连接")
         self.assertEqual(row.styleSheet(), initial)
-        self.assertIn("failed test", ctrl.toolTip())
+        self.assertIn("failed test", ctrl.accessibleDescription())
         a.conn = Mock()
         a.conn.stop.is_set.return_value = False
         a.error = ""
@@ -485,12 +492,12 @@ class WorkspaceTests(unittest.TestCase):
         QTest.mouseClick(bar.maximize, Qt.LeftButton)
         self.app.processEvents()
         self.assertTrue(w.isMaximized())
-        self.assertEqual(bar.maximize.toolTip(), "还原")
+        self.assertEqual(bar.maximize.accessibleDescription(), "还原")
         self.assertFalse(any(h.isVisible() for h in bar.handles))
         QTest.mouseDClick(bar, Qt.LeftButton, pos=QPoint(480, 16))
         self.app.processEvents()
         self.assertFalse(w.isMaximized())
-        self.assertEqual(bar.maximize.toolTip(), "最大化")
+        self.assertEqual(bar.maximize.accessibleDescription(), "最大化")
         self.assertTrue(all(h.isVisible() for h in bar.handles))
         QTest.mouseClick(bar.minimize, Qt.LeftButton)
         self.assertTrue(w.isMinimized())
@@ -781,11 +788,11 @@ class WorkspaceTests(unittest.TestCase):
         push(1, 462, 1024)
         table = w.process_tables[a]
         self.assertEqual(table.topLevelItemCount(), 1)
-        self.assertEqual(table.items[13].text(3), "444 MiB/462 MiB")
+        self.assertEqual(table.items[13].text(3), "444 / 462")
         push(2, 900, 1152)
         self.assertIs(w.process_tables[a], table)
-        self.assertEqual(table.items[13].text(3), "444 MiB/900 MiB")
-        self.assertEqual(table.items[13].text(4), "1152 MiB")
+        self.assertEqual(table.items[13].text(3), "444 / 900")
+        self.assertEqual(table.items[13].text(4), "1152")
         self.app.processEvents()
         graphs = [p for p in w.findChildren(Plot) if p.isVisible()]
         self.assertEqual(len(graphs), 2)
@@ -814,7 +821,9 @@ class WorkspaceTests(unittest.TestCase):
         self.assertFalse(set(controls) & {"断开", "保存记录", "软件内打开"})
         self.assertFalse(
             any(
-                "Run / Tag" in l.text() for l in w.findChildren(QLabel) if l.isVisible()
+                "Run / Tag" in item.text()
+                for item in w.findChildren(QLabel)
+                if item.isVisible()
             )
         )
         with patch("board_view.QDesktopServices.openUrl", return_value=True) as opened:

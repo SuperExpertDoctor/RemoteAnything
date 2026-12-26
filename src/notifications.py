@@ -3,7 +3,6 @@
 from collections import deque
 from dataclasses import dataclass
 from enum import Enum
-from html import escape
 import time
 
 from PySide6.QtCore import Qt, QPoint, QSize, QRect, QRectF
@@ -33,15 +32,35 @@ class SSHStatus(Enum):
         return self in (self.CONNECTED, self.RECOVERED)
 
 
+class GitStatus(Enum):
+    COMMIT = "本地提交"
+    PUSH = "推送成功"
+    CONSENT = "网络辅助待确认"
+
+    @property
+    def success(self):
+        return self != GitStatus.CONSENT
+
+
 @dataclass
 class Message:
     name: str
     account: str
-    status: SSHStatus
+    status: SSHStatus | GitStatus
     timestamp: str
     read: bool = False
 
+    repository: str = ""
+    detail: str = ""
+
     def fields(self):
+        if isinstance(self.status, GitStatus):
+            return (
+                (tr("仓库"), self.repository),
+                (tr("服务器"), self.name),
+                (tr("事件"), tr(self.status.value)),
+                (self.timestamp[-8:], self.detail),
+            )
         return (
             (tr("服务器名称"), self.name),
             (tr("用户名@IP"), self.account),
@@ -64,6 +83,9 @@ class CardDelegate(QStyledItemDelegate):
         self.accent = accent
         self.glyphs = [
             icon(name, GRAY, 16) for name in ("server", "user", "linkState", "clock")
+        ]
+        self.git_glyphs = [
+            icon(name, GRAY, 16) for name in ("git", "server", "bell", "clock")
         ]
         self.regular = QFont(listing.font())
         self.regular.setPixelSize(13)
@@ -104,7 +126,12 @@ class CardDelegate(QStyledItemDelegate):
         flags = Qt.AlignLeft | Qt.AlignVCenter | Qt.TextSingleLine
         for i, (_, value) in enumerate(fields):
             y = card.top() + 11 + i * self.step
-            self.glyphs[i].paint(
+            glyphs = (
+                self.git_glyphs
+                if isinstance(message.status, GitStatus)
+                else self.glyphs
+            )
+            glyphs[i].paint(
                 painter, QRect(card.left() + 15, y + (self.step - 16) // 2, 16, 16)
             )
             painter.setFont(self.regular)
@@ -190,7 +217,7 @@ class Inbox:
         tip = tr("通知中心 · {0} 条未读").format(count)
         image = bell(bool(count))
         for btn in self.buttons:
-            btn.setToolTip(tip)
+            btn.setAccessibleDescription(tip)
             btn.setAccessibleName(tip)
             btn.setIcon(image)
         if self.panel and self.panel.isVisible():
@@ -199,13 +226,15 @@ class Inbox:
             self.panel.all.setEnabled(bool(count))
             self.panel.sweep.setEnabled(bool(self.entries))
 
-    def post(self, node, status: SSHStatus):
+    def post(self, node, status, repository="", detail=""):
         server = node.server
         item = Message(
             server.name or server.default_name,
             f"{server.user}@{server.host}",
             status,
             time.strftime("%Y-%m-%d  %H:%M:%S"),
+            repository=repository,
+            detail=detail,
         )
         self.entries.appendleft(item)
         if self.panel and self.panel.isVisible():
@@ -260,7 +289,6 @@ class Panel(QFrame):
         )
         self.dismiss = button(row, "", self.close, "icon", "closeNotice", tr("关闭"))
         for btn in [self.sweep, self.dismiss]:
-            btn.setAccessibleName(btn.toolTip())
             btn.setIconSize(QSize(19, 19))
             btn.setFixedWidth(32)
         line(box)
@@ -307,7 +335,7 @@ class Panel(QFrame):
         row.setData(Qt.UserRole, message)
         row.setSizeHint(QSize(0, self.cards.height))
         if max(len(message.name), len(message.account)) > 23:
-            row.setToolTip(escape(message.text()).replace("\n", "<br>"))
+            row.setData(Qt.AccessibleDescriptionRole, message.text())
         self.listing.insertItem(0, row)
         if self.listing.count() > self.inbox.entries.maxlen:
             self.listing.takeItem(self.listing.count() - 1)
@@ -358,4 +386,20 @@ def alert(w, title, lines, node, *, status: SSHStatus | None = None):
             "RemoteAnything · SSH",
             item.text(),
             QSystemTrayIcon.Information if status.success else QSystemTrayIcon.Warning,
+        )
+
+
+def git_alert(w, node, status, repository, detail):
+    if w.closing:
+        return
+    item = w.notice.post(node, status, repository, detail)
+    if (
+        w.tray
+        and (not w.isVisible() or w.isMinimized())
+        and QSystemTrayIcon.supportsMessages()
+    ):
+        w.tray.showMessage(
+            "RemoteAnything · " + tr(status.value),
+            item.text(),
+            QSystemTrayIcon.Information,
         )

@@ -115,10 +115,15 @@ DARK_MAP = {
 }
 
 
-def theme(mode):
+def theme(mode, prefs=None):
+    visual.icon.cache_clear()
     app = QApplication.instance()
     visual.DARK = mode == "深夜"
     css = visual.CSS + EXTRA_CSS
+    if prefs:
+        from ui_fonts import family_css
+
+        css = css.replace("font-family:", "font-family:" + family_css(prefs), 1)
     if visual.DARK:
         for key, val in DARK_MAP.items():
             css = css.replace(key, val)
@@ -175,7 +180,7 @@ def switch_theme(w, btn):
 
 def set_theme(w, mode):
     w.theme = mode
-    theme(mode)
+    theme(mode, w.preferences)
     w.notice.refresh()
     try:
         w.theme_file.write_text(mode, encoding="utf8")
@@ -413,9 +418,15 @@ class ProcessTable(QTreeWidget):
         self.when = label(row, "", 12, GRAY, 500)
         self.setRootIsDecorated(False)
         self.setUniformRowHeights(True)
-        self.setAlternatingRowColors(True)
+        self.setAlternatingRowColors(False)
         self.setHeaderLabels(
-            ["PID", tr("进程名"), tr("GPU 使用"), tr("显存占用"), tr("内存使用 (RSS)")]
+            [
+                "PID",
+                tr("进程名"),
+                tr("GPU 编号"),
+                tr("显存占用 (MiB)"),
+                tr("内存 RSS (MiB)"),
+            ]
         )
         self.setTextElideMode(Qt.ElideMiddle)
         self.setSelectionMode(QAbstractItemView.ExtendedSelection)
@@ -424,7 +435,9 @@ class ProcessTable(QTreeWidget):
         for col in (0, 2, 3, 4):
             self.header().setSectionResizeMode(col, QHeaderView.ResizeToContents)
         self.header().setSectionResizeMode(1, QHeaderView.Stretch)
-        self.setStyleSheet("QTreeWidget::item{min-height:37px; padding:0 6px;}")
+        self.setStyleSheet("QTreeWidget::item{min-height:36px; padding:0 8px;}")
+        for c in (3, 4):
+            self.headerItem().setTextAlignment(c, Qt.AlignRight | Qt.AlignVCenter)
         self.items = {}
         box.addWidget(self)
 
@@ -441,11 +454,20 @@ class ProcessTable(QTreeWidget):
         for pid, proc in processes.items():
             item = self.items[pid]
             for col, text in enumerate(proc.cells()):
+                if col in (3, 4):
+                    text = text.replace(" MiB", "").replace("/", " / ")
+                    item.setTextAlignment(col, Qt.AlignRight | Qt.AlignVCenter)
+                elif col == 2:
+                    item.setForeground(col, QColor(visual.tone(BLUE)))
+                    item.setTextAlignment(col, Qt.AlignCenter)
+                    item.setBackground(
+                        col, QColor("#1B314F" if visual.DARK else "#EFF4FF")
+                    )
                 if item.text(col) != text:
                     item.setText(col, text)
-                    item.setToolTip(col, text)
-            if item.toolTip(1) != proc.name:
-                item.setToolTip(1, proc.name)
+                    item.setData(col, Qt.AccessibleDescriptionRole, text)
+            if item.data(1, Qt.AccessibleDescriptionRole) != proc.name:
+                item.setData(1, Qt.AccessibleDescriptionRole, proc.name)
 
 
 def monitoring(w, n, card):

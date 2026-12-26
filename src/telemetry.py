@@ -240,16 +240,35 @@ class Radar:
                     self.filters[k] = raw[k]
         except (OSError, ValueError, AttributeError):
             pass
+        if not 0 <= self.filters["status"] <= 3:
+            self.filters["status"] = 0
         self.streak = {}
 
-    def configure(self, values):
-        self.streak.clear()
+    def configure(self, values, *, save=True):
+        if values["notify"] != self.filters["notify"]:
+            self.streak.clear()
         self.filters = values
-        self.path.write_text(json.dumps(values, ensure_ascii=False), encoding="utf8")
+        if save:
+            self.save()
+
+    def save(self):
+        self.path.write_text(
+            json.dumps(self.filters, ensure_ascii=False), encoding="utf8"
+        )
+
+    @staticmethod
+    def valid(row):
+        use, used, total = map(number, row[2:5])
+        return (
+            None not in (use, used, total)
+            and total > 0
+            and 0 <= use <= 100
+            and 0 <= used <= total
+        )
 
     def data(self, row):
         use, used, total = map(number, row[2:5])
-        if None in (use, used, total):
+        if not self.valid(row):
             return None, None
         free = (total - used) / 1024
         idle = use <= self.filters["util"] and used <= self.filters["used"] * 1024
@@ -262,7 +281,7 @@ class Radar:
         return (
             f["model"].casefold() in row[1].casefold()
             and (not f["free"] or free is not None and free >= f["free"])
-            and (status == 0 or idle is (status == 1))
+            and (status == 0 or idle is (True, False, None)[status - 1])
         )
 
     def sample(self, n):
@@ -274,13 +293,21 @@ class Radar:
             return ready
         for idx, d in n.devices.items():
             key = (n, idx)
-            self.streak[key] = (
-                min(3, self.streak.get(key, 0) + 1) if self.matches(d.row, True) else 0
-            )
-            if self.streak[key] == 2:
+            idle, _ = self.data(d.row)
+            if idle is False:
+                self.streak.pop(key, None)
+            elif idle is None:
+                if self.streak.get(key) != 2:
+                    self.streak.pop(key, None)
+            elif self.streak.get(key) != 2 and self.matches(d.row, True):
+                self.streak[key] = self.streak.get(key, 0) + 1
+                if self.streak[key] < 2:
+                    continue
                 ready.append(
                     tr("GPU {0} · {1} · 可用 {2:.1f} GiB").format(
                         idx, d.row[1], self.data(d.row)[1]
                     )
                 )
+            elif self.streak.get(key) == 1:
+                self.streak.pop(key, None)
         return ready

@@ -6,7 +6,7 @@ import time
 
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath
-from PySide6.QtWidgets import QScrollArea, QToolTip, QWidget
+from PySide6.QtWidgets import QScrollArea, QWidget
 
 import visual
 from preferences import split_layout
@@ -43,17 +43,6 @@ class DiskBars(QWidget):
             self.rows = rows
             self.setFixedHeight(max(1, len(rows)) * self.row_height)
             self.update()
-
-    def mouseMoveEvent(self, event):
-        idx = int(event.position().y() // self.row_height)
-        if 0 <= idx < len(self.rows):
-            path, used, free, reserved, total = self.rows[idx]
-            info = tr("{0}   总计 {1}\n已用 {2}    可用 {3}").format(
-                path, capacity(total), capacity(used), capacity(free)
-            )
-            if reserved:
-                info += tr("    预留 {0}").format(capacity(reserved))
-            QToolTip.showText(event.globalPosition().toPoint(), info, self)
 
     def paintEvent(self, event):
         p = QPainter(self)

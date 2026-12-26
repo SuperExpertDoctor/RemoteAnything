@@ -3,6 +3,12 @@
 from i18n import tr
 
 from PySide6.QtGui import QColor
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtWidgets import QStyledItemDelegate
+import time
+import visual
+from i18n import language
+from telemetry import Radar
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
@@ -49,11 +55,55 @@ def refresh_watch(w, n):
         w.watch_fields[n].refresh()
 
 
+def current(n):
+    return (
+        n.active
+        and not n.issue
+        and n.devices
+        and (not n.last or time.time() - n.last <= max(30, n.server.interval * 4))
+    )
+
+
+def available_text(n):
+    if not current(n):
+        return tr("可用 GPU  —")
+    count = sum(Radar.valid(d.row) for d in n.devices.values())
+    if not count:
+        return tr("可用 GPU  —")
+    return tr("可用 GPU  {0} 张").format(count)
+
+
+class Meter(QStyledItemDelegate):
+    def paint(self, painter, option, index):
+        ratio = index.data(Qt.UserRole)
+        if ratio is None or option.rect.width() < 112:
+            return super().paint(painter, option, index)
+        super().paint(painter, option, index)
+        rect = option.rect
+        space = (
+            rect.width() - option.fontMetrics.horizontalAdvance(str(index.data())) - 30
+        )
+        if space < 24:
+            return
+        painter.save()
+        painter.setRenderHint(painter.RenderHint.Antialiasing)
+        painter.setPen(Qt.NoPen)
+        x, y = rect.left() + 10, rect.center().y() - 3
+        painter.setBrush(QColor("#3C506C" if visual.DARK else "#E4EBF5"))
+        painter.drawRoundedRect(x, y, space, 6, 3, 3)
+        painter.setBrush(QColor(visual.tone(BLUE if index.column() == 3 else TEAL)))
+        painter.drawRoundedRect(x, y, round(space * ratio), 6, 3, 3)
+        painter.restore()
+
+
 class RadarView(QFrame):
     def __init__(self, w):
         super().__init__()
         self.w = w
-        self.changed = False
+        self.signature = None
+        self.delay = QTimer(self)
+        self.delay.setSingleShot(True)
+        self.delay.timeout.connect(self.persist)
         self.targets = []
         box = layout(self, True, gap=14)
         controls = frame(box, "card", True, 16, 12)
@@ -77,9 +127,11 @@ class RadarView(QFrame):
 
         self.free = spin(top, tr("可用显存 ≥"), "free", " GiB", 999)
         self.status = QComboBox()
-        self.status.addItems([tr("全部状态"), tr("空闲"), tr("占用")])
+        self.status.addItems([tr("全部状态"), tr("空闲"), tr("占用"), tr("未知")])
         self.status.setCurrentIndex(f["status"])
         top.addWidget(self.status)
+        button(top, tr("重置筛选"), self.reset_filters, "link")
+        visual.line(controls)
         sub = frame(controls)
         self.util = spin(sub, tr("空闲条件    利用率 ≤"), "util", " %", 100)
         self.used = spin(sub, tr("已用显存 ≤"), "used", " GiB", 999)
@@ -90,30 +142,38 @@ class RadarView(QFrame):
         self.model.textChanged.connect(self.apply)
         self.status.currentIndexChanged.connect(self.apply)
         self.notify.toggled.connect(self.apply)
-        self.summary = label(box, "", 14, INK, 600)
-        self.table = t = QTableWidget(0, 7)
+        content = frame(box, "card", True, 14, 12, 1)
+        row = frame(content)
+        label(row, tr("GPU 列表"), 16, INK, 650)
+        self.summary = label(row, "", 14, GRAY, 500, 1)
+        self.idle = label(row, "", 14, TEAL, 650)
+        self.busy = label(row, "", 14, BLUE, 600)
+        self.table = t = QTableWidget(0, 6)
         t.setHorizontalHeaderLabels(
             [
                 tr("服务器 / 端口"),
                 "GPU",
                 tr("型号"),
                 tr("利用率"),
-                tr("可用 GiB"),
-                tr("总量 GiB"),
+                tr("可用 / 总显存 (GiB)"),
                 tr("状态"),
             ]
         )
         t.verticalHeader().hide()
-        t.setAlternatingRowColors(True)
+        t.verticalHeader().setDefaultSectionSize(44)
+        t.setFrameShape(QFrame.NoFrame)
         t.setShowGrid(False)
         t.setEditTriggers(QAbstractItemView.NoEditTriggers)
         t.setSelectionBehavior(QAbstractItemView.SelectRows)
         t.setSelectionMode(QAbstractItemView.SingleSelection)
-        t.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
-        for col in (0, 2):
-            t.horizontalHeader().setSectionResizeMode(col, QHeaderView.Stretch)
+        t.setItemDelegate(Meter(t))
+        header = t.horizontalHeader()
+        header.setMinimumSectionSize(65)
+        for c, v in enumerate((170, 76, 220, 160, 210, 72)):
+            t.setColumnWidth(c, v)
+        header.setSectionResizeMode(2, QHeaderView.Stretch)
         t.cellDoubleClicked.connect(self.open_node)
-        box.addWidget(t, 1)
+        content.addWidget(t, 1)
         label(
             box,
             tr(
@@ -125,6 +185,18 @@ class RadarView(QFrame):
         )
         self.update_data()
 
+    def reset_filters(self):
+        self.model.clear()
+        self.free.setValue(0)
+        self.status.setCurrentIndex(0)
+
+    def persist(self):
+        self.delay.stop()
+        try:
+            self.w.radar.save()
+        except OSError as exc:
+            self.w.log(tr("雷达"), str(exc))
+
     def apply(self, *_):
         try:
             self.w.radar.configure(
@@ -135,8 +207,10 @@ class RadarView(QFrame):
                     util=self.util.value(),
                     used=self.used.value(),
                     notify=self.notify.isChecked(),
-                )
+                ),
+                save=False,
             )
+            self.delay.start(250)
         except OSError as e:
             self.w.log(tr("雷达"), str(e))
         self.update_data()
@@ -147,19 +221,43 @@ class RadarView(QFrame):
 
     def update_data(self):
         w = self.w
-        devices = [
-            (n, i, d)
-            for n in w.visible()
-            if n.active and not n.issue
-            for i, d in n.devices.items()
-        ]
+        nodes = w.visible()
+        signature = (
+            w.filter,
+            language(),
+            visual.DARK,
+            tuple(w.radar.filters.values()),
+            tuple(
+                (
+                    n,
+                    n.last,
+                    n.server.name,
+                    bool(current(n)),
+                    tuple(tuple(d.row) for d in n.devices.values()),
+                )
+                for n in nodes
+            ),
+        )
+        if signature == self.signature:
+            return
+        self.signature = signature
+        self.table.setColumnHidden(0, w.filter is not None)
+        devices = [(n, i, d) for n in nodes if current(n) for i, d in n.devices.items()]
         view = [(n, i, d) for n, i, d in devices if w.radar.matches(d.row)]
-        self.summary.setText(
-            tr("匹配 {0} / {1} 张 GPU     ·     {2} 张空闲").format(
-                len(view),
-                len(devices),
-                sum((w.radar.data(d.row)[0] is True for _, _, d in view)),
+        flags = [w.radar.data(d.row)[0] for _, _, d in view]
+        self.summary.setText(tr("匹配 {0} / {1} 张").format(len(view), len(devices)))
+        self.idle.setText(
+            tr("● 空闲 {0} 张").format(flags.count(True)) if devices else "—"
+        )
+        self.busy.setText(
+            tr("● 占用 {0} 张").format(flags.count(False))
+            + (
+                tr("  ·  未知 {0} 张").format(flags.count(None))
+                if None in flags
+                else ""
             )
+            if devices
+            else "—"
         )
         self.targets = [n for n, _, _ in view]
         self.table.setRowCount(len(view))
@@ -168,11 +266,10 @@ class RadarView(QFrame):
             idle, free = w.radar.data(row)
             text = [
                 n.server.display,
-                i,
+                "GPU " + i,
                 row[1],
                 row[2] + "%" if number(row[2]) is not None else "—",
-                f"{free:.1f}" if free is not None else "—",
-                f"{float(row[4]) / 1024:.1f}" if number(row[4]) else "—",
+                f"{free:.1f} / {float(row[4]) / 1024:.1f}" if free is not None else "—",
                 tr("未知") if idle is None else tr("空闲") if idle else tr("占用"),
             ]
             for c, x in enumerate(text):
@@ -182,10 +279,30 @@ class RadarView(QFrame):
                     self.table.setItem(k, c, item)
                 if item.text() != x:
                     item.setText(x)
-                    item.setToolTip(x)
-                if c == 6:
+                if c in (3, 4):
+                    item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                    item.setData(
+                        Qt.UserRole,
+                        None
+                        if idle is None
+                        else float(row[2]) / 100
+                        if c == 3
+                        else free * 1024 / float(row[4]),
+                    )
+                item.setBackground(
+                    QColor(
+                        ("#163C3A" if visual.DARK else "#EEFBF7")
+                        if idle
+                        else "transparent"
+                    )
+                )
+                if c == 5:
                     item.setForeground(
-                        QColor(TEAL if idle else GRAY if idle is None else BLUE)
+                        QColor(
+                            visual.tone(
+                                TEAL if idle else GRAY if idle is None else BLUE
+                            )
+                        )
                     )
 
 

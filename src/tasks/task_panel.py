@@ -106,7 +106,7 @@ class Ports(RequestPanel):
         ):
             item = QTreeWidgetItem(self.grid, [scope, "", "—", "—", "—", ""])
             field = QLineEdit(str(port or ""))
-            field.setValidator(QIntValidator(1, 65535))
+            field.setValidator(QIntValidator(1, 65535, field))
             field.setPlaceholderText(tr("端口"))
             field.textChanged.connect(lambda _, i=i: self.reset(i))
             field.returnPressed.connect(self.check)
@@ -160,7 +160,7 @@ class Ports(RequestPanel):
         release.setEnabled(False)
         for col in [2, 3, 4]:
             item.setText(col, "—")
-            item.setToolTip(col, "")
+            item.setData(col, Qt.AccessibleDescriptionRole, "")
         item.setForeground(3, QColor(tone(INK)))
 
     def values(self):
@@ -245,7 +245,7 @@ class Ports(RequestPanel):
                 (4, data.get("cwd", "—")),
             ]:
                 item.setText(col, text)
-                item.setToolTip(col, text)
+                item.setData(col, Qt.AccessibleDescriptionRole, text)
             item.setForeground(
                 3, QColor(tone(TEAL if data.get("free") else BLUE if owner else RED))
             )
@@ -399,7 +399,7 @@ class Processes(RequestPanel):
             item.setData(0, Qt.UserRole, row)
             for col, k in [(0, "pid"), (3, "cpu"), (4, "rss"), (5, "since")]:
                 item.setData(col, Qt.UserRole + 1, row[k])
-            item.setToolTip(6, row["cwd"])
+            item.setData(6, Qt.AccessibleDescriptionRole, row["cwd"])
         self.grid.setSortingEnabled(True)
         self.filter()
         if len(rows) == 4096:

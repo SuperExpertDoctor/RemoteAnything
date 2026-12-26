@@ -40,7 +40,7 @@ class Directory(QDialog):
         footer = frame(outer, "card", pad=(12, 9, 12, 9))
         label(footer, tr("已选目录"), 12, GRAY)
         self.selection = label(footer, "—", 13, INK, 550, stretch=1)
-        self.selection.setToolTip("")
+        self.selection.setAccessibleDescription("")
         self.selection.setTextInteractionFlags(Qt.TextSelectableByMouse)
         actions = frame(outer)
         actions.addStretch()
@@ -145,6 +145,13 @@ class GitGraph(QFrame):
         self.repo_icon.setPixmap(icon("git", BLUE, 19).pixmap(19, 19))
         self.name = label(tools, "Git", 15, INK, 650, stretch=1)
         self.name.setProperty("verbatim", True)
+        self.name.setTextFormat(Qt.PlainText)
+        self.head = label(tools, "", 12, BLUE, 600)
+        self.head.setTextFormat(Qt.PlainText)
+        self.head.setProperty("verbatim", True)
+        self.head.setStyleSheet(
+            "background:#E9EFFF;color:#2949AB;border-radius:6px;padding:5px 9px;"
+        )
         self.before = button(
             tools, "", lambda: self.move(-1), "icon", "left", tr("上一页")
         )
@@ -163,7 +170,9 @@ class GitGraph(QFrame):
         self.find.addAction(icon("search"), QLineEdit.LeadingPosition)
         self.find.setClearButtonEnabled(True)
         self.find.setMaxLength(256)
-        self.find.setToolTip(tr("输入时定位本页匹配项，按回车或上下箭头跨页查找。"))
+        self.find.setAccessibleDescription(
+            tr("输入时定位本页匹配项，按回车或上下箭头跨页查找。")
+        )
         self.find.setPlaceholderText(tr("搜索提交、作者或哈希"))
         self.find.setMinimumWidth(70)
         self.find.setMaximumWidth(320)
@@ -214,6 +223,10 @@ class GitGraph(QFrame):
         self.empty.addStretch()
         self.panels.parentWidget().hide()
         self.refresh.setEnabled(False)
+        self.refresh.hide()
+        from .network import Controls
+
+        self.controls = Controls(self)
         self.message.hide()
 
     def resizeEvent(self, event):
@@ -221,6 +234,7 @@ class GitGraph(QFrame):
         self.caption.setVisible(self.width() > 730)
         self.repo_icon.setVisible(self.width() > 680)
         self.name.setVisible(self.width() > 690)
+        self.head.setVisible(self.width() > 890 and bool(self.head.text()))
         self.detail.title.setVisible(self.width() > 680)
         self.detail.compare.setVisible(
             self.width() > 680
@@ -274,6 +288,7 @@ class GitGraph(QFrame):
             return
         changed = self.info and path != self.info["root"]
         self.refresh.setEnabled(bool(self.info and not changed))
+        self.controls.sync()
         self.notice("当前路径尚未打开，点击「打开仓库」查看。" if changed else "")
 
     def show_error(self, reason, path, parent=""):
@@ -395,8 +410,13 @@ class GitGraph(QFrame):
                 result["more"],
             )
             self.branches.setCurrentIndex(self.branches.findData(self.branch))
-            self.branches.setToolTip(self.branches.currentText().replace("<", "‹"))
+            self.branches.setAccessibleDescription(
+                self.branches.currentText().replace("<", "‹")
+            )
             self.present(result["rows"])
+            self.controls.sync()
+            if refresh:
+                self.controls.refreshed()
             if self.branch != branch:
                 self.notice("被移除的分支已重置为全部分支。")
             if lookup:
@@ -415,7 +435,13 @@ class GitGraph(QFrame):
 
     def remember(self, root):
         self.name.setText(posixpath.basename(root.replace("\\", "/")) or root)
-        self.name.setToolTip(root.replace("<", "‹"))
+        self.name.setAccessibleDescription(root.replace("<", "‹"))
+        branch = self.info.get("current", "").removeprefix("refs/heads/")
+        short = self.info.get("head", "")[:8]
+        if len(branch) > 18:
+            branch = branch[:15] + "…"
+        self.head.setText((branch + "  ·  " if branch else "") + short if short else "")
+        self.head.setVisible(self.width() > 890 and bool(short))
         paths = self.node.server.git_paths
         previous = list(paths)
         paths[:] = [root] + [p for p in paths if p != root][:9]
@@ -519,7 +545,9 @@ class GitGraph(QFrame):
         self.reader.request(dict(request, path=self.info["root"]), received)
 
     def retranslate(self):
-        self.find.setToolTip(tr("输入时定位本页匹配项，按回车或上下箭头跨页查找。"))
+        self.find.setAccessibleDescription(
+            tr("输入时定位本页匹配项，按回车或上下箭头跨页查找。")
+        )
         if self.branches.count():
             self.branches.setItemText(0, tr("全部分支"))
         self.table.history.headerDataChanged.emit(Qt.Horizontal, 0, 4)
@@ -535,6 +563,7 @@ class GitGraph(QFrame):
         self.delay.stop()
         self.folders.stop()
         self.reader.stop()
+        self.controls.stop()
         self.cache.clear()
         if self.directory:
             self.directory.reject()

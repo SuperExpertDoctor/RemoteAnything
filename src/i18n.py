@@ -74,7 +74,7 @@ def change_language(window, code):
     for widget in window.findChildren(QAbstractButton):
         if widget.objectName() != "rename" and not hasattr(widget, "nodes"):
             widget.setText(relabel(widget.text()))
-        widget.setToolTip(relabel(widget.toolTip()))
+        widget.setAccessibleDescription(relabel(widget.accessibleDescription()))
     for root in (
         window.gateway,
         window.manager,
@@ -84,7 +84,11 @@ def change_language(window, code):
         if root is None:
             continue
         for label in root.findChildren(QLabel):
-            if not label.property("verbatim") and label.text() and label.text().strip() in (reverse or MESSAGES):
+            if (
+                not label.property("verbatim")
+                and label.text()
+                and label.text().strip() in (reverse or MESSAGES)
+            ):
                 label.setText(relabel(label.text()))
         for field in root.findChildren(QLineEdit):
             field.setPlaceholderText(relabel(field.placeholderText()))

@@ -177,14 +177,14 @@ class ArchiveView(QFrame):
         self.rows[ref] = row
         row.setData(0, Qt.UserRole, ref)
         for i, value in enumerate(columns, 1):
-            row.setToolTip(i, value)
+            row.setData(i, Qt.AccessibleDescriptionRole, value)
         if selectable:
             row.setCheckState(0, Qt.Checked if ref in self.picked else Qt.Unchecked)
         else:
             row.setIcon(0, icon("clock"))
-            row.setToolTip(0, tr("临时连接"))
+            row.setData(0, Qt.AccessibleDescriptionRole, tr("临时连接"))
         row.setIcon(5, icon("more", BLUE))
-        row.setToolTip(5, tr("操作"))
+        row.setData(5, Qt.AccessibleDescriptionRole, tr("操作"))
         return row
 
     def profile_row(self, n):
@@ -197,7 +197,9 @@ class ArchiveView(QFrame):
         row.setIcon(1, icon("server", GRAY, 15))
         if s.credential_id:
             row.setIcon(1, icon("key", BLUE, 15))
-            row.setToolTip(1, s.name + " · " + tr("已保存凭据"))
+            row.setData(
+                1, Qt.AccessibleDescriptionRole, s.name + " · " + tr("已保存凭据")
+            )
         color = TEAL if n.active else GRAY
         row.setIcon(4, icon("dot", color, 14))
         row.setForeground(4, QColor(tone(color)))
@@ -220,7 +222,7 @@ class ArchiveView(QFrame):
             info = [path.name, tr("记录无法读取"), "—", "—"]
         row = self.add_row(path, info)
         row.setIcon(5, icon("open", BLUE))
-        row.setToolTip(5, tr("查看"))
+        row.setData(5, Qt.AccessibleDescriptionRole, tr("查看"))
 
     def turn(self, step):
         self.picked.clear()
@@ -336,6 +338,13 @@ class ArchiveView(QFrame):
         self.edit(None)
 
     def edit(self, node):
+        if node:
+            if self.dialog:
+                self.dialog.accept()
+            self.w.manage()
+            self.w.manager.choose([node], True)
+            self.w.manager.table.scrollToItem(self.w.manager.rows[node][0])
+            return
         edited = self.w.edit_server(node, archive=True)
         if self.dialog and edited and edited.conn:
             self.dialog.accept()
@@ -379,7 +388,7 @@ class ArchiveView(QFrame):
         actions = QMenu(self)
         actions.addAction(tr("进入") if n.active else tr("连接"), lambda: self.enter(n))
         if n.archived:
-            edit = actions.addAction(tr("编辑服务器"), lambda: self.edit(n))
+            edit = actions.addAction(tr("服务器管理"), lambda: self.edit(n))
             edit.setEnabled(not n.conn and not n.retry_at)
             if n.server.credential_id:
                 actions.addAction(tr("忘记凭据"), lambda: self.w.forget_login(n))

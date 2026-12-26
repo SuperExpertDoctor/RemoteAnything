@@ -73,7 +73,7 @@ def autorun(enable=None):
     return matches
 
 
-def connection_icon(base):
+def connection_icon(base, corner="br"):
     image = QIcon()
     for size in (16, 22, 24, 32, 48, 64, 128, 256):
         pix = base.pixmap(size, size)
@@ -84,8 +84,8 @@ def connection_icon(base):
             painter.setPen(QPen(Qt.white, max(1, size / 24)))
             painter.setBrush(QColor("#EF334E"))
             painter.drawEllipse(
-                round(size * 0.60),
-                round(size * 0.60),
+                round(size * (0.05 if corner in ("tl", "bl") else 0.60)),
+                round(size * (0.05 if corner in ("tl", "tr") else 0.60)),
                 round(size * 0.35),
                 round(size * 0.35),
             )

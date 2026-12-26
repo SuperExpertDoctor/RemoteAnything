@@ -6,7 +6,6 @@ from dataclasses import dataclass, field
 
 from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtWidgets import (
-    QApplication,
     QSizePolicy,
     QTabBar,
     QToolButton,
@@ -57,29 +56,6 @@ class SessionTabs(QTabBar):
         self.tabCloseRequested.connect(self.close_tab)
         self.hide()
 
-    def mousePressEvent(self, event):
-        index = self.tabAt(event.position().toPoint())
-        self.press = None
-        if (
-            index >= 0
-            and event.button() == Qt.LeftButton
-            and self.active == self.tabData(index)
-            and self.active not in (None, "records", "fleet")
-        ):
-            self.press = (self.active, event.position())
-        super().mousePressEvent(event)
-
-    def mouseReleaseEvent(self, event):
-        press, self.press = self.press, None
-        super().mouseReleaseEvent(event)
-        if (
-            press
-            and self.active == press[0]
-            and (press[1] - event.position()).manhattanLength()
-            < QApplication.startDragDistance()
-        ):
-            self.w.rename_server(press[0])
-
     def clicked(self, index):
         # Clicking the last focused tab while in the manager emits no currentChanged.
         if index >= 0 and self.active is None and index == self.currentIndex():
@@ -127,7 +103,7 @@ class SessionTabs(QTabBar):
             close.setObjectName("tabClose")
             close.setFixedSize(24, 24)
             close.setText("×")
-            close.setToolTip(tr("关闭标签页，SSH 保持连接"))
+            close.setAccessibleDescription(tr("关闭标签页，SSH 保持连接"))
             close.clicked.connect(lambda: self.close_tab(self.index(key)))
             self.setTabButton(index, QTabBar.RightSide, holder)
             self.describe(index, key)
@@ -145,9 +121,7 @@ class SessionTabs(QTabBar):
             return
         s = key.server
         self.setTabText(i, s.name.replace("&", "&&"))
-        self.setTabToolTip(
-            i, tr("{0}  ·  {1}  ·  点击当前标签重命名").format(s.display, tr(key.state))
-        )
+        self.setAccessibleTabName(i, f"{s.name}  ·  {s.display}  ·  {tr(key.state)}")
         self.setTabIcon(i, icon("dot", state_color(key), 15))
 
     def sync(self):

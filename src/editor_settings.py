@@ -70,7 +70,7 @@ def editor_settings(dialog, box):
             )
             entry = w.editors.items.get(name)
             path = entry.path if entry else ""
-            field.setToolTip(path if not manual else field.text())
+            field.setAccessibleDescription(path if not manual else field.text())
             field.setPlaceholderText(path or tr("自动检测本地程序路径"))
             if w.editors.busy:
                 message, color = tr("正在检测…"), GRAY

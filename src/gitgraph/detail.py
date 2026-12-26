@@ -176,10 +176,10 @@ class Details(QFrame):
         self.commit = commit
         sha, parents, _, _, subject = commit
         self.title.setText(subject)
-        self.title.setToolTip(subject.replace("<", "‹"))
+        self.title.setAccessibleDescription(subject.replace("<", "‹"))
         self.copy.show()
         self.copy.setText(sha[:8])
-        self.copy.setToolTip(tr("复制完整哈希") + "\n" + sha)
+        self.copy.setAccessibleDescription(tr("复制完整哈希") + "\n" + sha)
         with QSignalBlocker(self.parents):
             self.parents.clear()
             for i, p in enumerate(parents):
@@ -215,7 +215,7 @@ class Details(QFrame):
         items = []
         for i, (name, status, _, _) in enumerate(self.files):
             item = QTreeWidgetItem([name.replace("\n", "↵").replace("\t", "⇥"), status])
-            item.setToolTip(0, name.replace("<", "‹"))
+            item.setData(0, Qt.AccessibleDescriptionRole, name.replace("<", "‹"))
             item.setData(0, Qt.UserRole, i)
             items.append(item)
         self.tree.addTopLevelItems(items)

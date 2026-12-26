@@ -123,3 +123,28 @@ def overlay(window, online):
         if handle:
             ctypes.windll.user32.DestroyIcon(ptr(handle))
         call(2)(obj)  # Release
+
+
+def free_icons(window):
+    for handle in getattr(window, "_icons", ()):
+        ctypes.windll.user32.DestroyIcon(ctypes.c_void_p(handle))
+    window._icons = []
+
+
+def window_icons(window, icon):
+    """For nonstandard corners supply the full icon, never a second overlay."""
+    if sys.platform != "win32":
+        return
+    user = ctypes.WinDLL("user32")
+    ptr = ctypes.c_void_p
+    user.SendMessageW.argtypes = [ptr, ctypes.c_uint, ctypes.c_size_t, ptr]
+    user.SendMessageW.restype = ptr
+    handles = []
+    for kind, metric in ((0, 49), (1, 11)):
+        size = user.GetSystemMetrics(metric)
+        handle = icon.pixmap(size, size).toImage().toHICON()
+        if handle:
+            user.SendMessageW(int(window.winId()), 0x80, kind, handle)
+            handles.append(handle)
+    free_icons(window)
+    window._icons = handles

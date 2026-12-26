@@ -298,7 +298,7 @@ class Launcher(QObject):
             )
             item = self.combo.model().item(i)
             item.setEnabled(not entry.error)
-            item.setToolTip(tr(entry.error) or entry.path)
+            item.setAccessibleDescription(tr(entry.error) or entry.path)
         if not self.combo.model().item(self.combo.currentIndex()).isEnabled():
             for i in range(self.combo.count()):
                 if self.combo.model().item(i).isEnabled():
@@ -309,9 +309,13 @@ class Launcher(QObject):
             self.node.active and self.pane.tree.isEnabled() and bool(self.pane.path)
         )
         self.go.setEnabled(bool(available and item.isEnabled() and not editors.busy))
-        tip = item.toolTip() if available else tr("请先连接服务器并等待目录加载完成。")
-        self.go.setToolTip(tip)
-        self.combo.setToolTip(tip)
+        tip = (
+            item.accessibleDescription()
+            if available
+            else tr("请先连接服务器并等待目录加载完成。")
+        )
+        self.go.setAccessibleDescription(tip)
+        self.combo.setAccessibleDescription(tip)
 
     def launch(self):
         self.update()
