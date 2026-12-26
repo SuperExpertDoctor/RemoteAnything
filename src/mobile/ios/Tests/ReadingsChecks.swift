@@ -11,7 +11,45 @@ enum ReadingsChecks {
         """
     }
 
+    @MainActor
+    static func checkPollLimit() async throws {
+        let budget = TrainingPollBudget()
+        let first = UUID(), second = UUID()
+        try await budget.acquire(first)
+        try await budget.acquire(second)
+        let pending = (0..<8).map { _ in UUID() }
+        var workers: [Task<Void, Error>] = []
+        for id in pending {
+            let worker = Task { @MainActor in try await budget.acquire(id) }
+            workers.append(worker)
+            while budget.queuedCount < workers.count { await Task.yield() }
+        }
+        precondition(budget.active.count == 2 && budget.queuedCount == 8)
+        do {
+            try await budget.acquire(UUID())
+            preconditionFailure("An extra request should not grow the queue")
+        } catch is MetricsFailure {}
+        workers[0].cancel()
+        budget.withdraw(pending[1])
+        for worker in workers.prefix(2) {
+            do {
+                try await worker.value
+                preconditionFailure("A cancelled request acquired a slot")
+            } catch is CancellationError {}
+        }
+        precondition(budget.queuedCount == 6)
+        budget.release(first)
+        for (id, worker) in zip(pending.dropFirst(2), workers.dropFirst(2)) {
+            precondition(budget.active == [id, second])
+            try await worker.value
+            budget.release(id)
+        }
+        budget.release(second)
+        precondition(budget.active.isEmpty && budget.queuedCount == 0)
+    }
+
     static func main() async throws {
+        try await checkPollLimit()
         let sample = try await ProbeReading.decode("""
         Ignore banners
         RA_METRICS {"memory":[4194304,8388608],"counters":[5,40,20,9000,400],"disks":[["/",36,80]],"cores":4,"gpu":[["0","NVIDIA RTX",4,512,20480,33]]}

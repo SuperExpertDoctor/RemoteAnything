@@ -98,7 +98,7 @@ struct ServerView: View {
                     Button { workspace.showServers = true } label: {
                         HStack(spacing:6) {
                             Circle().fill(session.stale ? .orange : .green).frame(width:8,height:8)
-                            Text(session.host.name).font(.subheadline.weight(.semibold)).lineLimit(1).frame(maxWidth:135)
+                            Text(session.host.name).font(.subheadline.weight(.semibold)).lineLimit(1).truncationMode(.middle).frame(maxWidth:135,alignment:.leading)
                             Image(systemName:"chevron.down").font(.caption2)
                         }
                     }.accessibilityLabel("切换服务器")

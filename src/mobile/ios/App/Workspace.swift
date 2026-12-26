@@ -108,6 +108,9 @@ final class Workspace: ObservableObject {
     private let key = "profiles.v1"
 
     init() {
+        live.dismissed = { [weak self] id in
+            self?.sessions.first(where: { $0.id == id })?.metrics.unpin()
+        }
         if let raw = UserDefaults.standard.data(forKey: key),
            let list = try? JSONDecoder().decode([HostProfile].self, from: raw) { profiles = list }
         if ProcessInfo.processInfo.arguments.contains("-demo") { demo() }

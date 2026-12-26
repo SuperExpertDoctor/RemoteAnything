@@ -73,53 +73,6 @@ struct BoardEndpoint {
     var url: URL? { URL(string: "http://127.0.0.1:\(local)/") }
 }
 
-// Limit the peak memory of simultaneous remote responses and JSON decoders.
-// Foreground polls and manual refreshes share this FIFO, including during
-// server/directory switches. A queued request never retains a response body.
-@MainActor
-final class TrainingPollBudget {
-    static let shared = TrainingPollBudget()
-    private(set) var active: Set<UUID> = []
-    private var waiting: [(id: UUID, continuation: CheckedContinuation<Bool, Never>)] = []
-    var queuedCount: Int { waiting.count }
-
-    func acquire(_ id: UUID) async throws {
-        try Task.checkCancellation()
-        if active.count < 2 {
-            active.insert(id)
-            return
-        }
-        guard waiting.count < 8 else {
-            throw MetricsFailure("正在同步其他服务器，下一轮将自动重试。")
-        }
-        let granted = await withTaskCancellationHandler {
-            await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
-                if Task.isCancelled {
-                    continuation.resume(returning: false)
-                } else {
-                    waiting.append((id, continuation))
-                }
-            }
-        } onCancel: {
-            Task { @MainActor in self.withdraw(id) }
-        }
-        if !granted { throw CancellationError() }
-    }
-
-    func withdraw(_ id: UUID) {
-        if let index = waiting.firstIndex(where: { $0.id == id }) {
-            waiting.remove(at: index).continuation.resume(returning: false)
-        }
-    }
-
-    func release(_ id: UUID) {
-        guard active.remove(id) != nil, !waiting.isEmpty else { return }
-        let next = waiting.removeFirst()
-        active.insert(next.id)
-        next.continuation.resume(returning: true)
-    }
-}
-
 @MainActor
 final class MetricsModel: ObservableObject {
     enum Pin: Equatable {
