@@ -38,7 +38,11 @@ class Board {
             else if(read!=LIBSSH2_ERROR_EAGAIN) return false;
         }
         if(!c.buffer.empty()) {
-            auto sent=send(c.fd,c.buffer.data(),c.buffer.size(),MSG_NOSIGNAL|MSG_DONTWAIT);
+            int flags=MSG_DONTWAIT;
+#if defined(MSG_NOSIGNAL)
+            flags|=MSG_NOSIGNAL;
+#endif
+            auto sent=send(c.fd,c.buffer.data(),c.buffer.size(),flags);
             if(sent>0) c.buffer.erase(0,sent);
             else if(errno!=EAGAIN && errno!=EWOULDBLOCK) return false;
         }
@@ -57,6 +61,15 @@ class Board {
                 break;
             }
             int client=accept(listener,nullptr,nullptr);
+#if defined(SO_NOSIGPIPE)
+            if(client>=0) {
+                int on=1;
+                if(setsockopt(client,SOL_SOCKET,SO_NOSIGPIPE,&on,sizeof(on))) {
+                    close(client);
+                    client=-1;
+                }
+            }
+#endif
             if(client>=0) {
                 auto ch=clients.size()<12 ?
                     libssh2_channel_direct_tcpip(ssh,"127.0.0.1",remote):nullptr;
@@ -75,10 +88,11 @@ class Board {
     }
 public:
     Board(LIBSSH2_SESSION* conn,mutex& lock):ssh(conn),gate(lock){}
-    int start(const string& command,int remote) {
+    int start(const string& command,int remote,int local=0) {
         listener=socket(AF_INET,SOCK_STREAM,0);
         sockaddr_in address{};
         address.sin_family=AF_INET;
+        address.sin_port=htons(local);
         address.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
         socklen_t size=sizeof(address);
         auto ptr=reinterpret_cast<sockaddr*>(&address);

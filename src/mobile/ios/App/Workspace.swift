@@ -1,0 +1,183 @@
+import SwiftUI
+import UserNotifications
+
+struct Notice: Identifiable {
+    let id = UUID()
+    let title: String
+    let host: String
+    let endpoint: String
+    let time = Date()
+    var unread = true
+}
+
+enum Pane: Int, CaseIterable, Identifiable {
+    case resources, training, terminal, files, tools
+    var id: Int { rawValue }
+    var name: String { ["资源","训练","终端","文件","更多"][rawValue] }
+    var fullName: String { ["资源监视","训练看板","终端","远程文件","更多工具"][rawValue] }
+    var symbol: String { ["waveform.path.ecg", "chart.xyaxis.line", "terminal", "folder", "ellipsis.circle"][rawValue] }
+}
+
+@MainActor
+final class HostSession: ObservableObject, Identifiable {
+    let host: HostProfile
+    var id: UUID { host.id }
+    let remote: RemoteClient
+    let metrics = MetricsModel()
+    let console = ConsoleBuffer()
+    let files = FileBrowser()
+    @Published var pane = Pane.resources
+    @Published var stale = false
+    private var poll: Task<Void, Never>?
+    private var generation = UUID()
+    private var finished = false
+
+    init(host: HostProfile, remote: RemoteClient) {
+        self.host = host
+        self.remote = remote
+        if remote.demo { metrics.seedDemo() }
+    }
+
+    func watch(_ active: Bool, workspace: Workspace) {
+        if !active {
+            generation = UUID()
+            poll?.cancel()
+            poll = nil
+            return
+        }
+        guard !remote.demo, !finished, poll == nil else { return }
+        let stamp = generation
+        let client = remote
+        let model = metrics
+        poll = Task { [weak self, weak workspace] in
+            var failures = 0
+            var refresh = true
+            while !Task.isCancelled {
+                do {
+                    try await model.sample(client)
+                    guard !Task.isCancelled, stamp == self?.generation else { return }
+                    failures = 0
+                    self?.stale = false
+                    if refresh { try? await model.syncTraining(client) }
+                    refresh.toggle()
+                } catch {
+                    guard !Task.isCancelled, stamp == self?.generation else { return }
+                    failures += 1
+                    self?.stale = true
+                    if failures >= 3, let self {
+                        if (try? await client.exec("printf RA_OK"))?.contains("RA_OK") == true {
+                            if failures == 3 { workspace?.notify("采样失败，请检查远端 Python 3 和 /proc", host: self.host) }
+                        } else if !Task.isCancelled && stamp == self.generation {
+                            workspace?.notify("SSH 连接中断", host: self.host)
+                            workspace?.disconnect(self.id)
+                            return
+                        }
+                    }
+                }
+                try? await Task.sleep(for: .seconds(5))
+            }
+        }
+    }
+
+    func stop() {
+        finished = true
+        generation = UUID()
+        poll?.cancel()
+        poll = nil
+        metrics.reset()
+        files.reset()
+        console.clear()
+        Task { [remote] in await remote.disconnect() }
+    }
+}
+
+@MainActor
+final class Workspace: ObservableObject {
+    @Published var profiles: [HostProfile] = []
+    @Published var sessions: [HostSession] = []
+    @Published var current: UUID?
+    @Published var notices: [Notice] = []
+    @Published var issue: String?
+    @Published var showServers = false
+    @Published var showNotices = false
+    @Published var active = true
+    @Published var pendingFile: URL?
+    let live = LiveMonitor()
+    var selected: HostSession? { sessions.first { $0.id == current } ?? sessions.first }
+    private let key = "profiles.v1"
+
+    init() {
+        if let raw = UserDefaults.standard.data(forKey: key),
+           let list = try? JSONDecoder().decode([HostProfile].self, from: raw) { profiles = list }
+        if ProcessInfo.processInfo.arguments.contains("-demo") { demo() }
+    }
+
+    func demo() {
+        if let open = sessions.first(where: { $0.remote.demo }) { current = open.id; showServers = false; return }
+        let host = HostProfile(alias: "训练机 A", host: "192.0.2.10", user: "train")
+        let s = HostSession(host: host, remote: RemoteClient(demo: true))
+        let flags = ProcessInfo.processInfo.arguments
+        if let i = flags.firstIndex(of: "-pane"), flags.count > i + 1, let p = Int(flags[i+1]) {
+            s.pane = Pane(rawValue: p) ?? .resources
+        }
+        append(s)
+        notify("GPU 3 已空闲", host: host, simulated: true)
+        if flags.contains("-notices") { showNotices = true }
+    }
+
+    func update(_ profile: HostProfile) {
+        profiles.removeAll { $0.id == profile.id }
+        profiles.insert(profile, at: 0)
+        persist()
+    }
+    private func persist() {
+        do { UserDefaults.standard.set(try JSONEncoder().encode(profiles), forKey: key) }
+        catch { issue = "无法保存服务器信息" }
+    }
+    func delete(_ target: HostProfile) {
+        do {
+            try Keychain.remove(target.id)
+            disconnect(target.id)
+            profiles.removeAll { $0.id == target.id }
+            persist()
+        } catch { issue = error.localizedDescription }
+    }
+    func append(_ session: HostSession) {
+        let profile = session.host
+        sessions.append(session)
+        session.metrics.idleChanged = { [weak self] message in self?.notify(message, host: profile) }
+        session.metrics.pinned = { [weak self] title, value, detail, trend in
+            guard let self else { return }
+            for other in self.sessions where other.id != profile.id { other.metrics.unpin() }
+            self.live.show(profile, metric: title, value: value, detail: detail, trend: trend)
+        }
+        current = profile.id
+        showServers = false
+        session.watch(active, workspace: self)
+        if !session.remote.demo { notify("SSH 连接成功", host: profile) }
+    }
+    func foreground(_ state: Bool) {
+        active = state
+        sessions.forEach { $0.watch(state, workspace: self) }
+    }
+    func disconnect(_ id: UUID) {
+        guard let item = sessions.first(where: { $0.id == id }) else { return }
+        if live.active == id { live.end() }
+        item.stop()
+        sessions.removeAll { $0.id == id }
+        if current == id { current = sessions.first?.id }
+        if sessions.isEmpty { showServers = false }
+    }
+    func notify(_ title: String, host: HostProfile, simulated: Bool = false) {
+        notices.insert(Notice(title: title, host: host.name, endpoint: host.endpoint), at: 0)
+        if notices.count > 80 { notices.removeLast(notices.count - 80) }
+        guard !simulated, UserDefaults.standard.bool(forKey: "alerts") else { return }
+        let content = UNMutableNotificationContent()
+        content.title = host.alias.isEmpty ? "RemoteAnything" : host.alias
+        content.body = title
+        content.sound = .default
+        UNUserNotificationCenter.current().add(UNNotificationRequest(
+            identifier: host.id.uuidString + (title.contains("GPU") ? ".gpu" : ".ssh"),
+            content: content, trigger: nil)) { _ in }
+    }
+}

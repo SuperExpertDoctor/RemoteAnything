@@ -2,6 +2,7 @@
 #include <libssh2.h>
 #include <libssh2_sftp.h>
 #include <fcntl.h>
+#include <cerrno>
 #include <netdb.h>
 #include <poll.h>
 #include <unistd.h>
@@ -46,6 +47,10 @@ inline int dial(const string& name,const string& port) {
     for(auto p=list;p;p=p->ai_next) {
         int fd=socket(p->ai_family,p->ai_socktype,p->ai_protocol);
         if(fd<0) continue;
+#if defined(SO_NOSIGPIPE)
+        int on=1;
+        if(setsockopt(fd,SOL_SOCKET,SO_NOSIGPIPE,&on,sizeof(on))) { close(fd); continue; }
+#endif
         if(fcntl(fd,F_SETFL,O_NONBLOCK)==0) {
             int rc=connect(fd,p->ai_addr,p->ai_addrlen);
             if(rc!=0 && errno==EINPROGRESS) {

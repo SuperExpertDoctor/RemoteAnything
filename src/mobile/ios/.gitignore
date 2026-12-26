@@ -1,0 +1,10 @@
+Generated/
+*.xcodeproj/
+DerivedData/
+*.xcuserstate
+*.mobileprovision
+*.ipa
+*.xcarchive/
+.sim-results/
+.build/
+.DS_Store

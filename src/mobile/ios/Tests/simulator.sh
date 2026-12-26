@@ -1,0 +1,50 @@
+#!/bin/bash
+# Takes only deterministic, isolated demo data. Never read runner secrets or real SSH profiles.
+set -euo pipefail
+out="$PWD/.sim-results"
+mkdir -p "$out"
+app="$PWD/build/Build/Products/Debug-iphonesimulator/RemoteAnything.app"
+bundle=io.remoteanything.mobile.ios
+test -f "$app/probe.py" && test -f "$app/events.py" && test -d "$app/PlugIns/Monitor.appex"
+choose() {
+  xcrun simctl list devices available -j | python3 -c '
+import json,sys
+choices=[]
+for r,devices in json.load(sys.stdin)["devices"].items():
+    if "iOS-" not in r: continue
+    for d in devices:
+        if not d["name"].startswith(sys.argv[1]): continue
+        choices.append((r, "Pro" in d["name"], d["name"],d["udid"]))
+print(max(choices)[-1])' "$1"
+}
+capture() {
+  local name=$1
+  shift
+  local pid
+  pid=$(xcrun simctl launch --terminate-running-process "$target" "$bundle" -demo -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN "$@" | awk '{print $NF}')
+  sleep 4
+  xcrun simctl io "$target" screenshot "$out/$name.png"
+  xcrun simctl spawn "$target" launchctl list | grep -F "$bundle" | grep -E "^$pid[[:space:]]" > /dev/null || {
+    echo "::error::Simulator process exited unexpectedly ($name)"
+    exit 1
+  }
+}
+for device in iPhone iPad; do
+  target=$(choose "$device")
+  xcrun simctl bootstatus "$target" -b
+  xcrun simctl install "$target" "$app"
+  xcrun simctl status_bar "$target" override --time 09:41 --batteryState charged --batteryLevel 100
+  if [[ "$device" == iPhone ]]; then
+    capture resources -pane 0
+    capture training -pane 1
+    capture terminal -pane 2
+    capture files -pane 3
+    capture tools -pane 4
+    capture notifications -pane 1 -notices
+    xcrun simctl ui "$target" appearance dark
+    capture dark -pane 1
+  else
+    capture tablet -pane 1
+  fi
+  xcrun simctl shutdown "$target"
+done

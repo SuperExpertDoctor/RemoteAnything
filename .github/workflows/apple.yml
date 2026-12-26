@@ -1,0 +1,73 @@
+name: Apple client
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'src/mobile/ios/**'
+      - 'src/mobile/shared/**'
+      - 'src/mobile/harmony/entry/src/main/cpp/*.hpp'
+      - 'src/training/events.py'
+      - '.github/workflows/apple.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apple-client-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 32
+    defaults:
+      run:
+        working-directory: src/mobile/ios
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        id: xcode
+        run: |
+          xcodebuild -version
+          echo "version=$(xcodebuild -version | tail -1 | awk '{print $NF}')" >> "$GITHUB_OUTPUT"
+          command -v xcodegen || brew install xcodegen
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+      - uses: actions/cache/restore@v4
+        id: native
+        with:
+          path: src/mobile/ios/Native/vendor
+          key: ios-v1-${{ runner.arch }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('src/mobile/ios/Native/prepare.sh') }}
+      - name: Compile pinned SSH dependencies
+        if: steps.native.outputs.cache-hit != 'true'
+        run: |
+          if [[ $(uname -m) == arm64 ]]; then export SIM_ARM64_ONLY=1; fi
+          bash Native/prepare.sh
+      - uses: actions/cache/save@v4
+        if: steps.native.outputs.cache-hit != 'true'
+        with:
+          path: src/mobile/ios/Native/vendor
+          key: ${{ steps.native.outputs.cache-primary-key }}
+      - name: Generate project and compile
+        run: |
+          xcodegen generate
+          set -o pipefail
+          xcodebuild -scheme RemoteAnything -project RemoteAnything.xcodeproj -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' -configuration Debug -derivedDataPath build \
+            ARCHS="$(uname -m)" ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO build | tee build-output.log
+      - name: Launch iPhone and iPad demo
+        run: bash Tests/simulator.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: apple-simulator
+          path: |
+            src/mobile/ios/.sim-results/*.png
+            src/mobile/ios/build-output.log
+          include-hidden-files: true
+          retention-days: 5
+          if-no-files-found: warn
