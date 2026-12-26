@@ -28,9 +28,10 @@ jobs:
           g++ -std=c++17 -Wall -Wextra -Werror shared/test.cpp -o "$RUNNER_TEMP/test-core"
           "$RUNNER_TEMP/test-core"
           python3 shared/test_probe.py
-      - uses: android-actions/setup-android@v3
       - name: Install native toolchain
-        run: sdkmanager "platforms;android-35" "ndk;28.2.13676358" "cmake;3.22.1"
+        run: |
+          sdkmanager="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -1)"
+          "$sdkmanager" "platforms;android-35" "ndk;28.2.13676358" "cmake;3.22.1"
       - name: Assemble test APK
         run: gradle -p android :app:assembleDebug --stacktrace
       - name: Verify, rename and checksum
