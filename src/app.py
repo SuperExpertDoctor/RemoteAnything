@@ -14,6 +14,7 @@ from PySide6.QtCore import QLockFile, QSettings, Qt, QTimer
 from PySide6.QtGui import QColor, QIcon, QPalette
 from PySide6.QtWidgets import (
     QApplication,
+    QBoxLayout,
     QComboBox,
     QInputDialog,
     QLineEdit,
@@ -74,6 +75,7 @@ from visual import (
     label,
     layout,
     line,
+    tone,
 )
 
 HOME = data_root()
@@ -268,7 +270,10 @@ class Window(QMainWindow):
         self.screens.addWidget(root)
         row = layout(root, gap=0)
         left = frame(row, "sidebar", True, (12, 16, 12, 12), 4)
-        left.parentWidget().setMinimumWidth(223)
+        self.sidebar = left.parentWidget()
+        self.sidebar.setMinimumWidth(223)
+        self.sidebar_toggle = button(left, "", self.toggle_sidebar, "nav", "collapse")
+        line(left)
         middle = frame(left, vertical=True, gap=0, stretch=1)
         self.nav_scroll, self.nav = self.scroll_area(middle, 5)
         self.nav_scroll.setMinimumHeight(90)
@@ -276,11 +281,19 @@ class Window(QMainWindow):
         left.addSpacing(6)
         line(left)
         tools = frame(left, gap=4)
-        button(tools, tr("设置"), lambda: settings(self), "link", "settings")
-        self.notice.attach(tools)
+        self.sidebar_tools = tools
+        self.settings_button = button(
+            tools, tr("设置"), lambda: settings(self), "link", "settings"
+        )
+        bell = self.notice.attach(tools)
+        tools.setAlignment(bell, Qt.AlignHCenter)
         tools.addStretch()
-        style = button(
-            tools, tr("主题"), lambda: switch_theme(self, style), "link", "theme"
+        self.theme_button = button(
+            tools,
+            tr("主题"),
+            lambda: switch_theme(self, self.theme_button),
+            "link",
+            "theme",
         )
         main = frame(row, vertical=True, gap=0, stretch=1)
         self.top = frame(main, "bar", pad=(26, 15, 24, 15), gap=10)
@@ -296,11 +309,62 @@ class Window(QMainWindow):
         self.hint = label(self.footer, "", 12, GRAY, stretch=1)
         self.timestamp = label(self.footer, "", 12, GRAY)
         self.workspace_split = split_layout(self, "workspace", row, [236, 980])
+        self.sidebar_compact = self.preferences.value("split/compact", False, type=bool)
+        self.update_sidebar()
         self.gateway = Login(self)
         self.manager = Manager(self)
         self.screens.addWidget(self.manager)
         self.screens.addWidget(self.gateway)
         self.home(True)
+
+    def toggle_sidebar(self):
+        self.sidebar_compact = not self.sidebar_compact
+        self.preferences.setValue("split/compact", self.sidebar_compact)
+        self.update_sidebar()
+        if self.page == 1:
+            self.render()
+
+    def update_sidebar(self):
+        compact = self.sidebar_compact
+        side, split = self.sidebar, self.workspace_split
+        margin = 8 if compact else 12
+        side.layout().setContentsMargins(margin, 10, margin, 12)
+        self.nav.setContentsMargins(0, 0, 0 if compact else 8, 4)
+        self.sidebar_tools.setDirection(
+            QBoxLayout.TopToBottom if compact else QBoxLayout.LeftToRight
+        )
+        self.sidebar_labels()
+        if compact:
+            side.setFixedWidth(66)
+            split.setSizes([66, max(1, split.width() - 74)])
+        else:
+            side.setMaximumWidth(16777215)
+            side.setMinimumWidth(223)
+            stored = self.preferences.value("split/workspace")
+            if stored:
+                split.restoreState(stored)
+            else:
+                split.setSizes([236, max(1, split.width() - 244)])
+        split.handle(1).setEnabled(not compact)
+
+    def sidebar_labels(self):
+        compact = self.sidebar_compact
+        name = tr("展开侧边栏") if compact else tr("收起侧边栏")
+        toggle = self.sidebar_toggle
+        toggle.setAccessibleName(name)
+        toggle.setIcon(icon("expand" if compact else "collapse", GRAY))
+        toggle.setText("" if compact else "   " + name)
+        toggle.setStyleSheet(
+            "text-align:center;padding:0;" if compact else "color:" + tone(GRAY)
+        )
+        for btn, title in ((self.settings_button, "设置"), (self.theme_button, "主题")):
+            btn.setAccessibleName(tr(title))
+            btn.setText("" if compact else tr(title))
+        for i, btn in getattr(self, "navigation", {}).items():
+            title = tr(PAGES[i][0])
+            btn.setText("" if compact else "   " + title)
+            btn.setAccessibleName(title)
+            btn.setStyleSheet("text-align:center;padding:0;" if compact else "")
 
     def new_connection(self):
         self.form.clear_fields()
@@ -400,6 +464,11 @@ class Window(QMainWindow):
                 badge(self.top, tr(n.state), 1 if n.active else 0)
             badge(self.top, tr("只读"), 2)
             self.top.addStretch()
+        elif self.page == 10:
+            if not self.filter:
+                badge(self.top, n.state, 1 if n.active else 0)
+            endpoint_text = label(self.top, n.server.display, 13, GRAY, stretch=1)
+            endpoint_text.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         else:
             label(self.overview, n.server.name, 15, INK, 650)
             badge(self.overview, n.state, 1 if n.active else 0)
@@ -421,6 +490,13 @@ class Window(QMainWindow):
                     from integration import Launcher
 
                     tool.launcher = Launcher(tool.pane, self, n)
+                elif self.page == 10:
+                    from research.dialog import ResearchPanel
+
+                    job = self.training.selected.get(n)
+                    tool = ResearchPanel(
+                        self, n, job if job in n.jobs else None, embedded=True
+                    )
                 elif self.page == 9:
                     from gitgraph.panel import GitGraph
 
@@ -444,11 +520,18 @@ class Window(QMainWindow):
             self.workspaces.setCurrentWidget(n.tools[self.page])
             if self.page == 9:
                 n.tools[9].controls.attach(self.top)
+            elif self.page == 10:
+                n.tools[10].refresh_jobs()
         else:
             card = frame(self.stack, "card", True, 28, 12)
             label(card, n.error or tr("请先连接服务器"), 16, INK, 600, wrap=True)
             button(card, tr("服务器管理"), self.manage, "primary", "server")
             self.stack.addStretch()
+
+    def open_research(self, node, path):
+        if node in self.nodes and node.active:
+            self.activate(node, 10)
+            node.tools[10].open_path(path)
 
     def open_git(self, node, path):
         if node in self.nodes and node.active:
@@ -516,7 +599,7 @@ class Window(QMainWindow):
             self.activate("records")
             return
         target = self.filter or "fleet"
-        if not self.filter and (self.tabs.active != "fleet" or page in (3, 4, 9)):
+        if not self.filter and (self.tabs.active != "fleet" or page in (3, 4, 9, 10)):
             target = next((n for n in self.nodes if n.active), "fleet")
         self.activate(target, page)
 
@@ -588,11 +671,7 @@ class Window(QMainWindow):
         if self.closing:
             return
         self.dirty = False
-        self.training.viewing = False
-        self.training.charts = []
-        self.training.status_label = None
-        self.training.table = None
-        self.training.watch = None
+        self.training.reset_page()
         if (
             hasattr(self, "templates")
             and self.templates.node
@@ -618,7 +697,7 @@ class Window(QMainWindow):
         self.host_fields = {}
         self.watch_fields = {}
         self.scroll.show()
-        self.footer.parentWidget().setVisible(self.page not in (3, 6, 8, 9))
+        self.footer.parentWidget().setVisible(self.page not in (3, 6, 8, 9, 10))
         if self.page not in (5, 8):
             self.workspaces.hide()
         scroll = self.scroll.verticalScrollBar()
@@ -626,9 +705,9 @@ class Window(QMainWindow):
         self.views = {}
         self.stack.setSpacing(12 if self.page == 1 else 15)
         self.stack.setAlignment(Qt.AlignTop)
-        self.top.parentWidget().setFixedHeight(62 if self.page == 9 else 80)
+        self.top.parentWidget().setFixedHeight(66 if self.page in (9, 10) else 80)
         self.overview.parentWidget().setVisible(
-            self.page != 9 and (not self.filter or self.page in (3, 4))
+            self.page not in (9, 10) and (not self.filter or self.page in (3, 4))
         )
         for box in (self.top, self.overview, self.stack):
             clear(box)
@@ -648,6 +727,7 @@ class Window(QMainWindow):
                 )
                 for i, (caption, glyph) in PAGES.items()
             }
+            self.sidebar_labels()
         for i, b in self.navigation.items():
             kind = "selected" if self.page == i else "nav"
             if b.objectName() != kind:
@@ -657,14 +737,14 @@ class Window(QMainWindow):
                 b.style().polish(b)
         title = tr("存档中心") if self.page == 5 else tr(PAGES[self.page][0])
         label(self.top, title, 23, INK, 700)
-        if self.filter and self.page in (0, 1, 2, 6, 7, 9):
+        if self.filter and self.page in (0, 1, 2, 6, 7, 9, 10):
             n = self.filter
             badge(self.top, tr(n.state), 1 if n.active else 3 if n.error else 0)
             if self.page in (0, 2, 6):
                 from inspector import available_text
 
                 self.gpu_count = label(self.top, available_text(n), 14, BLUE, 600)
-        if self.page != 9 or not self.visible():
+        if self.page not in (9, 10) or not self.visible():
             self.top.addStretch()
         nodes = self.visible()
         if self.page == 8 and nodes:
@@ -688,7 +768,7 @@ class Window(QMainWindow):
         if self.page == 6:
             show_radar(self)
             return
-        if self.page in (3, 4, 9):
+        if self.page in (3, 4, 9, 10):
             if nodes:
                 self.show_tool(nodes)
             else:
@@ -696,13 +776,6 @@ class Window(QMainWindow):
             return
         if self.page == 1:
             if any(n.active for n in nodes):
-                button(
-                    self.top,
-                    tr("科研工具"),
-                    lambda: self.training.research(nodes),
-                    "",
-                    "archive",
-                )
                 button(
                     self.top,
                     "" if self.scroll.width() < 820 else tr("端口检测"),

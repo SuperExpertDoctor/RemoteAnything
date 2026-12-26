@@ -1,46 +1,46 @@
 """TensorBoard directories have independent native and browser views."""
 
-import time
 import statistics
-from PySide6.QtGui import QColor
-from visual import tone
-from shiboken6 import isValid
+import time
+
 from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QCheckBox,
     QComboBox,
-    QGridLayout,
     QFrame,
+    QGridLayout,
+    QHeaderView,
     QLineEdit,
-    QTreeWidget,
-    QTreeWidgetItem,
-    QSlider,
-    QScrollArea,
     QMessageBox,
+    QScrollArea,
+    QSlider,
     QTableWidget,
     QTableWidgetItem,
-    QHeaderView,
-    QAbstractItemView,
 )
-from i18n import tr
+from shiboken6 import isValid
+
 from dialogs import choice
+from i18n import language, tr
 from visual import (
-    label,
-    frame,
-    button,
-    icon,
-    layout,
-    line,
-    GRAY,
-    TEAL,
     BLUE,
+    GRAY,
     INK,
     RED,
-    badge,
+    TEAL,
+    button,
+    frame,
+    icon,
+    label,
+    layout,
+    tone,
 )
-from .model import stats
+
 from . import cache, controls
-from .chart import Chart, when, num
+from .chart import Chart, num, when
+from .filters import Filters, check_style, chip
+from .model import stats
 from .service import Service
 
 COLORS = [
@@ -68,12 +68,6 @@ TAGS = {
 }
 
 
-def open_research(w, n, j=None, path=None):
-    from research import open_tools
-
-    open_tools(w, n, j, path=path)
-
-
 class Studio(Service):
     def __init__(self, w):
         super().__init__(w)
@@ -82,25 +76,36 @@ class Studio(Service):
         self.table = None
         self.page = 0
         self.last_width = 0
-        self.compact = False
+        self.compact = self.narrow = False
         self.viewing = False
         self.mode_key = None
         self.links = False
         self.limit = 2000
         self.active_key = None
         self.status_label = None
+        self.filters = self.pane = self.grid = None
+        self.filters_hidden = self.prefs.value("split/filtersHidden", False, type=bool)
+        self.page_source = None
 
-    def research(self, nodes):
-        job = self.selected.get(self.w.filter)
-        target = next((n for n in nodes if job in n.jobs), None)
-        if target is None:
-            target = next((n for n in nodes if n.active), None)
-        if target and target.active:
-            open_research(self.w, target, job if job in target.jobs else None)
-        else:
-            QMessageBox.information(
-                self.w, tr("科研工具"), tr("请先连接 SSH，再管理 TensorBoard 任务。")
-            )
+    def reset_page(self):
+        if self.page_source and self.filters and isValid(self.filters):
+            self.filters.remember(self.page_source)
+            if self.pane and isValid(self.pane):
+                self.page_source.grid_offset = self.pane.verticalScrollBar().value()
+        self.filters = self.pane = self.grid = self.page_source = None
+        self.filter_button = None
+        self.viewing = False
+        self.charts = []
+        self.status_label = self.table = self.watch = None
+
+    def density(self):
+        width = self.w.scroll.width()
+        # Keep the controls reachable with longer translated labels.
+        return (
+            (width < 1140, width < 740)
+            if language() == "en"
+            else (width < 925, width < 680)
+        )
 
     def tick(self):
         super().tick()
@@ -108,7 +113,7 @@ class Studio(Service):
             self.w.page == 1
             and self.w.screens.currentWidget() is self.w.root
             and (
-                (self.w.scroll.width() < 820) != self.compact
+                self.density() != (self.compact, self.narrow)
                 or (
                     self.viewing
                     and self.charts
@@ -129,11 +134,10 @@ class Studio(Service):
         chosen = [r for r in src.config.get("runs", runs[:2]) if r in runs]
         return chosen or runs[:1]
 
-    def color(self, src, run):
-        return (
-            src.config.get("colors", {}).get(run)
-            or COLORS[src.runs.index(run) % len(COLORS)]
-        )
+    def color(self, src, run, index=None):
+        if index is None:
+            index = src.runs.index(run)
+        return src.config.get("colors", {}).get(run) or COLORS[index % len(COLORS)]
 
     def series(self, src, tag):
         out = []
@@ -165,10 +169,29 @@ class Studio(Service):
         self.w.render()
 
     def set_opt(self, key, value):
-        self.current.config[key] = value
+        s = self.current
+        s.config[key] = value
         if key == "elapsed":
-            self.current.cursor = self.current.zoom = None
-        self.save_view()
+            s.cursor = s.zoom = None
+        self.store(s)
+        if key in ("runs", "tags"):
+            self.filters.sync(self, s)
+        if key == "tags":
+            if s.focus and s.focus not in value:
+                s.focus = value[0]
+                previous = self.charts[0].parentWidget()
+                body = previous.parentWidget().layout()
+                host, chart = self.card(s, s.focus)
+                body.replaceWidget(previous, host)
+                previous.hide()
+                previous.deleteLater()
+                self.charts = [chart]
+                self.compare()
+                self.link()
+            elif not s.focus:
+                self.arrange(s)
+        else:
+            self.refresh_charts()
 
     def select(self, n, j):
         self.selected[self.w.filter] = j
@@ -181,7 +204,7 @@ class Studio(Service):
 
     def show(self, nodes):
         w = self.w
-        self.compact = w.scroll.width() < 820
+        self.compact, self.narrow = self.density()
         self.charts = []
         self.table = self.status_label = None
         jobs = [(n, j) for n in nodes for j in n.jobs]
@@ -204,11 +227,11 @@ class Studio(Service):
         self.current = self.pool.get(k)
         if not self.links or self.current:
             self.current = self.get(n, j)
-        source = frame(w.stack, "card", True, (16, 10, 14, 9), 3)
+        source = frame(w.stack, "card", True, (14, 9, 12, 9), 4)
         row = frame(source, gap=8)
         combo = QComboBox()
         combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
-        combo.setMinimumContentsLength(4)
+        combo.setMinimumContentsLength(2 if self.narrow else 4)
         combo.setStyleSheet(
             "QComboBox {font-size:16px;font-weight:650;border:none;padding:0 5px;background:transparent;}QComboBox:hover {border:1px solid #A3B4EF;border-radius:6px;}"
         )
@@ -220,6 +243,14 @@ class Studio(Service):
         combo.setCurrentIndex(index)
         combo.activated.connect(lambda i: self.select(*jobs[i]))
         row.addWidget(combo, 1)
+        if (
+            b.mode == "launch"
+            and not self.links
+            and self.current
+            and self.current.points
+        ):
+            self.watch = chip(row, "")
+            self.watch.setAccessibleName(tr("最新 Step"))
         if b.mode == "launch":
             modes = frame(row, "settingGroup", pad=3, gap=2)
             for name, link, glyph in (
@@ -235,7 +266,9 @@ class Studio(Service):
                     glyph,
                 )
                 btn.setStyleSheet(
-                    "QPushButton {min-height:29px;padding:0 12px;border-radius:7px;}"
+                    "QPushButton {min-height:29px;padding:0 6px;border-radius:7px;}"
+                    if self.narrow
+                    else "QPushButton {min-height:29px;padding:0 12px;border-radius:7px;}"
                 )
                 btn.setCheckable(True)
                 btn.setChecked(selected)
@@ -260,6 +293,8 @@ class Studio(Service):
         self.viewing = True
         row = frame(source, gap=7)
         path = QLineEdit(b.logdir)
+        path.setAccessibleName(tr("日志目录"))
+        path.setMinimumWidth(40)
         path.setCursorPosition(0)
         path.setReadOnly(True)
         path.setStyleSheet(
@@ -267,6 +302,7 @@ class Studio(Service):
         )
         row.addWidget(path, 1)
         self.status_label = label(row, self.status_text(s), 12, GRAY, 500)
+        self.status_label.setMinimumWidth(70)
         button(row, "", self.rescan, "icon", "refresh", tr("刷新")).setStyleSheet(
             "min-height:23px;"
         )
@@ -297,7 +333,6 @@ class Studio(Service):
                 button(empty, tr("编辑任务"), lambda: w.edit_task(n, j), "link", "edit")
             w.hint.setText(tr("内置看板通过 SSH 读取标量，无需启动 TensorBoard。"))
             return True
-        self.watch = None
         if self.comparing:
             label(
                 w.stack,
@@ -316,104 +351,84 @@ class Studio(Service):
                 GRAY,
                 wrap=True,
             )
-        if s.focus not in s.tags:
+        if s.focus not in self.visible_tags(s):
             s.focus = None
-        head = frame(w.stack, gap=7)
-        tags = self.visible_tags(s)
-        label(head, tr("实验对比") if s.focus else tr("指标概览"), 17, INK, 650)
-        self.watch = label(head, "", 12, BLUE, 600, 1)
+
+        def on_metric(action):
+            # The reader may have cleared the data just before a queued redraw.
+            if self.current is s and (tags := self.visible_tags(s)):
+                action(s.focus if s.focus in tags else tags[0])
+
+        head = frame(w.stack, gap=5 if self.narrow else 7)
+        self.filter_button = button(
+            head, "" if self.compact else tr("筛选"), self.toggle_filters, "", "filter"
+        )
+        self.filter_button.setCheckable(True)
+        if not self.compact:
+            head.addSpacing(5)
+        self.filter_button.setStyleSheet("""
+            QPushButton {padding:0 8px;}
+            QPushButton:checked {background:rgba(80,115,235,0.10);
+                border:1px solid rgba(80,115,235,0.32);}
+            QPushButton:hover {background:rgba(80,115,235,0.18);}
+        """)
+        self.update_filter_button()
+        self.curve_controls(head, s)
+        head.addStretch()
         button(
             head,
-            tr("对比来源") if self.compact else tr("跨服务器对比"),
+            "" if self.compact else tr("跨服务器对比"),
             lambda: controls.compare_sources(self),
             "",
             "all",
+            tr("跨服务器对比"),
         )
         button(
             head,
             "" if self.compact else tr("指标提醒"),
-            lambda: self.rules(s.focus or tags[0]),
+            lambda: on_metric(self.rules),
             "",
             "bell",
             tr("指标提醒"),
         )
+        action = tr("返回看板") if s.focus else tr("实验对比")
         button(
             head,
-            tr("返回看板") if s.focus else tr("实验对比"),
-            lambda: self.focus(s.focus or tags[0]),
+            "" if self.narrow else action,
+            lambda: on_metric(self.focus),
             "primary",
-            "chart",
+            "left" if s.focus else "chart",
+            action,
         )
-        if s.focus:
-            tags = [s.focus]
         self.last_width = self.columns()
-        columns = 1 if s.focus else min(len(tags), self.last_width)
         row = frame(w.stack, gap=12)
-        self.filters(row, s)
+        self.page_source = s
+        self.filters = Filters(self, s)
+        row.addWidget(self.filters)
+        self.filters.setHidden(self.filters_hidden)
         body = frame(row, vertical=True, gap=12, stretch=1)
-        grid = QGridLayout()
-        grid.setSpacing(12)
-        if len(tags) > columns * 2:
-            # Keep the filters available while scrolling a long list of charts.
-            pane = QScrollArea()
+        if s.focus:
+            host, chart = self.card(s, s.focus)
+            self.charts = [chart]
+            body.addWidget(host, 1)
+        else:
+            self.pane = pane = QScrollArea()
             pane.setFrameShape(QFrame.NoFrame)
             pane.setWidgetResizable(True)
+            pane.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+            pane.setMinimumHeight(236)
             tiles = QFrame()
-            grid.setContentsMargins(0, 0, 0, 0)
-            tiles.setLayout(grid)
+            self.grid = QGridLayout(tiles)
+            self.grid.setSpacing(12)
+            self.grid.setContentsMargins(0, 0, 0, 0)
             pane.setWidget(tiles)
             tiles.setAutoFillBackground(False)
             body.addWidget(pane, 1)
-            scrollbar = pane.verticalScrollBar()
-            offset = s.grid_offset
-            scrollbar.valueChanged.connect(lambda value: setattr(s, "grid_offset", value))
-            QTimer.singleShot(0, pane, lambda: scrollbar.setValue(offset))
-        else:
-            body.addLayout(grid, 1)
-        for column in range(columns):
-            grid.setColumnStretch(column, 1)
-        for i, tag in enumerate(tags):
-            host = QFrame()
-            host.setObjectName("card")
-            line_index, column = divmod(i, columns)
-            span = columns - column if i == len(tags) - 1 else 1
-            grid.addWidget(host, line_index, column, 1, span)
-            grid.setRowStretch(line_index, 1)
-            box = layout(host, True, (13, 9, 12, 10), 4)
-            title = frame(box, gap=10)
-            name = self.caption(s, tag)
-            title_label = label(title, name, 15, INK, 650)
-            title_label.setMaximumWidth(250 if s.focus else 155)
-            if name != tag:
-                label(title, tag, 12, GRAY, 400, 1)
-            else:
-                title.addStretch()
-            chart = Chart(self, s, tag)
-            if s.focus:
-                button(
-                    title,
-                    "",
-                    lambda: self.zoom(None),
-                    "icon",
-                    "refresh",
-                    tr("还原范围"),
+            self.arrange(s)
+            if s.grid_offset:
+                QTimer.singleShot(
+                    0, pane, lambda: pane.verticalScrollBar().setValue(s.grid_offset)
                 )
-            if not s.focus:
-                button(
-                    title,
-                    "",
-                    lambda tag=tag: self.focus(tag),
-                    "icon",
-                    "open",
-                    tr("放大 / 返回"),
-                )
-            self.chart_actions(title, chart)
-            box.addWidget(chart, 1)
-            chart.setMinimumHeight(
-                (196 if s.focus else 158)
-                + max(0, (len(chart.lines) - 2) // 2) * 25
-            )
-            self.charts.append(chart)
         if s.focus:
             report = frame(body, "card", True, (15, 10, 15, 12), 8)
             banner = frame(report, gap=6)
@@ -454,6 +469,100 @@ class Studio(Service):
         self.link()
         return True
 
+    def update_filter_button(self):
+        self.filter_button.setChecked(not self.filters_hidden)
+        self.filter_button.setIcon(
+            icon("filter", GRAY if self.filters_hidden else BLUE)
+        )
+        self.filter_button.setAccessibleName(
+            tr("展开实验与指标") if self.filters_hidden else tr("收起实验与指标")
+        )
+
+    def toggle_filters(self):
+        self.filters_hidden = not self.filters_hidden
+        self.prefs.setValue("split/filtersHidden", self.filters_hidden)
+        self.update_filter_button()
+        self.filters.setHidden(self.filters_hidden)
+        self.last_width = self.columns()
+        if self.grid and self.current:
+            self.arrange(self.current)
+
+    def arrange(self, s):
+        """Reflow existing tiles without replacing either scroll area or the filters."""
+        tags = self.visible_tags(s)
+        if not tags:
+            self.w.dirty = True
+            return
+        columns = min(len(tags), self.last_width)
+        # Balance short grids (e.g. four metrics in two rows of two).
+        rows = (len(tags) + columns - 1) // columns
+        columns = (len(tags) + rows - 1) // rows
+        grid = self.grid
+        previous = {chart.tag: chart for chart in self.charts}
+        for chart in self.charts:
+            card = chart.parentWidget()
+            grid.removeWidget(card)
+            if chart.tag not in tags:
+                card.hide()
+                card.deleteLater()
+        for i in range(grid.columnCount()):
+            grid.setColumnStretch(i, 0)
+        for i in range(grid.rowCount()):
+            grid.setRowStretch(i, 0)
+        for column in range(columns):
+            grid.setColumnStretch(column, 1)
+        self.charts = []
+        for i, tag in enumerate(tags):
+            chart = previous.get(tag)
+            if chart:
+                host = chart.parentWidget()
+            else:
+                host, chart = self.card(s, tag)
+            row, column = divmod(i, columns)
+            span = columns - column if i == len(tags) - 1 else 1
+            grid.addWidget(host, row, column, 1, span)
+            grid.setRowStretch(row, 1)
+            self.charts.append(chart)
+
+    def card(self, s, tag):
+        host = QFrame()
+        host.setObjectName("card")
+        box = layout(host, True, (14, 10, 12, 10), 4)
+        title = frame(box, gap=8)
+        name = self.caption(s, tag)
+        group, sep, leaf = tag.partition("/")
+        if name == tag and sep:
+            name = leaf or tag
+        caption = label(title, name, 15, INK, 650, 1)
+        caption.setAccessibleName(tag)
+        if sep:
+            text = group if name == leaf else tag
+            pill = chip(title, text, group in ("val", "eval"))
+            pill.setAccessibleName(tag)
+            pill.setText(
+                pill.fontMetrics().elidedText(
+                    text, Qt.ElideMiddle, 112 if s.focus else 90
+                )
+            )
+        chart = Chart(self, s, tag)
+        if s.focus:
+            button(
+                title, "", lambda: self.zoom(None), "icon", "refresh", tr("还原范围")
+            )
+        else:
+            button(
+                title, "", lambda: self.focus(tag), "icon", "open", tr("放大 / 返回")
+            )
+        self.chart_actions(title, chart)
+        box.addWidget(chart, 1)
+        self.size_chart(chart)
+        return host, chart
+
+    def size_chart(self, chart):
+        chart.setMinimumHeight(
+            (196 if chart.src.focus else 158) + max(0, (len(chart.lines) - 2) // 2) * 25
+        )
+
     def chart_actions(self, box, chart):
         b = button(
             box,
@@ -467,116 +576,31 @@ class Studio(Service):
 
     def columns(self):
         opt = self.current.config
-        fit = max(1, min(4, (self.w.scroll.width() - 222) // 340))
+        reserved = 0 if self.filters_hidden else (202 if self.compact else 236)
+        fit = max(1, min(4, (self.w.scroll.width() - reserved) // 340))
         default = self.prefs.value("train/columns", 0, type=int)
         return min(fit, opt.get("columns", default) or fit)
 
     def visible_tags(self, s):
         selected = s.config.get("tags", [])
-        return ([t for t in selected if t in s.tags] or s.tags[:4])[:16]
+        available = s.tags
+        return ([t for t in selected if t in available] or available[:4])[:16]
 
-    def filters(self, body, s):
+    def curve_controls(self, bar, s):
         opt = s.config
-        side = frame(body, "card", True, (11, 12, 11, 12), 7)
-        side.parentWidget().setFixedWidth(184 if self.compact else 210)
-        title = frame(side)
-        label(title, tr("实验"), 14, INK, 650)
-        title.addStretch()
-        badge(title, str(len(self.chosen(s))) + " / " + str(len(s.runs)), 2)
-        listbox = QTreeWidget()
-        listbox.setHeaderHidden(True)
-        listbox.setRootIsDecorated(False)
-        listbox.setFixedHeight(30 * min(4, len(s.runs)) + 4)
-        tree_style = (
-            "QTreeWidget {border:none;outline:none;}QTreeWidget::item {height:29px;padding:0 3px;border-radius:5px;} QTreeWidget::item:hover,QTreeWidget::item:selected {background:rgba(70,105,213,0.09);color:"
-            + tone(INK)
-            + ";}"
-        )
-        listbox.setStyleSheet(tree_style)
-        listbox.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        listbox.setVerticalScrollMode(QTreeWidget.ScrollPerPixel)
-        for run in s.runs:
-            item = QTreeWidgetItem(
-                [
-                    opt.get("aliases", {}).get(
-                        run, run if run != "." else s.job.board.name
-                    )
-                ]
-            )
-            item.setData(0, Qt.UserRole, run)
-            color = self.color(s, run)
-            item.setIcon(0, icon("dot", color))
-            if run in self.chosen(s):
-                chip = QColor(color)
-                chip.setAlpha(20)
-                item.setBackground(0, chip)
-            item.setCheckState(0, Qt.Checked if run in self.chosen(s) else Qt.Unchecked)
-            listbox.addTopLevelItem(item)
-        listbox.itemChanged.connect(lambda it, _: self.toggle_run(it))
-        listbox.itemDoubleClicked.connect(
-            lambda it, _: controls.edit_run(self, it.data(0, Qt.UserRole))
-        )
-        side.addWidget(listbox)
-        line(side)
-        title = frame(side)
-        label(title, tr("显示指标"), 14, INK, 650)
-        title.addStretch()
-        badge(title, str(len(self.visible_tags(s))) + " / " + str(len(s.tags)), 2)
-        search = QLineEdit()
-        search.setPlaceholderText(tr("搜索名称或 Tag"))
-        side.addWidget(search)
-        tree = QTreeWidget()
-        tree.setHeaderHidden(True)
-        tree.setStyleSheet(tree_style)
-        tree.setMinimumHeight(90)
-        tree.setIndentation(13)
-        tree.setVerticalScrollMode(QTreeWidget.ScrollPerPixel)
-        groups = {}
-        for tag in s.tags:
-            key = tag.split("/")[0] if "/" in tag else tr("其他")
-            if key not in groups:
-                groups[key] = QTreeWidgetItem(tree, [key])
-                groups[key].setExpanded(True)
-            item = QTreeWidgetItem(groups[key], [self.caption(s, tag)])
-            item.setData(0, Qt.UserRole, tag)
-            item.setCheckState(
-                0, Qt.Checked if tag in self.visible_tags(s) else Qt.Unchecked
-            )
-
-        def match(q):
-            for k, g in groups.items():
-                for i in range(g.childCount()):
-                    it = g.child(i)
-                    it.setHidden(
-                        q.lower()
-                        not in (it.text(0) + " " + it.data(0, Qt.UserRole)).lower()
-                    )
-                g.setHidden(all(g.child(i).isHidden() for i in range(g.childCount())))
-                if q:
-                    g.setExpanded(True)
-
-        search.textChanged.connect(match)
-        side.addWidget(tree, 1)
-        tree.itemChanged.connect(
-            lambda it, _: self.toggle_tag(
-                it.data(0, Qt.UserRole), it.checkState(0) == Qt.Checked
-            )
-        )
-        line(side)
-        label(side, tr("曲线设置"), 14, INK, 650)
-        self.axes = choice(
+        if not self.compact:
+            label(bar, tr("横轴"), 13, INK, 500)
+        axes = choice(
             [("Step", False), (tr("相对时间"), True)], opt.get("elapsed", False)
         )
-        self.axes.activated.connect(
-            lambda i: self.set_opt("elapsed", self.axes.currentData())
-        )
-        axis = frame(side)
-        label(axis, tr("横轴"), 13, GRAY)
-        axis.addWidget(self.axes, 1)
-        raw = QCheckBox(tr("叠加原始值"))
-        raw.setChecked(opt.get("raw", True))
-        raw.toggled.connect(lambda on: self.set_opt("raw", on))
-        side.addWidget(raw)
+        axes.setAccessibleName(tr("横轴"))
+        axes.activated.connect(lambda _: self.set_opt("elapsed", axes.currentData()))
+        if self.narrow:
+            axes.setMaximumWidth(88)
+        bar.addWidget(axes)
+        if not self.compact:
+            bar.addSpacing(6)
+            label(bar, tr("平滑"), 13, INK, 500)
         method = choice(
             [
                 ("EMA", "ema"),
@@ -586,16 +610,46 @@ class Studio(Service):
             ],
             opt.get("method", "ema"),
         )
-        method.activated.connect(lambda i: self.set_opt("method", method.currentData()))
-        side.addWidget(method)
+        method.setAccessibleName(tr("平滑"))
+        if self.narrow:
+            method.setMaximumWidth(100)
+        bar.addWidget(method)
         slider = QSlider(Qt.Horizontal)
         slider.setRange(0, 99)
-        slider.setValue(int(opt.get("smooth", 0.6) * 100))
-        bar = frame(side)
-        bar.addWidget(slider, 1)
-        self.amount = label(bar, f"{slider.value() / 100:.2f}", 12, BLUE, 600)
+        slider.setValue(round(opt.get("smooth", 0.6) * 100))
+        slider.setAccessibleName(tr("平滑"))
+        slider.setMinimumWidth(38)
+        slider.setMaximumWidth(86 if self.compact else 126)
+        slider.setStyleSheet("""
+            QSlider::groove:horizontal {height: 5px; border-radius: 2px; background: rgba(131,153,192,0.27);}
+            QSlider::sub-page:horizontal {background: #4669EC; border-radius: 2px;}
+            QSlider::handle:horizontal {width: 11px; margin: -5px 0; border: 2px solid #4669EC;
+                border-radius: 7px; background: white;}
+            QSlider::handle:horizontal:focus {border-color: #008E82;}
+            QSlider::sub-page:horizontal:disabled {background: #AAB5CB;}
+            QSlider::handle:horizontal:disabled {border-color: #AAB5CB;}
+        """)
+        bar.addWidget(slider, 2)
+        self.amount = label(bar, f"{slider.value() / 100:.2f}", 13, BLUE, 600)
+        self.amount.setMinimumWidth(34)
         slider.valueChanged.connect(self.smooth)
-        slider.setEnabled(method.currentData() in ("ema", "ma"))
+
+        def smoothing():
+            enabled = method.currentData() in ("ema", "ma")
+            slider.setEnabled(enabled)
+            self.amount.setText(f"{slider.value() / 100:.2f}" if enabled else "—")
+
+        def change_method():
+            smoothing()
+            self.set_opt("method", method.currentData())
+
+        method.activated.connect(change_method)
+        smoothing()
+        raw = QCheckBox(tr("原始值") if self.compact else tr("叠加原始值"))
+        raw.setStyleSheet(check_style("QCheckBox") + "QCheckBox { spacing: 6px; }")
+        raw.setChecked(opt.get("raw", True))
+        raw.toggled.connect(lambda on: self.set_opt("raw", on))
+        bar.addWidget(raw)
 
     def smooth(self, value):
         self.current.config["smooth"] = value / 100
@@ -604,33 +658,36 @@ class Studio(Service):
         self.refresh_charts()
 
     def toggle_run(self, it):
+        if not self.current or not self.current.points:
+            return
         runs = self.chosen(self.current)
         run = it.data(0, Qt.UserRole)
-        if it.checkState(0) == Qt.Checked:
+        if it.checkState(0) == Qt.Checked and run not in runs:
             if len(runs) >= 8:
                 QMessageBox.information(
                     self.w, tr("实验"), tr("最多同时对比 8 条曲线。")
                 )
-                self.w.render()
+                self.filters.sync(self, self.current)
                 return
             runs.append(run)
-        elif len(runs) > 1:
+        elif it.checkState(0) == Qt.Unchecked and run in runs and len(runs) > 1:
             runs.remove(run)
         self.set_opt("runs", runs)
 
     def toggle_tag(self, t, on):
+        if t is None or not self.current or not self.current.points:
+            return
         tags = self.visible_tags(self.current)
         if on and t not in tags:
             if len(tags) >= 16:
                 QMessageBox.information(
                     self.w, tr("显示指标"), tr("同时最多显示 16 项指标。")
                 )
-                self.w.render()
+                self.filters.sync(self, self.current)
                 return
             tags.append(t)
         elif not on and t in tags and len(tags) > 1:
             tags.remove(t)
-        self.current.focus = None
         self.set_opt("tags", tags)
 
     def pin(self, t):
@@ -727,6 +784,7 @@ class Studio(Service):
         for chart in self.charts:
             if isValid(chart):
                 chart.sync()
+                self.size_chart(chart)
         self.link()
         if self.table and isValid(self.table):
             self.compare()

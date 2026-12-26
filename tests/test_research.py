@@ -345,6 +345,7 @@ class UiTests(unittest.TestCase):
     def setUp(self):
         self.old_language = language()
         self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.window = QWidget()
         self.window.record_dir = self.root / "records"
@@ -369,7 +370,6 @@ class UiTests(unittest.TestCase):
         self.window.deleteLater()
         self.app.processEvents()
         select_language(self.old_language)
-        self.temp.cleanup()
 
     def wait(self, dialog):
         deadline = time.monotonic() + 8
@@ -378,6 +378,104 @@ class UiTests(unittest.TestCase):
             self.app.processEvents()
             time.sleep(0.005)
         self.assertFalse(dialog.running)
+
+    def workspace(self):
+        from app import Node, Window
+        from i18n import init_fonts
+
+        init_fonts()
+        w = Window(self.root, self.root)
+        w.timer.stop()
+        w.clock.stop()
+        w.preferences.setValue("train/disk", False)
+        w.resize(1260, 850)
+        w.show()
+
+        def cleanup():
+            for node in w.nodes:
+                node.conn = None
+            w.exit_app()
+            w.deleteLater()
+            self.app.processEvents()
+
+        self.addCleanup(cleanup)
+        for name in ("alpha", "beta"):
+            node = Node(Server(name, name + ".test", "train"))
+            node.conn = SimpleNamespace(transport=Transport())
+            node.state = "在线"
+            w.nodes.append(node)
+        w.activate(w.nodes[0], 0)
+        self.app.processEvents()
+        w.navigation[10].click()
+        self.wait(w.nodes[0].tools[10])
+        return w
+
+    def test_research_is_per_server_and_switching_pages_keeps_queue(self):
+        w = self.workspace()
+        first, second = w.nodes
+        panel = first.tools[10]
+        self.assertIs(w.workspaces.currentWidget(), panel)
+        self.assertFalse(panel.isWindow())
+        self.assertEqual(panel.tabs.count(), 6)
+        self.assertEqual(panel.boards.count(), 1)
+        panel.fields["script"].setText("train.py")
+        panel.fields["workdir"].setText("/runs")
+        panel.notes.setPlainText("do not lose this draft")
+        panel.tabs.buttons[2][0].click()
+        q = panel.scheduler
+        q.add()
+        with patch.object(q, "confirm", return_value=True):
+            q.arm()
+        self.assertTrue(q.armed)
+        w.navigation[1].click()
+        w.activate(second, 10)
+        other = second.tools[10]
+        self.wait(other)
+        self.assertFalse(other.scheduler.pending)
+        self.assertFalse(other.notes.toPlainText())
+        from app import Job
+
+        job = Job(Board("training", 0, 0, logdir="/run/log"))
+        first.jobs.append(job)
+        w.activate(first, 10)
+        self.assertIs(w.workspaces.currentWidget(), panel)
+        self.assertEqual(panel.tabs.currentIndex(), 2)
+        self.assertEqual(panel.boards.count(), 2)
+        self.assertEqual(panel.notes.toPlainText(), "do not lose this draft")
+        self.assertTrue(q.armed and q.timer.isActive())
+        self.assertEqual(len(q.pending), 1)
+        w.release_tools(first)
+        self.assertTrue(panel.stopped)
+        self.assertFalse(q.armed or q.timer.isActive())
+        self.assertIsNone(first.research_scheduler)
+        self.assertNotIn(10, first.tools)
+
+    def test_research_preview_and_responsive_navigation(self):
+        from i18n import change_language
+
+        w = self.workspace()
+        node = w.nodes[0]
+        panel = node.tools[10]
+        path = self.root / "values.npy"
+        path.write_bytes(npy("|u1", b"\\x01\\x02\\x03\\x04"))
+        panel.input_b.setText("/old-image.png")
+        w.open_research(node, str(path))
+        self.wait(panel)
+        self.assertIs(panel.tabs.currentWidget(), panel.preview_page)
+        self.assertEqual(panel.input_b.text(), "")
+        self.assertIn("sample_count", panel.text.toPlainText())
+        for width, code in ((860, "en"), (1260, "zh")):
+            w.resize(width, 650 if width < 900 else 850)
+            change_language(w, code)
+            for index, (control, _) in enumerate(panel.tabs.buttons):
+                control.click()
+                self.wait(panel)
+                self.app.processEvents()
+                self.assertTrue(control.isChecked())
+                self.assertEqual(panel.tabs.currentIndex(), index)
+                page = panel.tabs.currentWidget()
+                self.assertEqual(page.horizontalScrollBar().maximum(), 0, (code, index))
+            self.assertEqual(panel.input_a.text(), str(path))
 
     def test_accuracy_only_uses_linked_task(self):
         source = SimpleNamespace(

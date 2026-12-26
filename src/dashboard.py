@@ -41,6 +41,7 @@ from visual import (
 PAGES = {
     0: ("资源监视", "gpu"),
     1: ("TensorBoard", "chart"),
+    10: ("科研工具", "research"),
     2: ("进程监视", "tasks"),
     7: ("任务管理", "controls"),
     3: ("终端", "terminal"),
@@ -80,6 +81,24 @@ QProgressBar::chunk{background:#3853D9;border-radius:3px;}
 QFrame#entry {background:#FFFFFF;border:1px solid #DFE5EF;border-radius:16px;}
 QDialog#embedded {background:transparent;}
 QPushButton#nav,QPushButton#selected {min-height:38px;}
+QPushButton#researchTab {background:transparent;border:1px solid transparent;padding:0 2px;min-height:34px;color:#607490;}
+QPushButton#researchTab:hover {background:#F3F6FB;color:#192842;}
+QPushButton#researchTab:checked {background:#E9EFFF;color:#304EC4;font-weight:650;}
+QPushButton#researchTab:focus {border-color:#5474E9;}
+QLabel#researchMarker {color:#304EC4;}
+QLabel#researchHint {color:#607490;font-size:12px;}
+QLabel#researchSymbol {background:#E9EFFF;border-radius:13px;}
+QListWidget#researchHistory,QTreeWidget#researchTable {background:transparent;border:0;outline:0;}
+QListWidget#researchHistory::item {padding:8px;border-radius:7px;}
+QListWidget#researchHistory::item:hover {background:#F3F6FC;}
+QListWidget#researchHistory::item:selected {background:#E9EFFF;color:#304EC4;}
+QTreeWidget#researchTable::item {min-height:34px;padding:0 7px;}
+QTreeWidget#researchTable::item:hover {background:#EDF2FF;}
+QTreeWidget#researchTable::item:selected {background:#DFE8FF;color:#173999;}
+QTreeWidget#researchTable QHeaderView::section {background:#EFF3FA;font-size:12px;padding:8px 7px;color:#607490;}
+QDateTimeEdit#researchTime {border:1px solid #CCD6E4;border-radius:7px;background:#FFFFFF;min-height:32px;padding:0 7px;}
+QDateTimeEdit#researchTime:focus {border-color:#5474E9;}
+QDateTimeEdit#researchTime::drop-down {border:none;width:22px;}
 """
 DARK_MAP = {
     "#192842": "#E1E8F6",
@@ -148,7 +167,7 @@ def theme(mode, prefs=None):
     app.setPalette(palette)
     arrow = Path(__file__).with_name("arrow.svg").as_posix()
     app.setStyleSheet(
-        css + f'QComboBox::down-arrow {{image:url("{arrow}"); width:16px;height:16px;}}'
+        css + f'QComboBox::down-arrow,QDateTimeEdit#researchTime::down-arrow {{image:url("{arrow}"); width:16px;height:16px;}}'
     )
     for w in app.allWidgets():
         if (

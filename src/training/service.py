@@ -53,6 +53,7 @@ class Source:
         self.zoom = None
         self.focus = None
         self.grid_offset = 0
+        self.filters = {}
         self.fallback = False
         self.generation = node.generation
         self.tail_state = None

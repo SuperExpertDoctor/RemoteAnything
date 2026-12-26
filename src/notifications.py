@@ -241,6 +241,7 @@ class Inbox:
         btn.setFixedWidth(34)
         self.buttons.append(btn)
         self.refresh()
+        return btn
 
     @property
     def unread(self):

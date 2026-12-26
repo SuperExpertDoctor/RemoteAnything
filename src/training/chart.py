@@ -134,6 +134,13 @@ class Chart(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         fg = QColor(INK if paper else tone(INK))
         info = QColor(GRAY if paper else tone(GRAY))
+        dark = not paper and tone(INK) != INK
+
+        def series_ink(color):
+            ink = QColor(color)
+            if dark and ink.lightness() < 175:
+                ink.setHsl(ink.hslHue(), ink.hslSaturation(), 175)
+            return ink
         font = QFont(self.font())
         size = self.options.get("fontsize", 15) if paper else 12
         if paper and self.options.get("font"):
@@ -159,6 +166,8 @@ class Chart(QWidget):
         number_font.setWeight(QFont.DemiBold)
         per = max(1, min(len(self.lines), max(2 if w >= 295 else 1, w // 210)))
         stride = w / per
+        if stride < 186 and not paper:
+            number_font.setPixelSize(14)
         if not paper and self.lines:
             stride = min(
                 stride,
@@ -173,7 +182,7 @@ class Chart(QWidget):
         for i, (name, color, values) in enumerate(self.lines):
             x = 3 + i % per * stride
             y = top + (i // per) * (size + 10)
-            ink = QColor(color)
+            ink = series_ink(color)
             p.setPen(Qt.NoPen)
             p.setBrush(ink)
             p.drawEllipse(QPointF(x + 4, y + size / 2 + 4), 4, 4)
@@ -261,7 +270,7 @@ class Chart(QWidget):
         p.save()
         p.setClipRect(area.adjusted(-4, -4, 4, 4))
         for color, points, raw, curve in self.prepared:
-            pen = QColor(color)
+            pen = series_ink(color)
             pen.setAlpha(60 if raw else 255)
             p.setPen(
                 QPen(
@@ -305,7 +314,7 @@ class Chart(QWidget):
                 step, t, v = self.real(values)
                 if math.isfinite(v):
                     p.setPen(QPen(QColor("white"), 1.2))
-                    p.setBrush(QColor(color))
+                    p.setBrush(series_ink(color))
                     p.drawEllipse(
                         xy(t - values[0][1] if self.elapsed else step, v * self.mult),
                         4,

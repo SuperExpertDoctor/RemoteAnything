@@ -112,10 +112,8 @@ class Previews(QObject):
                     tr("使用 Git Graph 打开"), lambda: self.w.open_git(n, name)
                 )
             else:
-                from training.studio import open_research
-
                 popup.addAction(
-                    tr("科研文件预览"), lambda: open_research(self.w, n, path=name)
+                    tr("科研文件预览"), lambda: self.w.open_research(n, name)
                 )
                 for title, choose in [(tr("打开"), False), (tr("打开方式…"), True)]:
                     popup.addAction(

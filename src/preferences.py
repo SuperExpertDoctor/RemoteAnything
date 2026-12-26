@@ -575,6 +575,8 @@ def settings(w):
 
 def reset_layout(w):
     w.preferences.remove("split")
+    w.sidebar_compact = w.training.filters_hidden = False
+    w.update_sidebar()
     w.workspace_split.setSizes([236, 980])
     w.entry_split.setSizes([565, 635])
     w.manager_split.setSizes([385, 252])

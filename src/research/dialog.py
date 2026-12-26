@@ -8,30 +8,33 @@ import time
 from pathlib import Path
 
 from paramiko import SSHException
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QSignalBlocker, Qt, QTimer
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
     QComboBox,
     QDialog,
     QFileDialog,
+    QBoxLayout,
     QFormLayout,
     QHeaderView,
+    QLabel,
     QLineEdit,
     QListWidget,
     QMessageBox,
     QPlainTextEdit,
     QSlider,
     QStackedWidget,
-    QTabWidget,
-    QTreeWidget,
+    QSizePolicy,
     QTreeWidgetItem,
     QWidget,
 )
 
 from files import Pane, complete_folders, fmt_size
 from session import background
-from visual import BLUE, GRAY, INK, button, frame, label, layout
+from i18n import tr
+from visual import GRAY, INK, TEAL, button, frame, label, layout, line, tone
 
 from .client import (
     download,
@@ -47,6 +50,7 @@ from .client import (
 )
 from .images import RASTERS, Comparison, projection, read_image
 from .schedule import TrainingQueue
+from .widgets import Empty, Hint, Sections, card, heading, marker, placeholder, table
 
 
 def edit(box, value="", hint=""):
@@ -56,18 +60,6 @@ def edit(box, value="", hint=""):
     field.setPlaceholderText(hint)
     box.addWidget(field, 1)
     return field
-
-
-def table(box, headers):
-    tree = QTreeWidget()
-    tree.setUniformRowHeights(True)
-    tree.setRootIsDecorated(False)
-    tree.setHeaderLabels(headers)
-    tree.header().setStretchLastSection(False)
-    tree.header().setSectionResizeMode(0, QHeaderView.Stretch)
-    tree.setAlternatingRowColors(True)
-    box.addWidget(tree, 1)
-    return tree
 
 
 def ask(owner, title, text, details=""):
@@ -85,10 +77,14 @@ def ask(owner, title, text, details=""):
     return result
 
 
-class ResearchDialog(QDialog):
-    def __init__(self, window, node, job=None, path=None):
-        super().__init__(window)
-        self.setAttribute(Qt.WA_DeleteOnClose)
+class ResearchPanel(QWidget):
+    def __init__(self, window, node, job=None, path=None, *, embedded=False):
+        super().__init__(window, Qt.Widget if embedded else Qt.Window)
+        self.embedded = embedded
+        self.stopped = False
+        self.pending_path = None
+        if not embedded:
+            self.setAttribute(Qt.WA_DeleteOnClose)
         self.owner, self.node = window, node
         self.transport = getattr(node.conn, "transport", None)
         self.generation = node.generation
@@ -100,51 +96,117 @@ class ResearchDialog(QDialog):
         self.running = None
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.poll)
-        self.finished.connect(self.shutdown)
         self.completers = []
         self.setWindowTitle(t("科研工具", "Research tools") + " · " + node.server.name)
-        screen = self.screen().availableGeometry()
-        self.resize(min(1060, screen.width() - 28), min(710, screen.height() - 54))
-        box = layout(self, True, 14, 10)
-        head = frame(box)
-        label(head, t("科研工具", "Research tools"), 19, INK, 650)
-        label(head, node.server.display, 13, GRAY, stretch=1)
-        self.tabs = QTabWidget()
-        self.tabs.setDocumentMode(True)
-        box.addWidget(self.tabs, 1)
+        box = layout(self, True, (0, 0, 8, 8) if embedded else 14, 12)
+        if not embedded:
+            screen = self.screen().availableGeometry()
+            self.resize(min(1060, screen.width() - 28), min(710, screen.height() - 54))
+            head = frame(box)
+            label(head, tr("科研工具"), 19, INK, 650)
+            label(head, node.server.display, 13, GRAY, stretch=1)
+        self.tabs = Sections(box)
         self.experiments()
-        self.weights()
         self.environments()
-        self.previews()
+        self.scheduler = TrainingQueue(self)
         self.rank_page()
-        self.scheduler = TrainingQueue(self, table)
+        self.weights()
+        self.previews()
         foot = frame(box)
-        self.status = label(foot, "", 12, GRAY, stretch=1, wrap=True)
-        self.status.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        self.cancel = button(foot, t("取消操作", "Cancel operation"), self.abort)
+        self.status = Hint(foot, 1)
+        self.cancel = button(foot, tr("取消操作"), self.abort)
         self.cancel.hide()
-        button(foot, t("关闭", "Close"), self.close)
+        if not embedded:
+            button(foot, tr("关闭"), self.close)
+        else:
+            foot.parentWidget().setSizePolicy(
+                QSizePolicy.Preferred, QSizePolicy.Maximum
+            )
+        self.refresh_jobs()
         self.set_board(job or next(iter(node.jobs), None))
         self.boards.activated.connect(lambda i: self.set_board(self.boards.itemData(i)))
         self.tabs.currentChanged.connect(self.switch_page)
         if path:
-            self.tabs.setCurrentWidget(self.preview_page)
-            self.input_a.setText(path)
-            QTimer.singleShot(0, self, self.preview)
+            self.open_path(path)
         else:
-            self.run(lambda stop: history(self.root), self.show_history, local=True)
+            self.read_history()
+
+    def read_history(self):
+        root = self.root
+        self.run(lambda stop: history(root), self.show_history, local=True)
 
     def switch_page(self, index):
         if not self.running:
             self.status.clear()
-            if index == 0:
-                root = self.root
-                self.run(lambda stop: history(root), self.show_history, local=True)
+            if index == 0 and not self.history_loaded:
+                self.read_history()
+            if index == 2:
+                self.scheduler.source_summary()
 
-    def page(self, name):
-        item = QWidget()
-        self.tabs.addTab(item, name)
-        return layout(item, True, 14, 10)
+    def refresh_jobs(self):
+        jobs = self.node.jobs
+        signature = [(id(job), job.board.name) for job in jobs]
+        if getattr(self, "job_signature", None) == signature:
+            return
+        self.job_signature = signature
+        selected = self.boards.currentData()
+        with QSignalBlocker(self.boards):
+            self.boards.clear()
+            self.boards.addItem(tr("独立实验"), None)
+            for job in jobs:
+                self.boards.addItem(job.board.name, job)
+            self.boards.setCurrentIndex(max(0, self.boards.findData(selected)))
+        if selected and self.boards.currentIndex() == 0:
+            self.load_accuracy(None)
+
+    def open_path(self, path):
+        if self.running:
+            self.pending_path = path
+            return
+        self.tabs.setCurrentWidget(self.preview_page)
+        self.input_a.setText(path)
+        self.input_b.clear()
+        self.preview()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, "scheduler"):
+            self.fit_layout()
+
+    def fit_layout(self):
+        self.tabs.fit()
+        for column in self.form_labels:
+            width = max(
+                item.fontMetrics().horizontalAdvance(item.text()) for item in column
+            )
+            for caption in column:
+                caption.setFixedWidth(width + 2)
+        narrow = self.width() < 850
+        self.record_body.setDirection(
+            QBoxLayout.TopToBottom if narrow else QBoxLayout.LeftToRight
+        )
+        self.record_body.setStretch(0, 0 if narrow else 5)
+        self.record_body.setStretch(1, 1 if narrow else 2)
+        self.history_card.setMinimumWidth(0 if narrow else 236)
+        self.history_card.setMinimumHeight(215 if narrow else 0)
+        self.scheduler.fit(self.width())
+        self.preview_inputs.setDirection(
+            QBoxLayout.TopToBottom if narrow else QBoxLayout.LeftToRight
+        )
+
+    def retranslate(self):
+        self.boards.setItemText(0, tr("独立实验"))
+        self.accuracy_source.setItemText(0, tr("手动填写"))
+        self.notes.setPlaceholderText(
+            tr("记录本次改动、观察和下一步计划。请勿填写凭据。")
+        )
+        self.scheduler.retranslate()
+        self.selection()
+        self.fit_layout()
+
+    def closeEvent(self, event):
+        self.stop()
+        super().closeEvent(event)
 
     def connected(self):
         return (
@@ -155,7 +217,7 @@ class ResearchDialog(QDialog):
         )
 
     def run(self, fn, done, *, local=False, write=False):
-        if self.running:
+        if self.running or self.stopped:
             return
         if not local and not self.connected():
             self.status.setText(
@@ -170,7 +232,7 @@ class ResearchDialog(QDialog):
         self.running = stop, results, done, local, write
         self.cancel.setVisible(not write)
         self.status.setText(t("正在处理…", "Working…"))
-        self.tabs.setEnabled(False)
+        self.tabs.set_busy(True)
 
         def worker():
             try:
@@ -186,9 +248,14 @@ class ResearchDialog(QDialog):
             self.running[0].set()
             self.status.setText(t("正在取消…", "Cancelling…"))
 
-    def shutdown(self):
+    def stop(self):
+        if self.stopped:
+            return
+        self.stopped = True
+        self.pending_path = None
         self.timer.stop()
         self.abort()
+        self.running = None
         self.scheduler.shutdown()
         for completion in self.completers:
             completion.stop()
@@ -205,7 +272,7 @@ class ResearchDialog(QDialog):
                 self.status.setText(progress)
             return
         self.timer.stop()
-        self.tabs.setEnabled(True)
+        self.tabs.set_busy(False)
         self.cancel.hide()
         self.running = None
         try:
@@ -226,6 +293,9 @@ class ResearchDialog(QDialog):
                     " 请刷新确认远端结果。", " Refresh to verify remote changes."
                 )
             self.status.setText(message[:360])
+        if self.pending_path and not self.stopped:
+            path, self.pending_path = self.pending_path, None
+            self.open_path(path)
 
     def rpc(self, request, done, write=False):
         transport = self.transport
@@ -285,83 +355,124 @@ class ResearchDialog(QDialog):
         )
 
     def experiments(self):
-        box = self.page(t("实验记录", "Experiments"))
-        toolbar = frame(box)
-        label(toolbar, t("关联任务", "Linked task"), 13, GRAY)
+        box = self.tabs.page("实验记录", "log")
+        toolbar = frame(box, gap=8)
         self.boards = QComboBox()
-        self.boards.addItem(t("独立实验", "Independent experiment"), None)
-        for job in self.node.jobs:
-            self.boards.addItem(job.board.name, job)
+        self.boards.setProperty("verbatim", True)
+        self.boards.setMinimumContentsLength(4)
+        self.boards.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.boards.setAccessibleName(tr("关联任务"))
+        label(toolbar, tr("关联任务"), 13, GRAY)
         toolbar.addWidget(self.boards, 1)
-        button(toolbar, t("打开仓库", "Open Git"), self.open_git, "", "git")
-        button(toolbar, t("保存快照", "Save snapshot"), self.save, "primary", "save")
-        body = frame(box, stretch=1, gap=15)
-        form = frame(body, vertical=True, stretch=3)
-        fields = frame(form, gap=14)
+        button(toolbar, tr("打开仓库"), self.open_git, "", "git")
+        button(toolbar, tr("保存快照"), self.save, "primary", "save")
+        self.record_body = frame(box, stretch=1, gap=12)
+        form = card(self.record_body, stretch=5, gap=10)
         self.fields = {}
-        forms = [QFormLayout(), QFormLayout()]
-        for column in forms:
-            column.setVerticalSpacing(7)
-            column.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
-            fields.addLayout(column, 1)
-        for i, (name, caption, kind) in enumerate(
-            [
-                ("name", t("实验名称", "Name"), None),
-                ("env", t("Conda 环境", "Conda env"), None),
-                ("workdir", t("工作目录", "Work folder"), True),
-                ("git", t("Git 仓库", "Git repository"), True),
-                ("script", t("训练脚本", "Script"), False),
-                ("config", t("配置文件", "Config file"), False),
-                ("logdir", t("日志目录", "Log folder"), True),
-                ("weights", t("权重目录", "Weights"), True),
-                ("pid", "PID", None),
-                ("gpu", "GPU", None),
-                ("accuracy", t("最佳准确率", "Best accuracy"), None),
-            ]
-        ):
-            field = QWidget()
-            row = layout(field, gap=2)
-            self.fields[name] = edit(row)
-            if kind is not None:
-                self.path_edit(row, self.fields[name], kind)
-            forms[i % 2].addRow(caption, field)
+        self.form_labels = [[], []]
         self.accuracy_source = QComboBox()
-        self.accuracy_source.setMinimumContentsLength(12)
+        self.accuracy_source.setProperty("verbatim", True)
+        self.accuracy_source.setMinimumContentsLength(4)
         self.accuracy_source.setSizeAdjustPolicy(
             QComboBox.AdjustToMinimumContentsLengthWithIcon
         )
         self.accuracy_source.activated.connect(self.pick_accuracy)
-        forms[1].addRow(t("指标来源", "Metric"), self.accuracy_source)
+
+        def rows(specs):
+            pair = frame(form, gap=16)
+            columns = [QFormLayout(), QFormLayout()]
+            for column in columns:
+                column.setVerticalSpacing(9)
+                column.setHorizontalSpacing(9)
+                column.setLabelAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+                column.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
+                pair.addLayout(column, 1)
+            for i, (name, caption, kind) in enumerate(specs):
+                holder = QWidget()
+                row = layout(holder, gap=2)
+                if name == "metric":
+                    field = self.accuracy_source
+                    row.addWidget(field, 1)
+                else:
+                    self.fields[name] = field = edit(row)
+                    if kind is not None:
+                        self.path_edit(row, field, kind)
+                field.setAccessibleName(tr(caption))
+                caption_label = QLabel(tr(caption))
+                caption_label.setBuddy(field)
+                self.form_labels[i % 2].append(caption_label)
+                columns[i % 2].addRow(caption_label, holder)
+
+        heading(form, tr("实验配置"), "controls").addStretch()
+        rows(
+            [
+                ("name", "实验名称", None),
+                ("env", "Conda 环境", None),
+                ("workdir", "工作目录", True),
+                ("git", "Git 仓库", True),
+                ("script", "训练脚本", False),
+                ("config", "配置文件", False),
+                ("logdir", "日志目录", True),
+                ("weights", "权重目录", True),
+            ]
+        )
+        line(form)
+        heading(form, tr("运行与指标"), "chart").addStretch()
+        rows(
+            [
+                ("pid", "PID", None),
+                ("gpu", "GPU", None),
+                ("accuracy", "最佳准确率", None),
+                ("metric", "指标来源", None),
+            ]
+        )
         self.fields["pid"].editingFinished.connect(self.gpus)
-        self.fields["pid"].setPlaceholderText(t("训练进程号", "Training PID"))
-        label(form, t("实验备注", "Notes"), 13, INK, 600)
+        for field_name, hint in (
+            ("pid", "训练进程号"),
+            ("gpu", "GPU 序号"),
+            ("accuracy", "手动填写"),
+            ("script", "选择训练脚本"),
+            ("config", "可选"),
+        ):
+            self.fields[field_name].setPlaceholderText(tr(hint))
+        line(form)
+        heading(form, tr("实验备注"), "edit").addStretch()
         self.notes = QPlainTextEdit()
         self.notes.setPlaceholderText(
-            t(
-                "仅保存在本机，请勿填写密钥或口令。",
-                "Local snapshots only. Omit credentials.",
-            )
+            tr("记录本次改动、观察和下一步计划。请勿填写凭据。")
         )
+        self.notes.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Ignored)
+        self.notes.setMinimumHeight(67)
         form.addWidget(self.notes, 1)
-        side = frame(body, vertical=True, stretch=1)
-        label(
-            side,
-            t("本机快照 · 最近 300 条", "Latest 300 local snapshots"),
-            13,
-            INK,
-            600,
-        )
+        side = card(self.record_body, stretch=2)
+        self.history_card = side.parentWidget()
+        row = heading(side, tr("本机快照"), "clock")
+        row.addStretch()
+        self.snapshot_count = marker(row, "0")
+        line(side)
         self.snapshots = QListWidget()
-        self.snapshots.setObjectName("settingsList")
+        self.snapshots.setObjectName("researchHistory")
+        self.snapshots.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Ignored)
+        self.snapshots.setMinimumHeight(107)
+        self.snapshots.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.snapshots.setTextElideMode(Qt.ElideMiddle)
+        placeholder(
+            self.snapshots, "archive", tr("暂无快照"), tr("保存实验后可在这里载入")
+        )
         side.addWidget(self.snapshots, 1)
         self.snapshots.itemDoubleClicked.connect(self.restore)
         self.snapshots.currentRowChanged.connect(self.snapshot_info)
-        self.details = label(side, "", 12, GRAY, wrap=True)
-        self.details.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.details = Hint(side)
+        self.details.setWordWrap(False)
+        self.details.setProperty("verbatim", True)
         row = frame(side)
-        button(row, t("载入", "Load"), self.restore)
-        button(row, t("导出 JSON", "Export JSON"), self.export_record)
+        self.load_button = button(row, tr("载入"), self.restore)
+        self.export_button = button(
+            row, tr("导出 JSON"), self.export_record, "", "down"
+        )
         self.stored = []
+        self.history_loaded = False
+        self.snapshot_info(-1)
 
     def load_accuracy(self, job):
         # Offer only observed metrics from this job. Keep manual entry as default.
@@ -384,7 +495,10 @@ class ResearchDialog(QDialog):
 
     def pick_accuracy(self, index):
         if index:
-            self.fields["accuracy"].setText(str(self.accuracy_source.itemData(index)))
+            value = self.accuracy_source.itemData(index)
+            self.fields["accuracy"].setText(
+                f"{value:.8g}" if isinstance(value, float) else str(value)
+            )
 
     def set_board(self, job):
         self.load_accuracy(job)
@@ -412,7 +526,8 @@ class ResearchDialog(QDialog):
             path = self.fields["git"].text().strip()
         if path and self.connected():
             self.owner.open_git(self.node, path)
-            self.showMinimized()
+            if not self.embedded:
+                self.showMinimized()
 
     def gpus(self):
         pid = self.fields["pid"].text().strip()
@@ -422,7 +537,12 @@ class ResearchDialog(QDialog):
             )
 
     def values(self):
-        return {name: field.text().strip() for name, field in self.fields.items()}
+        fields = {name: field.text().strip() for name, field in self.fields.items()}
+        # Keep the original precision in a snapshot when displaying a rounded metric.
+        value = self.accuracy_source.currentData()
+        if isinstance(value, float) and fields["accuracy"] == f"{value:.8g}":
+            fields["accuracy"] = str(value)
+        return fields
 
     def save(self):
         fields = self.values()
@@ -469,6 +589,8 @@ class ResearchDialog(QDialog):
 
     def show_history(self, items):
         self.stored = items
+        self.history_loaded = True
+        self.snapshot_count.setText(str(len(items)))
         self.snapshots.clear()
         for path, obj in items:
             stamp = time.strftime("%Y-%m-%d  %H:%M:%S", time.localtime(obj["time"]))
@@ -479,11 +601,18 @@ class ResearchDialog(QDialog):
             self.snapshots.setCurrentRow(0)
 
     def snapshot_info(self, index):
+        self.load_button.setEnabled(index >= 0)
+        self.export_button.setEnabled(index >= 0)
         if index < 0:
+            self.details.clear()
             return
         path, obj = self.stored[index]
         meta = obj.get("metadata") or {}
         info = []
+        env = obj["fields"].get("env")
+        acc = obj["fields"].get("accuracy")
+        if env or acc:
+            info.append("   ·   ".join(str(v)[:32] for v in (env, acc) if v))
         if meta.get("commit"):
             info.append(
                 str(meta.get("branch", ""))[:20] + " · " + str(meta["commit"])[:12]
@@ -493,7 +622,7 @@ class ResearchDialog(QDialog):
         ):
             info.append(t("部分远端信息不可用", "Some remote metadata unavailable"))
         self.details.setText("\n".join(info))
-        self.details.setToolTip(str(path))
+        self.details.setAccessibleDescription(str(path))
 
     def restore(self):
         i = self.snapshots.currentRow()
@@ -529,58 +658,56 @@ class ResearchDialog(QDialog):
             )
 
     def weights(self):
-        box = self.page(t("权重管理", "Checkpoints"))
+        box = self.tabs.page("权重管理", "layers")
         controls = frame(box)
-        self.folder = edit(
-            controls,
-            hint=t("远端权重目录（仅本层）", "Remote checkpoint folder (one level)"),
-        )
+        label(controls, tr("权重目录"), 13, GRAY)
+        self.folder = edit(controls, hint=tr("选择远端目录，仅扫描当前层"))
         linked = self.fields["weights"]
         linked.textChanged.connect(self.folder.setText)
         self.folder.textChanged.connect(linked.setText)
         self.path_edit(controls, self.folder)
-        button(controls, t("扫描", "Scan"), self.scan, "primary", "refresh")
+        button(controls, tr("扫描"), self.scan, "primary", "refresh")
         self.folder.returnPressed.connect(self.scan)
-        self.summary = label(box, "", 13, BLUE, 550)
+        result = card(box, stretch=1)
+        row = heading(result, tr("模型权重"), "layers")
+        row.addStretch()
+        self.summary = label(row, "", 12, GRAY, 500)
         self.tree = table(
-            box,
-            [
-                t("按修改时间降序", "Newest first"),
-                t("大小", "Size"),
-                t("修改时间", "Modified"),
-                t("保护状态", "Protection"),
-            ],
+            result,
+            [tr("文件名"), tr("大小"), tr("修改时间"), tr("保护状态")],
+            "layers",
+            tr("尚未扫描权重"),
+            tr("选择目录后点击扫描，按修改时间查看模型文件"),
         )
         self.tree.setSelectionMode(QAbstractItemView.ExtendedSelection)
-        self.tree.setColumnWidth(1, 115)
+        self.tree.setColumnWidth(1, 100)
         self.tree.setColumnWidth(2, 170)
-        self.tree.setColumnWidth(3, 135)
+        self.tree.setColumnWidth(3, 112)
         self.folder.textChanged.connect(self.invalidate)
         self.tree.itemSelectionChanged.connect(self.selection)
-        actions = frame(box)
-        button(actions, t("切换最佳标记", "Toggle best"), self.mark)
-        button(actions, t("下载", "Download"), self.fetch, "", "down")
-        button(actions, t("恢复命令", "Resume command"), self.template, "", "code")
+        actions = frame(result, gap=6)
+        self.mark_action = button(actions, tr("切换最佳标记"), self.mark)
+        self.download_action = button(actions, tr("下载"), self.fetch, "", "down")
+        self.resume_action = button(actions, tr("恢复命令"), self.template, "", "code")
         actions.addStretch()
-        button(actions, t("清理所选", "Clean selected"), self.cleanup, "stop", "trash")
+        self.clean_action = button(
+            actions, tr("清理所选"), self.cleanup, "stop", "trash"
+        )
         label(
-            box,
-            t(
-                "仅扫描所选目录。自动保留 best、last、最新文件、链接及两分钟内更新的文件。清理时再次验证占用。",
-                "One folder only. Best, last, newest, linked and recently modified files are protected. Usage is checked again before cleanup.",
-            ),
+            result,
+            tr("自动保护最佳、最新、链接和两分钟内更新的文件。清理前会再次检查占用。"),
             12,
             GRAY,
             wrap=True,
         )
-        self.listed = ""
-        self.rows = []
+        self.invalidate()
 
     def invalidate(self):
+        self.tree.clear()
         self.listed = ""
         self.rows = []
-        self.tree.clear()
-        self.summary.clear()
+        self.selection()
+        self.tree.empty.title.setText(tr("尚未扫描权重"))
 
     def best_key(self):
         return "research/best/" + key(str(self.root), self.listed)
@@ -601,9 +728,10 @@ class ResearchDialog(QDialog):
         self.rpc({"op": "weights", "folder": folder}, self.show_weights)
 
     def show_weights(self, result):
+        self.tree.clear()
         self.listed = result["folder"]
         self.rows = result["rows"]
-        self.tree.clear()
+        self.tree.empty.title.setText(tr("该目录未找到权重"))
         marks = self.marked()
         names = {
             "best": "best / last",
@@ -624,6 +752,8 @@ class ResearchDialog(QDialog):
                 [item["name"], fmt_size(item["size"]), modified, reason]
             )
             row.setData(0, Qt.UserRole, index)
+            if reason:
+                row.setForeground(3, QColor(tone(TEAL)))
             self.tree.addTopLevelItem(row)
         self.selection()
 
@@ -643,7 +773,14 @@ class ResearchDialog(QDialog):
     def selection(self):
         chosen = self.tree.selectedItems()
         size = sum(x["size"] for x in self.rows)
-        subtotal = sum(self.rows[x.data(0, Qt.UserRole)]["size"] for x in chosen)
+        selected = [self.rows[x.data(0, Qt.UserRole)] for x in chosen]
+        subtotal = sum(row["size"] for row in selected)
+        self.mark_action.setEnabled(bool(chosen))
+        self.download_action.setEnabled(bool(chosen))
+        self.resume_action.setEnabled(len(chosen) == 1)
+        marks = self.marked() if chosen else set()
+        count = sum(not row["reason"] and row["name"] not in marks for row in selected)
+        self.clean_action.setEnabled(0 < count <= 100)
         self.summary.setText(
             t(
                 "共 {0} 个权重 · {1}     已选 {2} 个 · {3}",
@@ -776,40 +913,51 @@ class ResearchDialog(QDialog):
         self.rpc(request, removed, write=True)
 
     def environments(self):
-        box = self.page(t("Conda 环境", "Conda"))
-        header = frame(box)
-        label(header, t("Conda 路径", "Conda path"), 13, GRAY)
-        self.conda = edit(header, hint=t("留空自动查找", "Leave blank to detect"))
-        button(
-            header, t("列出环境", "List environments"), self.envs, "primary", "refresh"
-        )
-        envs = frame(box)
+        box = self.tabs.page("Conda 环境", "code")
+        form = card(box)
+        header = frame(form)
+        label(header, tr("Conda 路径"), 13, GRAY)
+        self.conda = edit(header, hint=tr("留空自动查找"))
+        button(header, tr("列出环境"), self.envs, "primary", "refresh")
+        envs = frame(form)
         self.left, self.right = QComboBox(), QComboBox()
         for name, combo in zip(("A", "B"), (self.left, self.right)):
-            label(envs, name, 13, BLUE, 600)
-            combo.setMinimumContentsLength(15)
+            marker(envs, name)
+            combo.setAccessibleName("Conda " + name)
+            combo.setProperty("verbatim", True)
+            combo.setMinimumContentsLength(3)
             combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
             envs.addWidget(combo, 1)
             combo.currentIndexChanged.connect(self.clear_packages)
-        button(envs, t("查看 A", "Inspect A"), lambda: self.packages(False))
-        button(envs, t("对比", "Compare"), lambda: self.packages(True))
-        self.ver = label(box, "", 13, BLUE, 550, wrap=True)
-        self.pkgs = table(box, [t("依赖", "Package"), "A", "B"])
-        self.pkgs.setColumnWidth(1, 220)
-        self.pkgs.setColumnWidth(2, 220)
-        footer = frame(box)
-        label(
-            footer,
-            t("按 A 的已安装版本导出", "Export installed versions from A"),
-            12,
-            GRAY,
-            stretch=1,
+        self.inspect_a = button(envs, tr("查看 A"), lambda: self.packages(False))
+        self.compare_ab = button(
+            envs, tr("对比"), lambda: self.packages(True), "", "files"
         )
-        button(footer, "environment.yml", self.export_env, "", "down")
-        button(footer, "requirements.txt", self.export_pip, "", "down")
+        result = card(box, stretch=1)
+        row = heading(result, tr("环境依赖"), "layers")
+        row.addStretch()
+        self.package_count = marker(row, "0")
+        self.ver = Hint(result)
+        self.ver.setProperty("verbatim", True)
+        self.pkgs = table(
+            result,
+            [tr("依赖"), "A", "B"],
+            "code",
+            tr("等待选择环境"),
+            tr("列出环境后查看 A，或选择两个环境对比版本和来源"),
+        )
+        self.pkgs.header().setSectionResizeMode(QHeaderView.Stretch)
+        footer = frame(result)
+        label(footer, tr("导出环境 A 的依赖"), 12, GRAY, stretch=1, wrap=True)
+        self.yaml_action = button(
+            footer, "environment.yml", self.export_env, "", "down"
+        )
+        self.pip_action = button(
+            footer, "requirements.txt", self.export_pip, "", "down"
+        )
         self.conda.textChanged.connect(self.left.clear)
         self.conda.textChanged.connect(self.right.clear)
-        self.a_rows = []
+        self.clear_packages()
 
     def envs(self):
         def show(prefixes):
@@ -840,6 +988,13 @@ class ResearchDialog(QDialog):
         self.pkgs.clear()
         self.ver.clear()
         self.a_rows = []
+        self.package_count.setText("0")
+        ready = self.left.currentIndex() >= 0
+        self.inspect_a.setEnabled(ready)
+        self.compare_ab.setEnabled(ready and self.right.currentIndex() >= 0)
+        self.yaml_action.setEnabled(False)
+        self.pip_action.setEnabled(ready)
+        self.pkgs.empty.title.setText(tr("等待选择环境"))
 
     def packages(self, compare):
         left, right = self.left.currentText(), self.right.currentText()
@@ -870,6 +1025,11 @@ class ResearchDialog(QDialog):
             rows = package_diff(self.a_rows, b)
             self.pkgs.clear()
             self.pkgs.setColumnHidden(2, not compare)
+            self.yaml_action.setEnabled(bool(self.a_rows))
+            self.package_count.setText(str(len(rows)))
+            self.pkgs.empty.title.setText(
+                tr("两个环境的依赖一致") if compare else tr("未发现依赖")
+            )
             self.pkgs.addTopLevelItems([QTreeWidgetItem(list(row)) for row in rows])
             self.status.setText(
                 (
@@ -904,45 +1064,56 @@ class ResearchDialog(QDialog):
         )
 
     def previews(self):
-        box = self.page(t("数据与图像", "Data and images"))
-        self.preview_page = box.parentWidget()
+        box = self.tabs.page("数据与图像", "image")
+        self.preview_page = self.tabs.widget(self.tabs.count() - 1)
+        form = card(box)
+        self.preview_inputs = frame(form)
         inputs = []
-        for name, hint in [
-            ("A", t("远端数据文件或图片", "Remote data file or image")),
-            ("B", t("对比图片，可留空", "Optional second image")),
-        ]:
-            row = frame(box)
-            label(row, name, 13, BLUE, 650)
-            field = edit(row, hint=hint)
+        for name, hint in [("A", "远端数据文件或图片"), ("B", "对比图片，可留空")]:
+            row = frame(self.preview_inputs, gap=4, stretch=1)
+            marker(row, name)
+            field = edit(row, hint=tr(hint))
+            field.setAccessibleName(tr(hint))
             self.path_edit(row, field, False)
             field.returnPressed.connect(self.preview)
             inputs.append(field)
         self.input_a, self.input_b = inputs
-        options = frame(box)
-        label(options, t("远端 Python", "Remote Python"), 13, GRAY)
+        options = frame(form)
+        label(options, tr("远端 Python"), 13, GRAY)
         self.preview_python = QComboBox()
+        self.preview_python.setProperty("verbatim", True)
         self.preview_python.setSizeAdjustPolicy(
             QComboBox.AdjustToMinimumContentsLengthWithIcon
         )
-        self.preview_python.setMinimumContentsLength(12)
+        self.preview_python.setMinimumContentsLength(5)
         self.preview_python.addItem("python3", "python3")
         options.addWidget(self.preview_python, 1)
-        button(options, t("查找 Conda 环境", "Find Conda environments"), self.envs)
-        button(options, t("预览", "Preview"), self.preview, "primary", "open")
+        button(options, tr("查找环境"), self.envs)
+        button(options, tr("预览"), self.preview, "primary", "open")
+        box = card(box, stretch=1)
+        row = heading(box, tr("文件预览"), "image")
+        row.addStretch()
         self.viewer = QStackedWidget()
         box.addWidget(self.viewer, 1)
+        self.no_preview = Empty(
+            "image",
+            tr("从远端选择一份数据或图片"),
+            tr("填写第二张图片后，可并排查看或滑动对比"),
+        )
+        empty = self.no_preview.layout()
+        empty.takeAt(empty.count() - 1)
+        label_hint = QLabel(
+            "NPY · NPZ · MAT · HDF5 · CSV · JSON · YAML · Parquet · Safetensors · PNG · JPG · PLY · PCD · OBJ"
+        )
+        empty.addWidget(label_hint)
+        label_hint.setWordWrap(True)
+        label_hint.setAlignment(Qt.AlignCenter)
+        label_hint.setObjectName("researchHint")
+        empty.addStretch()
+        self.viewer.addWidget(self.no_preview)
         self.text = QPlainTextEdit()
         self.text.setReadOnly(True)
-        self.text.setPlaceholderText(
-            t(
-                "支持 NPY、NPZ、MAT、H5、HDF5、CSV、JSON、YAML、Parquet、Safetensors、PNG、JPG、PLY、PCD、OBJ。\n\n"
-                "数据文件仅取有限样本或结构信息。读取 MAT、HDF5、Parquet 可能需要远端安装 scipy、h5py、pyarrow。\n"
-                "请选择可信的 Python 环境。图片最大 24 MiB、1600 万像素。",
-                "NPY, NPZ, MAT, H5, HDF5, CSV, JSON, YAML, Parquet, Safetensors, PNG, JPG, PLY, PCD, OBJ.\n\n"
-                "Only bounded samples or metadata are read. MAT, HDF5 and Parquet may require scipy, h5py and pyarrow on the server.\n"
-                "Choose a trusted Python environment. Image limit 24 MiB and 16 MP.",
-            )
-        )
+        self.text.setObjectName("journal")
         self.viewer.addWidget(self.text)
         self.canvas = Comparison()
         self.viewer.addWidget(self.canvas)
@@ -950,7 +1121,7 @@ class ResearchDialog(QDialog):
         tools = frame(box)
         self.image_tools = tools.parentWidget()
         self.mode = QComboBox()
-        self.mode.addItems([t("并排对比", "Side by side"), t("滑动对比", "Swipe")])
+        self.mode.addItems([tr("并排对比"), tr("滑动对比")])
         self.mode.currentIndexChanged.connect(self.compare_mode)
         tools.addWidget(self.mode)
         self.slider = QSlider(Qt.Horizontal)
@@ -963,7 +1134,12 @@ class ResearchDialog(QDialog):
         button(tools, t("适应", "Fit"), self.canvas.reset)
         button(tools, t("导出 PNG", "Export PNG"), self.export_png, "", "down")
         self.image_tools.hide()
-        self.caption = label(box, "", 12, GRAY, wrap=True)
+        self.caption = Hint(box)
+        self.caption.setText(
+            tr(
+                "图片上限 24 MiB、1600 万像素。部分格式需在远端安装 scipy、h5py 或 pyarrow。"
+            )
+        )
 
     def compare_mode(self):
         swipe = self.mode.currentIndex() == 1
@@ -982,7 +1158,7 @@ class ResearchDialog(QDialog):
         transport, python = self.transport, self.preview_python.currentData()
         self.image_tools.hide()
         self.caption.clear()
-        self.viewer.setCurrentWidget(self.text)
+        self.viewer.setCurrentWidget(self.no_preview)
         self.text.clear()
         self.canvas.load([])
 
@@ -1021,6 +1197,7 @@ class ResearchDialog(QDialog):
                     )
                 )
             else:
+                self.viewer.setCurrentWidget(self.text)
                 content = data["data"]
                 if isinstance(content, dict) and "text" in content:
                     text = content["text"]
@@ -1056,34 +1233,39 @@ class ResearchDialog(QDialog):
             self.run(save, lambda result: self.status.setText(path), local=True)
 
     def rank_page(self):
-        box = self.page(t("分布式训练", "Distributed"))
-        bar = frame(box)
-        label(
-            bar,
-            t(
-                "只读取当前 SSH 用户进程的分布式训练字段。",
-                "Read selected training fields for this SSH user only.",
-            ),
-            13,
-            GRAY,
-            stretch=1,
-            wrap=True,
-        )
+        box = self.tabs.page("分布式训练", "network")
+        body = card(box, stretch=1)
+        bar = heading(body, tr("分布式进程"), "network")
+        self.rank_count = marker(bar, "0")
+        bar.addStretch()
         button(
             bar,
-            t("检查进程", "Inspect ranks"),
+            tr("检查进程"),
             lambda: self.rpc({"op": "ranks"}, self.show_ranks),
             "primary",
             "refresh",
         )
         self.ranks = table(
-            box, ["Master", "PID", "Rank", "Local", "World", "GPU", "Slurm"]
+            body,
+            ["Master", "PID", "Rank", "Local", "World", "GPU", "Slurm"],
+            "network",
+            tr("尚未检查分布式进程"),
+            tr("点击检查进程，查看各个 Rank 所在的 GPU 和训练组"),
         )
-        for col in range(1, 6):
-            self.ranks.setColumnWidth(col, 84)
+        for col in range(1, 7):
+            self.ranks.setColumnWidth(col, 73 if col < 5 else 83)
+        label(
+            body,
+            tr("仅读取当前 SSH 用户的进程。GPU 列来自 CUDA_VISIBLE_DEVICES。"),
+            12,
+            GRAY,
+            wrap=True,
+        )
 
     def show_ranks(self, rows):
         self.ranks.clear()
+        self.rank_count.setText(str(len(rows)))
+        self.ranks.empty.title.setText(tr("当前用户没有分布式训练进程"))
         for item in rows:
             fields = [
                 item.get("MASTER_ADDR", "—") + ":" + item.get("MASTER_PORT", "—"),
@@ -1096,7 +1278,7 @@ class ResearchDialog(QDialog):
             ]
             self.ranks.addTopLevelItem(QTreeWidgetItem(fields))
         self.status.setText(
-            t("本机检测到 {0} 个进程", "Detected {0} processes on this host").format(
+            t("远端检测到 {0} 个进程", "Detected {0} remote processes").format(
                 len(rows)
             )
         )

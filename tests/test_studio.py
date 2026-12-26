@@ -3,32 +3,41 @@
 import csv
 import math
 import os
-import unittest
 import time
-import zipfile
+import unittest
 import xml.etree.ElementTree as ET
+import zipfile
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PySide6.QtWidgets import QApplication, QMenu, QLineEdit, QTreeWidget, QScrollArea
-from PySide6.QtCore import QPoint, QTimer
+from PySide6.QtCore import QPoint, Qt, QTimer
 from PySide6.QtGui import QContextMenuEvent
-from app import application, Window, Node
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import (
+    QApplication,
+    QCheckBox,
+    QLineEdit,
+    QMenu,
+    QScrollArea,
+    QTreeWidget,
+)
+
+from app import Node, Window, application
 from dialogs import BoardEditor
 from fleet import Board, Server
+from notifications import Event, notify
+from training.export import write
 from training.model import (
-    append_points,
     Detector,
-    smooth,
+    append_points,
     downsample,
     finite_segments,
+    smooth,
     stats,
 )
-from training.export import write
 from training.scan import preview
-from notifications import Event, notify
 
 
 class ScalarTests(unittest.TestCase):
@@ -196,6 +205,231 @@ class StudioTests(unittest.TestCase):
             self.app.processEvents()
         current = next(p for p in root.findChildren(QScrollArea) if p.isVisible())
         self.assertEqual(current.verticalScrollBar().value(), 70)
+
+    def populate_long_board(self):
+        self.w.timer.stop()
+        self.w.clock.stop()
+        self.src.points = {
+            (f"run-{i:02}", f"{group}/loss-{j:02}"): [(0, 1, 3), (1, 2, 1)]
+            for i in range(16)
+            for group in ("train", "val")
+            for j in range(24)
+        }
+        self.src.config["tags"] = self.src.tags[:10]
+        self.w.resize(1260, 850)
+        self.w.render()
+        self.settle_board()
+
+    def settle_board(self):
+        for _ in range(4):
+            self.app.processEvents()
+
+    def test_live_checkboxes_keep_all_three_scrollbars_and_search(self):
+        self.populate_long_board()
+        panel = self.s.filters
+        panel.search.setText("loss")
+        panel.groups["train"].setExpanded(False)
+        self.settle_board()
+        bars = [
+            view.verticalScrollBar() for view in (panel.runs, panel.tags, self.s.pane)
+        ]
+        for bar in bars:
+            self.assertGreater(bar.maximum(), 90)
+            bar.setValue(bar.maximum() - 80)
+        bars[-1].setValue(140)
+        self.settle_board()
+        positions = [bar.value() for bar in bars]
+        first = self.s.charts[0]
+
+        def check_position():
+            self.settle_board()
+            self.assertIs(self.s.filters, panel)
+            self.assertIs(self.s.charts[0], first)
+            self.assertEqual([bar.value() for bar in bars], positions)
+            self.assertEqual(panel.search.text(), "loss")
+            self.assertFalse(panel.groups["train"].isExpanded())
+
+        metric = panel.tag_items["val/loss-18"]
+        rect = panel.tags.visualItemRect(metric)
+        self.assertTrue(panel.tags.viewport().rect().contains(rect.center()))
+        QTest.mouseClick(
+            panel.tags.viewport(),
+            Qt.LeftButton,
+            Qt.NoModifier,
+            QPoint(rect.left() + 10, rect.center().y()),
+        )
+        self.assertIn("val/loss-18", self.s.visible_tags(self.src))
+        check_position()
+        panel.tags.setCurrentItem(metric)
+        QTest.keyClick(panel.tags, Qt.Key_Space)
+        self.assertNotIn("val/loss-18", self.s.visible_tags(self.src))
+        check_position()
+        panel.runs.setCurrentItem(panel.run_items["run-11"])
+        QTest.keyClick(panel.runs, Qt.Key_Space)
+        self.assertIn("run-11", self.s.chosen(self.src))
+        self.assertEqual(len(first.lines), 3)
+        check_position()
+        raw = next(
+            c for c in self.w.scroll.widget().findChildren(QCheckBox) if c.isVisible()
+        )
+        raw.click()
+        self.assertFalse(self.src.config["raw"])
+        check_position()
+        self.s.set_opt("elapsed", True)
+        self.assertTrue(first.elapsed)
+        check_position()
+
+    def test_filters_during_an_empty_reader_update(self):
+        studio = self.s
+        self.src.points.clear()
+        studio.toggle_filters()
+        studio.toggle_tag("train/loss", False)
+        self.assertTrue(self.w.dirty)
+        self.w.render()
+        self.settle_board()
+        self.assertIsNone(studio.filters)
+        self.assertFalse(studio.charts)
+        self.src.points[("B", "val/loss")] = [(1, 2, 0.25)]
+        self.w.render()
+        self.settle_board()
+        self.assertFalse(studio.filters.isVisible())
+        self.assertEqual(studio.charts[0].tag, "val/loss")
+
+    def test_sidebar_toggles_preserve_filters_and_custom_width(self):
+        from preferences import reset_layout
+
+        self.populate_long_board()
+        w, studio = self.w, self.s
+        split = w.workspace_split
+        split.moveSplitter(284, 1)
+        self.settle_board()
+        width = split.sizes()[0]
+        panel = studio.filters
+        panel.search.setText("loss")
+        panel.groups["train"].setExpanded(False)
+        self.settle_board()
+        panel.tags.verticalScrollBar().setValue(173)
+        panel.runs.verticalScrollBar().setValue(137)
+        first = studio.charts[0]
+        start = studio.pane.width()
+        QTest.mouseClick(studio.filter_button, Qt.LeftButton)
+        self.settle_board()
+        self.assertFalse(panel.isVisible())
+        self.assertIs(first, studio.charts[0])
+        self.assertGreater(studio.pane.width(), start + 180)
+        QTest.mouseClick(w.sidebar_toggle, Qt.LeftButton)
+        self.settle_board()
+        self.assertLess(split.sizes()[0], 80)
+        self.assertLess(split.handle(1).x(), 80)
+        self.assertFalse(split.handle(1).isEnabled())
+        self.assertEqual(w.navigation[1].text(), "")
+        self.assertEqual(w.navigation[1].accessibleName(), "TensorBoard")
+        self.assertTrue(w.settings_button.isVisible())
+        self.assertTrue(w.theme_button.isVisible())
+        self.assertTrue(w.preferences.value("split/compact", False, type=bool))
+        self.assertTrue(w.preferences.value("split/filtersHidden", False, type=bool))
+        self.assertFalse(studio.filters.isVisible())
+        studio.focus("train/loss-00")
+        self.settle_board()
+        self.assertTrue(studio.table.isVisible())
+        w.sidebar_toggle.click()
+        self.settle_board()
+        self.assertEqual(width, split.sizes()[0])
+        self.assertTrue(split.handle(1).isEnabled())
+        self.assertFalse(studio.filters.isVisible())
+        studio.filter_button.click()
+        self.settle_board()
+        panel = studio.filters
+        self.assertTrue(panel.isVisible())
+        self.assertEqual(panel.search.text(), "loss")
+        self.assertFalse(panel.groups["train"].isExpanded())
+        self.assertEqual(panel.tags.verticalScrollBar().value(), 173)
+        self.assertEqual(panel.runs.verticalScrollBar().value(), 137)
+        self.assertEqual(len(studio.visible_tags(self.src)), 10)
+        w.sidebar_toggle.click()
+        studio.filter_button.click()
+        reset_layout(w)
+        self.settle_board()
+        self.assertTrue(studio.filters.isVisible())
+        self.assertFalse(w.sidebar_compact)
+        self.assertGreater(split.sizes()[0], 200)
+
+    def test_picker_state_survives_refresh_and_is_local_to_directory(self):
+        self.populate_long_board()
+        panel = self.s.filters
+        panel.groups["val"].setExpanded(False)
+        panel.search.setText("loss")
+        panel.groups["train"].setExpanded(False)
+        self.settle_board()
+        panel.runs.verticalScrollBar().setValue(120)
+        panel.tags.verticalScrollBar().setValue(180)
+        self.s.pane.verticalScrollBar().setValue(160)
+        self.src.points[("run-14", "val/loss-99")] = [(1, 2, 4)]
+        self.w.render()
+        self.settle_board()
+        self.assertIn("val/loss-99", self.s.filters.tag_items)
+        self.assertEqual(self.s.pane.verticalScrollBar().value(), 160)
+        self.s.focus("train/loss-00")
+        self.settle_board()
+        self.s.focus("train/loss-00")
+        self.settle_board()
+        self.assertEqual(self.s.pane.verticalScrollBar().value(), 160)
+        other = type(self.n.jobs[0])(Board("Other", 0, 0, logdir="/other"))
+        self.n.jobs.append(other)
+        self.s.get(self.n, other).points = self.src.points
+        self.s.select(self.n, other)
+        self.settle_board()
+        self.assertEqual(self.s.filters.search.text(), "")
+        self.assertEqual(self.s.filters.tags.verticalScrollBar().value(), 0)
+        self.s.select(self.n, self.n.jobs[0])
+        self.settle_board()
+        panel = self.s.filters
+        self.assertEqual(panel.search.text(), "loss")
+        self.assertFalse(panel.groups["train"].isExpanded())
+        self.assertEqual(panel.tags.verticalScrollBar().value(), 180)
+        self.assertEqual(panel.runs.verticalScrollBar().value(), 120)
+        panel.search.clear()
+        self.assertFalse(panel.groups["val"].isExpanded())
+        self.assertTrue(panel.groups["train"].isExpanded())
+
+    def test_unchecking_focused_metric_keeps_compare_and_last_selection(self):
+        self.populate_long_board()
+        self.s.focus("train/loss-00")
+        self.settle_board()
+        filters = self.s.filters
+        filters.search.setText("loss")
+        filters.tags.verticalScrollBar().setValue(95)
+        filters.tag_items["train/loss-00"].setCheckState(0, Qt.Unchecked)
+        self.settle_board()
+        self.assertIs(self.s.filters, filters)
+        self.assertEqual(filters.tags.verticalScrollBar().value(), 95)
+        self.assertEqual(self.s.charts[0].tag, "train/loss-01")
+        self.assertTrue(self.s.charts[0].isVisible())
+        self.assertEqual(self.s.table.rowCount(), 2)
+        self.s.set_opt("tags", ["train/loss-01"])
+        filters.tag_items["train/loss-01"].setCheckState(0, Qt.Unchecked)
+        self.assertEqual(filters.tag_items["train/loss-01"].checkState(0), Qt.Checked)
+        filters.run_items["run-01"].setCheckState(0, Qt.Unchecked)
+        filters.run_items["run-00"].setCheckState(0, Qt.Unchecked)
+        self.assertEqual(filters.run_items["run-00"].checkState(0), Qt.Checked)
+        self.assertEqual(self.s.table.rowCount(), 1)
+
+    def test_selection_limits_revert_without_resetting_filters(self):
+        self.populate_long_board()
+        panel = self.s.filters
+        panel.search.setText("loss")
+        for item in list(panel.run_items.values())[2:8]:
+            item.setCheckState(0, Qt.Checked)
+        for item in list(panel.tag_items.values())[10:16]:
+            item.setCheckState(0, Qt.Checked)
+        with patch("training.studio.QMessageBox.information") as warning:
+            panel.run_items["run-08"].setCheckState(0, Qt.Checked)
+            panel.tag_items["train/loss-16"].setCheckState(0, Qt.Checked)
+            self.assertEqual(warning.call_count, 2)
+        self.assertEqual(panel.run_items["run-08"].checkState(0), Qt.Unchecked)
+        self.assertEqual(panel.tag_items["train/loss-16"].checkState(0), Qt.Unchecked)
+        self.assertIs(self.s.filters, panel)
+        self.assertEqual(panel.search.text(), "loss")
 
     def test_runs_switch_zoom_and_export(self):
         self.assertTrue(self.s.viewing)

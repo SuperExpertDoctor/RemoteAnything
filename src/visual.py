@@ -101,6 +101,13 @@ QMenu::item {padding:7px 19px;}
 QMenu::item:selected {background:#EDF2FF;}
 """
 PATHS = {
+    "research": "M8 3h8M9 3v7l-6 9q-1 2 2 2h14q3 0 2-2l-6-9V3M7 14h10M10 17h.1m3 1h.1",
+    "image": "M4 4h16v16H4zM4 17l5-5 4 4 3-3 4 4M16 8a1.4 1.4 0 1 0 .01 0",
+    "layers": "M12 3l10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5",
+    "network": "M9 3h6v6H9zM3 16h6v5H3zM15 16h6v5h-6zM12 9v4M6 16v-3h12v3",
+    "collapse": "M4 4h16a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1ZM9 4v16m7-11-3 3 3 3",
+    "expand": "M4 4h16a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1ZM9 4v16m5-11 3 3-3 3",
+    "filter": "M3 4h18l-7 9v5l-4 2v-7z",
     "git": "M6 8v8M9 5a3 3 0 1 1-6 0 3 3 0 0 1 6 0M9 19a3 3 0 1 1-6 0 3 3 0 0 1 6 0M21 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0M9 5q9 0 9 4m0 6q0 4-9 4",
     "down": "M5 13l7 7 7-7M12 20V4",
     "search": "M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0M15 15l6 6",
