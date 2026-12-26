@@ -485,7 +485,12 @@ class Studio(Service):
                 ]
             )
             item.setData(0, Qt.UserRole, run)
-            item.setIcon(0, icon("dot", self.color(s, run)))
+            color = self.color(s, run)
+            item.setIcon(0, icon("dot", color))
+            if run in self.chosen(s):
+                chip = QColor(color)
+                chip.setAlpha(20)
+                item.setBackground(0, chip)
             item.setCheckState(0, Qt.Checked if run in self.chosen(s) else Qt.Unchecked)
             listbox.addTopLevelItem(item)
         listbox.itemChanged.connect(lambda it, _: self.toggle_run(it))
@@ -651,8 +656,12 @@ class Studio(Service):
             return
         x = self.current.cursor
         if self.watch and isValid(self.watch):
+            latest = max(
+                (points[-1][0] for points in self.current.points.values() if points),
+                default=0,
+            )
             self.watch.setText(
-                ""
+                ("" if self.compact else tr("最新 Step") + "  " + f"{latest:,}")
                 if x is None
                 else when(x)
                 if self.current.config.get("elapsed")
@@ -707,6 +716,7 @@ class Studio(Service):
         for chart in self.charts:
             if isValid(chart):
                 chart.sync()
+        self.link()
         if self.table and isValid(self.table):
             self.compare()
 

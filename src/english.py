@@ -1222,3 +1222,5 @@ MESSAGES.update(
         "拖动读数 · Shift 框选 · 双击还原 · 右键导出": "Drag to inspect · Shift to zoom · Double-click to reset · Right-click to export"
     }
 )
+
+MESSAGES.update({"最新 Step": "Latest step"})

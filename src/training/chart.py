@@ -2,7 +2,7 @@
 
 import math
 from PySide6.QtCore import Qt, QRectF, QPointF
-from PySide6.QtGui import QColor, QPen, QPainter, QPainterPath, QFont
+from PySide6.QtGui import QLinearGradient, QColor, QPen, QPainter, QPainterPath, QFont
 from PySide6.QtWidgets import QWidget, QMenu, QApplication
 from i18n import tr
 from visual import INK, GRAY, tone
@@ -153,30 +153,54 @@ class Chart(QWidget):
         if paper:
             text(28, 12, w - 50, self.title + "   /   " + self.tag, fg)
             top = 44
-        stride = min(
-            max(
-                175,
+        # Reserve space for observations first, even with very long run paths.
+        number_font = QFont(font)
+        number_font.setPixelSize(16)
+        number_font.setWeight(QFont.DemiBold)
+        per = max(1, min(len(self.lines), max(2 if w >= 295 else 1, w // 210)))
+        stride = w / per
+        if not paper and self.lines:
+            stride = min(
+                stride,
                 max(
-                    (
-                        p.fontMetrics().horizontalAdvance(self.readout(n, v)) + 34
-                        for n, c, v in self.lines
+                    196,
+                    max(
+                        p.fontMetrics().horizontalAdvance(n) + 124
+                        for n, _, _ in self.lines
                     ),
-                    default=180,
                 ),
-            ),
-            max(175, w // min(2, max(1, len(self.lines)))),
-        )
-        per = max(1, min(len(self.lines), w // stride))
+            )
         for i, (name, color, values) in enumerate(self.lines):
-            x = 4 + i % per * min(w / per, stride)
-            caption = name if paper else self.readout(name, values)
-            y = top + (i // per) * (size + 9)
+            x = 3 + i % per * stride
+            y = top + (i // per) * (size + 10)
+            ink = QColor(color)
             p.setPen(Qt.NoPen)
-            p.setBrush(QColor(color))
+            p.setBrush(ink)
             p.drawEllipse(QPointF(x + 4, y + size / 2 + 4), 4, 4)
             p.setBrush(Qt.NoBrush)
-            text(x + 16, y, min(stride, w / per) - 19, caption, fg)
-        top += math.ceil(len(self.lines) / per) * (size + 9) + 16
+            if paper:
+                text(x + 16, y, stride - 22, name, fg)
+                continue
+            value = self.readout(name, values)[len(name) + 2 :]
+            p.setFont(number_font)
+            value_width = p.fontMetrics().horizontalAdvance(value)
+            if value_width > stride - 65:
+                p.setFont(font)
+                value_width = p.fontMetrics().horizontalAdvance(value)
+            fit = p.font()
+            p.setFont(font)
+            name_width = max(
+                28,
+                min(
+                    stride - value_width - 31,
+                    p.fontMetrics().horizontalAdvance(name) + 2,
+                ),
+            )
+            text(x + 15, y, name_width, name, info)
+            p.setFont(fit)
+            text(x + 21 + name_width, y, stride - name_width - 25, value, ink)
+            p.setFont(font)
+        top += math.ceil(len(self.lines) / per) * (size + 10) + 17
         bottom = h - (52 if paper else 29)
         labels = [f"{self.low + (self.highY - self.low) * i / 3:.3g}" for i in range(4)]
         left = max(p.fontMetrics().horizontalAdvance(s) for s in labels) + 12
@@ -255,6 +279,19 @@ class Chart(QWidget):
             else:
                 for pair in points[1:]:
                     path.lineTo(xy(*pair))
+            if not paper and not raw and len(self.lines) <= 2 and len(points) > 1:
+                # Anchor a subtle fill to each uninterrupted series separately.
+                fill = QPainterPath(path)
+                fill.lineTo(xy(*points[-1]).x(), bottom)
+                fill.lineTo(xy(*points[0]).x(), bottom)
+                fill.closeSubpath()
+                shade = QLinearGradient(0, top, 0, bottom)
+                ink = QColor(color)
+                ink.setAlpha(25)
+                shade.setColorAt(0, ink)
+                ink.setAlpha(2)
+                shade.setColorAt(1, ink)
+                p.fillPath(fill, shade)
             p.drawPath(path)
             if not raw and (len(points) == 1 or self.src.cursor is None):
                 p.setBrush(pen)
