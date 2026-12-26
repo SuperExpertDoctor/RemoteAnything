@@ -21,4 +21,40 @@ let populated = pixels.withUnsafeMutableBytes { memory -> Bool in
     return inner.lazy.filter { $0 < 170 }.prefix(100).count == 100 &&
         inner.lazy.filter { $0 > 100 }.prefix(100).count == 100
 }
-exit(populated ? 0 : 1)
+guard populated else { exit(1) }
+
+// A training screen can contain its labels and cards while the chart tasks
+// are still preparing the downsampled lines. Look for the two run colors in
+// the plot area, away from the segmented control, server switcher and tabs.
+let scene = CommandLine.arguments.last
+if scene == "tablet" || scene == "training" || scene == "dark" {
+    let width = 512, height = 760
+    var rgba = [UInt8](repeating: 0, count: width * height * 4)
+    let ready = rgba.withUnsafeMutableBytes { buffer -> Bool in
+        guard let ctx = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                                  bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+        ctx.interpolationQuality = .medium
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height)))
+        ctx.flush()
+        func plotted(_ x: Range<Int>, _ y: Range<Int>) -> Bool {
+            var colored = 0
+            for row in y {
+                for col in x {
+                    let k = 4 * (width * (height - row - 1) + col)
+                    let r = Int(buffer[k]), g = Int(buffer[k + 1]), b = Int(buffer[k + 2])
+                    if max(g, b) - r > 45 { colored += 1 }
+                    if colored >= 80 { return true }
+                }
+            }
+            return false
+        }
+        if scene == "tablet" {
+            return plotted(12..<250, 240..<480) && plotted(262..<500, 240..<480)
+                && plotted(12..<500, 490..<732)
+        }
+        return plotted(22..<490, 415..<558)
+    }
+    if !ready { exit(1) }
+}
+exit(0)

@@ -37,12 +37,12 @@ capture() {
   local pid
   pid=$(xcrun simctl launch --terminate-running-process "$target" "$bundle" -demo -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN "$@" | awk '{print $NF}')
   local shot="$out/$device/$name.png" retry=0
-  sleep 11
+  if [[ "$name" == tablet ]]; then sleep 24; else sleep 11; fi
   while true; do
     xcrun simctl io "$target" screenshot "$shot"
-    if "$screencheck" "$shot"; then break; fi
+    if "$screencheck" "$shot" "$name"; then break; fi
     if ! kill -0 "$pid" || (( ++retry >= 10 )); then
-      echo "::error::No visible demo content in $name"
+      echo "::error::Demo screen did not finish rendering ($name)"
       exit 1
     fi
     sleep 4
