@@ -1216,3 +1216,9 @@ MESSAGES.update(
         "启动后将在此显示本地访问链接。仅查看指标可切换到内置看板。": "Start the service here for a browser link, or use the dashboard to read scalars.",
     }
 )
+
+MESSAGES.update(
+    {
+        "拖动读数 · Shift 框选 · 双击还原 · 右键导出": "Drag to inspect · Shift to zoom · Double-click to reset · Right-click to export"
+    }
+)

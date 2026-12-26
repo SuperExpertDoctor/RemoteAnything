@@ -81,6 +81,7 @@ class Studio(Service):
         self.table = None
         self.page = 0
         self.last_width = 0
+        self.compact = False
         self.viewing = False
         self.mode_key = None
         self.links = False
@@ -103,10 +104,17 @@ class Studio(Service):
     def tick(self):
         super().tick()
         if (
-            self.viewing
-            and self.charts
-            and self.current
-            and self.last_width != self.columns()
+            self.w.page == 1
+            and self.w.screens.currentWidget() is self.w.root
+            and (
+                (self.w.scroll.width() < 820) != self.compact
+                or (
+                    self.viewing
+                    and self.charts
+                    and self.current
+                    and self.last_width != self.columns()
+                )
+            )
         ):
             self.w.dirty = True
 
@@ -172,6 +180,7 @@ class Studio(Service):
 
     def show(self, nodes):
         w = self.w
+        self.compact = w.scroll.width() < 820
         self.charts = []
         self.table = self.status_label = None
         jobs = [(n, j) for n in nodes for j in n.jobs]
@@ -313,12 +322,24 @@ class Studio(Service):
         body = frame(row, vertical=True, gap=12, stretch=1)
         head = frame(body, gap=7)
         tags = self.visible_tags(s)
-        label(head, tr("实验对比") if s.focus else tr("指标概览"), 17, INK, 650)
+        if not self.compact:
+            label(head, tr("实验对比") if s.focus else tr("指标概览"), 17, INK, 650)
         self.watch = label(head, "", 12, BLUE, 600, 1)
         button(
-            head, tr("跨服务器对比"), lambda: controls.compare_sources(self), "", "all"
+            head,
+            tr("对比来源") if self.compact else tr("跨服务器对比"),
+            lambda: controls.compare_sources(self),
+            "",
+            "all",
         )
-        button(head, tr("指标提醒"), lambda: self.rules(s.focus or tags[0]), "", "bell")
+        button(
+            head,
+            "" if self.compact else tr("指标提醒"),
+            lambda: self.rules(s.focus or tags[0]),
+            "",
+            "bell",
+            tr("指标提醒"),
+        )
         button(
             head,
             tr("返回看板") if s.focus else tr("实验对比"),
@@ -376,7 +397,15 @@ class Studio(Service):
             report = frame(body, "card", True, (15, 10, 15, 12), 8)
             banner = frame(report, gap=6)
             label(banner, tr("实验统计"), 15, INK, 650)
-            label(banner, tr("原始值 · 最近 100 点统计均值与标准差"), 12, GRAY, 400, 1)
+            label(
+                banner,
+                tr("原始值 · 最近 100 点统计均值与标准差"),
+                12,
+                GRAY,
+                400,
+                1,
+                True,
+            )
             self.table = QTableWidget()
             self.table.setFrameShape(QFrame.NoFrame)
             self.table.setShowGrid(False)
@@ -396,7 +425,9 @@ class Studio(Service):
             self.compare()
         body.addStretch()
         w.hint.setText(
-            tr(
+            tr("拖动读数 · Shift 框选 · 双击还原 · 右键导出")
+            if self.compact
+            else tr(
                 "浅线为原始值 · 拖动联动读数，@ 标出最近采样位置 · Shift 框选 · 双击还原 · 右键导出"
             )
         )
@@ -427,7 +458,8 @@ class Studio(Service):
     def filters(self, body, s):
         opt = s.config
         side = frame(body, "card", True, (11, 14, 11, 12), 8)
-        side.parentWidget().setFixedWidth(210)
+        side.parentWidget().setFixedWidth(184 if self.compact else 210)
+        body.setAlignment(side.parentWidget(), Qt.AlignTop)
         title = frame(side)
         label(title, tr("实验"), 14, INK, 650)
         title.addStretch()
@@ -472,8 +504,15 @@ class Studio(Service):
         tree = QTreeWidget()
         tree.setHeaderHidden(True)
         tree.setStyleSheet(tree_style)
-        tree.setMinimumHeight(105)
-        tree.setMaximumHeight(190)
+        tree.setFixedHeight(
+            min(
+                190,
+                max(
+                    105,
+                    30 * (len(s.tags) + len({tag.split("/")[0] for tag in s.tags})) + 4,
+                ),
+            )
+        )
         tree.setIndentation(13)
         tree.setVerticalScrollMode(QTreeWidget.ScrollPerPixel)
         groups = {}
@@ -721,7 +760,7 @@ class Studio(Service):
                     item.setFont(font)
                 table.setItem(i, j, item)
         hh = table.horizontalHeader()
-        hh.setMinimumSectionSize(86)
+        hh.setMinimumSectionSize(78 if self.compact else 86)
         hh.setSectionResizeMode(QHeaderView.Stretch)
         hh.setSectionResizeMode(0, QHeaderView.Interactive)
         hh.resizeSection(0, min(235, max(126, int(table.width() * 0.22))))

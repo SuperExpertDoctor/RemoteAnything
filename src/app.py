@@ -703,13 +703,21 @@ class Window(QMainWindow):
                 )
                 button(
                     self.top,
-                    tr("端口检测"),
+                    "" if self.scroll.width() < 820 else tr("端口检测"),
                     lambda: self.inspect_ports(nodes),
                     "",
                     "tasks",
+                    tr("端口检测"),
                 )
                 if sum(len(n.jobs) for n in nodes if n.active) > 1:
-                    button(self.top, tr("全部启动"), self.start_all, "", "play")
+                    button(
+                        self.top,
+                        "" if self.scroll.width() < 820 else tr("全部启动"),
+                        self.start_all,
+                        "",
+                        "play",
+                        tr("全部启动"),
+                    )
                 button(self.top, tr("添加日志目录"), self.add_task, "primary", "add")
             self.hint.setText(
                 tr("任务就绪后，点击「在本地浏览器打开」查看 TensorBoard。")

@@ -115,6 +115,15 @@ class StudioTests(unittest.TestCase):
         self.app.processEvents()
         self.tmp.cleanup()
 
+    def test_compact_dashboard_stays_within_the_viewport(self):
+        self.w.resize(930, 690)
+        self.app.processEvents()
+        self.w.render()
+        self.app.processEvents()
+        self.assertTrue(self.s.compact)
+        self.assertEqual(self.w.scroll.horizontalScrollBar().maximum(), 0)
+        self.assertEqual(self.s.columns(), 1)
+
     def test_runs_switch_zoom_and_export(self):
         self.assertTrue(self.s.viewing)
         self.s.focus("train/loss")

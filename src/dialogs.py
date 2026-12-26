@@ -441,6 +441,7 @@ class BoardEditor(Editor):
                 server.name, server.user, server.host
             ),
         )
+        self.resize(620, 450)
         self.server = server
         self.owner = parent
         self.current = current
