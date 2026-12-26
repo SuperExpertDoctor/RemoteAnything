@@ -1,8 +1,14 @@
 # RemoteAnything 移动端
 
-Android 使用 Kotlin 和原生 View。HarmonyOS 使用 ArkTS、ArkUI 和 N-API。两端通过 JNI 或 N-API 调用同一个 [C++ 核心](shared/metrics.hpp)，计算 CPU 与网络差分、判定 GPU 空闲、平滑与压缩曲线。远程快照用 [probe.py](shared/probe.py)，训练指标复用桌面端的 [events.py](../training/events.py)。应用不启动示例服务器，不向第三方发送服务器数据。
+Android 使用 Kotlin 和原生 View。HarmonyOS 使用 ArkTS、ArkUI 和 N-API。[iPhone 和 iPad](ios/README.md) 使用 SwiftUI、Swift Charts 和 ActivityKit。三个平台共用同一个 [C++ 核心](shared/metrics.hpp)，计算 CPU 与网络差分、判定 GPU 空闲、平滑与压缩曲线。远程快照用 [probe.py](shared/probe.py)，训练指标复用桌面端的 [events.py](../training/events.py)。应用不启动示例服务器，不向第三方发送服务器数据。
 
-## 使用
+## iPhone 与 iPad
+
+[从源码构建](ios/README.md) · [在线手册与截图](https://superexpertdoctor.github.io/RemoteAnything.github.io/apple.html)
+
+在 Mac 上安装 Xcode、XcodeGen 和 CMake，进入 `src/mobile/ios`，执行 `bash Native/prepare.sh` 和 `xcodegen generate`。打开生成的工程，选择 RemoteAnything 方案。支持 iOS 17 与 iPadOS 17 及以上版本，安装到个人设备需要 Apple 开发签名。凭据可选保存在本机钥匙串。可在服务器列表选择本地演示。
+
+## Android 与 HarmonyOS 使用说明
 
 1. 添加 SSH 主机。支持密码、选择私钥文件或粘贴 OpenSSH / PEM 文本。私钥有口令时一并填写。首次连接先通过独立渠道向管理员核对 SHA256 主机指纹。指纹不符会拒绝连接。仅保存连接资料与指纹，Android 还会保存日志路径和提醒偏好。密码和私钥不写入应用持久化存储。粘贴操作受手机剪贴板和输入法自身策略影响。
 2. 资源页每约 5 秒读取远程 Linux 的 CPU、内存、网络、常用挂载点及 NVIDIA GPU 指标。首个差分样本显示破折号。服务器需能在非交互 SSH 环境执行 Python 3，GPU 另需可用的 nvidia-smi。连续两次满足条件才发送空闲提醒。系统通知默认关闭，需主动开启。

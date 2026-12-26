@@ -10,7 +10,7 @@ struct BoardOptions {
     private func port(_ raw: String) throws -> Int {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if text.isEmpty { return 0 }
-        guard let number = Int(text), (0...65535).contains(number) else {
+        guard let number = Int(text), (1...65535).contains(number) else {
             throw MetricsFailure("端口应在 1 至 65535 之间，留空可自动选择。")
         }
         return number
@@ -178,15 +178,19 @@ final class MetricsModel: ObservableObject {
         return true
     }
 
-    private func clearTraining() {
+    private func invalidatePoll() {
         if let queuedPoll { TrainingPollBudget.shared.withdraw(queuedPoll) }
         queuedPoll = nil
         folder = UUID()
+        syncing = false
+    }
+
+    private func clearTraining() {
+        invalidatePoll()
         training = TrainingCache()
         selected = []
         readError = nil
         lastSync = nil
-        syncing = false
         if case .metric = pin { unpin() }
     }
 
@@ -349,6 +353,9 @@ final class MetricsModel: ObservableObject {
     }
 
     func reduceMemory() {
+        // A pending response holds its older, larger snapshot. Keep its cursor
+        // uncommitted and replay the page from the trimmed cache on the next poll.
+        invalidatePoll()
         history = Array(history.suffix(60))
         gpuSamples = history.reduce(0) { $0 + $1.load.count }
         training.reduceMemory()

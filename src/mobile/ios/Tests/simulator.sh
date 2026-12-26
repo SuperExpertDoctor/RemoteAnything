@@ -1,11 +1,19 @@
 #!/bin/bash
 # Takes only deterministic, isolated demo data. Never read runner secrets or real SSH profiles.
 set -euo pipefail
+device=${1:-both}
+case "$device" in
+  both) devices=(iPhone iPad) ;;
+  iPhone|iPad) devices=("$device") ;;
+  *) echo "Expected iPhone, iPad or both" >&2; exit 2 ;;
+esac
 out="$PWD/.sim-results"
 mkdir -p "$out"
 app="$PWD/build/Build/Products/Debug-iphonesimulator/RemoteAnything.app"
 bundle=io.remoteanything.mobile.ios
-test -f "$app/probe.py" && test -f "$app/events.py" && test -d "$app/PlugIns/Monitor.appex"
+test -f "$app/probe.py"
+test -f "$app/events.py"
+test -d "$app/PlugIns/Monitor.appex"
 choose() {
   xcrun simctl list devices available -j | python3 -c '
 import json,sys
@@ -14,7 +22,9 @@ for r,devices in json.load(sys.stdin)["devices"].items():
     if "iOS-" not in r: continue
     for d in devices:
         if not d["name"].startswith(sys.argv[1]): continue
-        choices.append((r, "Pro" in d["name"], d["name"],d["udid"]))
+        # Prefer the stable iOS 18 runtime on Intel, where the latest runtime
+        # can take many minutes to boot. Still exercise a newer runtime if needed.
+        choices.append(("iOS-18-" in r, r, "Pro" in d["name"], d["name"],d["udid"]))
 print(max(choices)[-1])' "$1"
 }
 capture() {
@@ -22,15 +32,19 @@ capture() {
   shift
   local pid
   pid=$(xcrun simctl launch --terminate-running-process "$target" "$bundle" -demo -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN "$@" | awk '{print $NF}')
-  sleep 5
-  xcrun simctl io "$target" screenshot "$out/$name.png"
-  ps -o pid=,rss=,comm= -p "$pid" >> "$out/simulator-rss.txt" || {
+  if [[ "$name" == resources || "$name" == tablet ]]; then sleep 12; else sleep 6; fi
+  xcrun simctl io "$target" screenshot "$out/$device/$name.png"
+  printf '%-15s ' "$name" >> "$out/$device/$device-rss.txt"
+  ps -o pid=,rss=,comm= -p "$pid" >> "$out/$device/$device-rss.txt" || {
     echo "::error::Simulator process exited unexpectedly ($name)"
     exit 1
   }
 }
-for device in iPhone iPad; do
+for device in "${devices[@]}"; do
   target=$(choose "$device")
+  echo "Testing $device ($target)"
+  mkdir -p "$out/$device"
+  xcrun simctl list devices available
   xcrun simctl bootstatus "$target" -b
   xcrun simctl install "$target" "$app"
   xcrun simctl status_bar "$target" override --time 09:41 --batteryState charged --batteryLevel 100

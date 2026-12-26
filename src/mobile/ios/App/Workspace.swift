@@ -122,7 +122,14 @@ final class Workspace: ObservableObject {
                     demo()
                     retired = selected
                     retiredModel = selected?.metrics
-                    if let id = selected?.id { disconnect(id) }
+                    if let session = selected {
+                        session.console.output = String(repeating: "训练日志\n", count: 4_000)
+                        session.console.trim()
+                        session.metrics.reduceMemory()
+                        precondition(session.console.output.utf8.count <= 16_384 && !session.console.output.hasPrefix("\u{FFFD}"))
+                        precondition(session.metrics.history.count <= 60)
+                        disconnect(session.id)
+                    }
                 }
                 precondition(retired == nil && retiredModel == nil && sessions.isEmpty)
             }

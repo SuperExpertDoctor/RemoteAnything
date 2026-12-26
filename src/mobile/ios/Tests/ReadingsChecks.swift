@@ -103,6 +103,11 @@ enum ReadingsChecks {
             precondition(store.lines.values.reduce(0) { $0 + $1.count } <= TrainingCache.maxPoints)
             precondition(store.lines[series]?.count == TrainingCache.maxPoints / TrainingCache.maxSeries)
         }
+        let stateBeforeTrim = store.lines[series]?.last
+        store.reduceMemory()
+        precondition(store.lines[series]?.last == stateBeforeTrim)
+        precondition(store.lines[series]?.count == 16_000 / TrainingCache.maxSeries)
+        precondition(store.lines.values.reduce(0) { $0 + $1.count } <= 16_000)
         let points = (0..<12000).map { MetricPoint(step: Int64($0), value: $0 == 214 ? 4.7 : 0.1) }
         let sparse = MetricPoint.plot(points, smoothing: 0)
         precondition(sparse.count <= 180 && sparse.first == points.first && sparse.last == points.last)

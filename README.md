@@ -194,7 +194,9 @@ SSH 意外断线时自动重连。SSH 会话每 15 秒保活，程序每 0.25 �
 
 ## 移动端
 
-[移动端工程与构建说明](src/mobile/README.md)包含共享 C++ 指标处理、Android 原生工程和 HarmonyOS 原生工程。Android 发布调试签名测试 APK，未做真机验证。HarmonyOS 提供工程源码，需要在 DevEco Studio 中配置 SDK 和签名。手机处于系统休眠时，后台采集和提醒可能中断。
+[移动端工程与构建说明](src/mobile/README.md)包含 Android、HarmonyOS、iOS 和 iPadOS 原生工程及共享 C++ 指标处理。Android 发布调试签名测试 APK，未做真机验证。HarmonyOS 提供工程源码，需要在 DevEco Studio 中配置 SDK 和签名。手机处于系统休眠时，后台采集和提醒可能中断。
+
+[iPhone 与 iPad 客户端](src/mobile/ios/README.md) 支持 SSH、GPU 资源雷达、训练看板、TensorBoard 端口转发、终端、SFTP、锁屏实时活动和灵动岛。iPad 可并排对比曲线，使用 Apple Pencil 标注并分享图片。[图文手册](https://superexpertdoctor.github.io/RemoteAnything.github.io/apple.html)提供构建和登录步骤。需从源码构建，v1.5.0 尚无 IPA 下载。
 
 ## TensorBoard 连接
 

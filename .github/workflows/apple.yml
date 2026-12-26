@@ -21,13 +21,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: apple-client-${{ github.ref }}
+  group: apple-simulator-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   build:
     runs-on: ${{ inputs.runner || 'macos-15-intel' }}
-    timeout-minutes: 32
+    timeout-minutes: 38
     defaults:
       run:
         working-directory: src/mobile/ios
@@ -65,22 +65,35 @@ jobs:
           path: src/mobile/ios/Native/vendor
           key: ${{ steps.native.outputs.cache-primary-key }}
       - name: Generate project and compile
+        id: compile
         run: |
           xcodegen generate
           set -o pipefail
           xcodebuild -scheme RemoteAnything -project RemoteAnything.xcodeproj -sdk iphonesimulator \
             -destination 'generic/platform=iOS Simulator' -configuration Debug -derivedDataPath build \
             ARCHS="$(uname -m)" ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO build | tee build-output.log
-      - name: Launch iPhone and iPad demo
-        run: bash Tests/simulator.sh
+      - name: Launch iPhone demo and verify session release
+        timeout-minutes: 11
+        run: bash Tests/simulator.sh iPhone
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: apple-simulator
+          name: apple-iphone
           path: |
-            src/mobile/ios/.sim-results/*.png
-            src/mobile/ios/.sim-results/simulator-rss.txt
+            src/mobile/ios/.sim-results/iPhone/
             src/mobile/ios/build-output.log
+          include-hidden-files: true
+          retention-days: 5
+          if-no-files-found: warn
+      - name: Launch iPad demo
+        if: "!cancelled() && steps.compile.outcome == 'success'"
+        timeout-minutes: 11
+        run: bash Tests/simulator.sh iPad
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: apple-ipad
+          path: src/mobile/ios/.sim-results/iPad/
           include-hidden-files: true
           retention-days: 5
           if-no-files-found: warn

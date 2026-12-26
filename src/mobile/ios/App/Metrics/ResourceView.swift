@@ -118,6 +118,7 @@ struct ResourceView: View {
         .background(Color(uiColor: .systemGroupedBackground))
         .navigationTitle("资源监视")
         .accessibilityIdentifier("metrics.resource")
+        .sensoryFeedback(.selection, trigger: model.chosenGPU) { old, new in !old.isEmpty && !new.isEmpty }
         .sheet(isPresented: $showIdle) { IdleRules(model: model) }
     }
 
@@ -160,13 +161,28 @@ struct ResourceView: View {
                         .frame(minHeight: 44)
                 }.accessibilityIdentifier("metrics.gpu.threshold")
             }
-            ScrollView(.horizontal) {
-                HStack(spacing: 3) {
-                    ForEach(machine.gpu) { item in
-                        gpuButton(item, selected: card.id == item.id)
+            if machine.gpu.count <= 8 {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 4) {
+                        ForEach(machine.gpu) { item in
+                            gpuButton(item, selected: card.id == item.id)
+                        }
+                    }
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
+                        ForEach(machine.gpu) { item in
+                            gpuButton(item, selected: card.id == item.id)
+                        }
                     }
                 }
-            }.scrollIndicators(.hidden)
+            } else {
+                ScrollView(.horizontal) {
+                    LazyHStack(spacing: 5) {
+                        ForEach(machine.gpu) { item in
+                            gpuButton(item, selected: card.id == item.id)
+                        }
+                    }
+                }.scrollIndicators(.hidden)
+            }
             HStack {
                 Text("GPU \(card.id)").font(.headline)
                 Text(card.name).lineLimit(2).font(.caption).foregroundStyle(.secondary)
@@ -213,7 +229,7 @@ struct ResourceView: View {
                     .frame(width: 4, height: 4)
             }
             .foregroundStyle(selected ? Color.white : idle ? Color.teal : Color.primary)
-            .frame(minWidth: 44, minHeight: 44)
+            .frame(minWidth: 44, maxWidth: 88, minHeight: 44)
             .background(selected ? Color.blue : tint.opacity(0.11), in: RoundedRectangle(cornerRadius: 12))
         }
         .accessibilityLabel("GPU \(item.id) \(idle ? "空闲" : "未空闲")")

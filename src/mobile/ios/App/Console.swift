@@ -3,23 +3,22 @@ import SwiftUI
 @MainActor
 final class ConsoleBuffer: ObservableObject {
     @Published var output = ""
-    @Published var busy = false
     @Published var error: String?
     @Published var text = ""
     private var generation = UUID()
     private var pending = ""
     private var active = false
-    func trim() {
-        if output.utf8.count > 16384 {
-            output = String(decoding: output.utf8.suffix(16384), as: UTF8.self)
-        }
+    func trim(to limit: Int = 16_384) {
+        guard output.utf8.count > limit else { return }
+        // A suffix can start inside a multi-byte character. Drop just that fragment.
+        let tail = output.utf8.suffix(limit).drop(while: { ($0 & 0xc0) == 0x80 })
+        output = String(decoding: tail, as: UTF8.self)
     }
     func clear() {
         output = ""
         text = ""
         pending = ""
         generation = UUID()
-        busy = false
     }
     func send(_ input: String) {
         guard active && error == nil else { return }
@@ -30,13 +29,12 @@ final class ConsoleBuffer: ObservableObject {
         while active && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(160)) }
         guard !Task.isCancelled else { return }
         active = true
-        defer { active = false; busy = false; pending = "" }
+        defer { active = false; pending = "" }
         error = nil
         while !Task.isCancelled {
             let batch = pending
             pending = ""
             let stamp = generation
-            busy = !batch.isEmpty
             do {
                 let s = try await remote.terminal(batch)
                 if !s.isEmpty && stamp == generation {
@@ -44,10 +42,9 @@ final class ConsoleBuffer: ObservableObject {
                         .replacingOccurrences(of: "\u{1B}\\[[0-?]*[ -/]*[@-~]", with:"", options: .regularExpression)
                     output += clean
                     if output.utf8.count > 65536 {
-                        output = String(decoding: output.utf8.suffix(57344), as: UTF8.self)
+                        trim(to: 57_344)
                     }
                 }
-                busy = false
                 try await Task.sleep(for: .milliseconds(s.isEmpty ? 220 : 90))
             } catch {
                 if !Task.isCancelled { self.error = error.localizedDescription }

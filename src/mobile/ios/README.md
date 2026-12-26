@@ -1,0 +1,35 @@
+# RemoteAnything for iPhone and iPad
+
+SwiftUI 客户端支持 iOS 17 和 iPadOS 17 及以上系统。可以从服务器列表打开本地演示，也可连接自己的 Linux 服务器。该目录提供源码，v1.5.0 的下载包不包含 iOS 安装包。
+
+[图文手册](https://superexpertdoctor.github.io/RemoteAnything.github.io/apple.html) · [macOS 构建检查](https://github.com/SuperExpertDoctor/RemoteAnything/actions/workflows/apple.yml)
+
+## 在 Mac 上运行
+
+安装 Xcode 16 或以上版本、XcodeGen 和 CMake。保留整个仓库目录结构，在仓库根目录执行以下命令。
+
+```sh
+cd src/mobile/ios
+bash Native/prepare.sh
+xcodegen generate
+open RemoteAnything.xcodeproj
+```
+
+`prepare.sh` 校验上游 OpenSSL 和 libssh2 源码压缩包的 SHA-256，生成静态 XCFramework、头文件与许可证。首次编译耗时较长。需要更新依赖时重新运行脚本。Xcode 工程由 `project.yml` 生成，不要将签名或生成目录加入版本库。
+
+选择 **RemoteAnything** 构建方案和 iPhone 或 iPad 模拟器。点 **查看演示数据** 或在 Run 参数中加入 `-demo`。可追加 `-pane 1` 直接打开训练，0 到 4 分别为资源、训练、终端、文件和更多。演示没有 SSH 权限。真机请为 RemoteAnything 和 Monitor 配置同一个开发团队，将 `APP_ID` 换成自己的唯一标识符。两个目标分别使用该标识符及其 `.monitor` 后缀。
+
+## 操作与限制
+
+- **连接**。首次核对 SSH 主机指纹后认证。支持密码、私钥文件和粘贴密钥。保存凭据是可选项，选择后保存在本机钥匙串，使用时需通过系统身份验证。滑动已断开的服务器可删除记录。快捷指令可切换到已连接的工作区。
+- **资源与训练**。前台每轮采样后等待 5 秒，每两轮读一次训练日志。需要远端 Python 3，NVIDIA GPU 监视还需 nvidia-smi。内置看板按 Tag 分组，支持五组曲线对比和滑动取值。点画笔在当前曲线上标注并分享图片。使用完整 TensorBoard 时可手填或自动分配两端端口，转发绑定 127.0.0.1。完成后请停止转发。
+- **锁屏与灵动岛**。点图钉选择一个读数。实时活动显示最近采样时间，超过 35 秒没有刷新时将读数标为过期。进入后台暂停新的采样，回到前台继续。没有独立推送服务，锁屏期间不能保证有新数据、提醒或可用的转发。敏感项目请谨慎选择显示在锁屏的名称。
+- **终端和文件**。使用文本 PTY，支持控制键、系统选择菜单和快捷命令，不提供完整的 VT 全屏仿真。SFTP 通过系统文件选择器读写，上传前需确认目标，已有同名文件会拒绝覆盖。中断后请检查远端是否留下部分文件。长按日志目录可直接送入看板。
+- **更多**。按型号、显存与空闲条件筛选本机 GPU，查看进程、监听端口、Conda 环境和已有 Git 历史。不会自动执行 fetch 或 pull。
+
+## 资源与验证
+
+- 每个工作区保留最多 360 次主机采样、24,000 个 GPU 读数、128 条标量序列和 80,000 个训练点。最多两路日志抓取及解析并行，等待队列上限 8 个。每张图按选择的实验数和原始曲线限制图元数量。
+- 终端显示上限为 64 KiB，待发送输入上限为 16 KiB。通知最多 80 条。SFTP 以 32 KiB 块传输。内存警告会压缩历史并丢弃非活动文件列表。断线后释放该连接的采样、终端和转发。
+- Linux 下安装 g++、libssh2 开发包、Paramiko 5 后可用 `python3 Native/bridge_test.py` 验证临时 SSH 服务上的指纹拒绝、登录、PTY、SFTP 和回环转发。测试不会使用存档或真实服务器。
+- [Apple client 工作流](../../../.github/workflows/apple.yml) 在 macOS 编译 Swift 模型测试与模拟器应用，启动演示并保存截图。使用 `-check-session-lifetimes` 的调试模拟器重复创建和关闭会话，检查模型是否释放。实际 iPhone 与 iPad 的生物识别、设备签名、后台行为和系统通知需在设备上验证。
