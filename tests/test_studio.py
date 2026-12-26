@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PySide6.QtWidgets import QApplication, QMenu, QLineEdit
+from PySide6.QtWidgets import QApplication, QMenu, QLineEdit, QTreeWidget, QScrollArea
 from PySide6.QtCore import QPoint, QTimer
 from PySide6.QtGui import QContextMenuEvent
 from app import application, Window, Node
@@ -115,6 +115,40 @@ class StudioTests(unittest.TestCase):
         self.app.processEvents()
         self.tmp.cleanup()
 
+    def test_final_disconnect_releases_samples_but_retry_preserves_them(self):
+        from collections import deque
+
+        w, n = self.w, self.n
+        n.history.lines["pid"] = deque([(0, 1, 2)])
+        n.history.ended.add(("name", "python"))
+        n.recover = True
+        n.error = "connection lost"
+        n.conn = Mock(retryable=True)
+        w.node_event(n, "offline", None)
+        self.s._sync_jobs()
+        self.assertTrue(n.retry_at)
+        self.assertIn(self.src.key, self.s.pool)
+        self.assertTrue(n.history.lines)
+        w.toggle(n)
+        self.assertFalse(n.history.lines or n.history.ended)
+        self.assertTrue(self.src.cancel.is_set())
+        self.assertTrue(n.jobs)
+        self.assertTrue(all(not s.points for s in self.s.pool.values()))
+
+    def test_process_budget_redistributes_short_streams(self):
+        from collections import deque
+
+        from tasks.process_history import ProcessHistory
+
+        histories = [ProcessHistory(), ProcessHistory()]
+        histories[0].lines["short"] = deque([10])
+        for history in histories:
+            history.lines["long"] = deque(range(10))
+        ProcessHistory.balance(histories, budget=7)
+        self.assertEqual(list(histories[0].lines["short"]), [10])
+        for history in histories:
+            self.assertEqual(list(history.lines["long"]), [7, 8, 9])
+
     def test_compact_dashboard_stays_within_the_viewport(self):
         self.w.resize(930, 690)
         self.app.processEvents()
@@ -123,6 +157,45 @@ class StudioTests(unittest.TestCase):
         self.assertTrue(self.s.compact)
         self.assertEqual(self.w.scroll.horizontalScrollBar().maximum(), 0)
         self.assertEqual(self.s.columns(), 1)
+
+    def test_dashboard_cards_share_top_and_bottom_edges(self):
+        w, studio = self.w, self.s
+        root = w.scroll.widget()
+
+        def top(widget):
+            return widget.mapTo(root, QPoint(0, 0)).y()
+
+        for tag in ("train/lr", "val/accuracy", "val/loss"):
+            self.src.points[("B", tag)] = [(0, 100, 2), (5, 110, 1)]
+        for size in [(1260, 850), (1440, 960)]:
+            w.resize(*size)
+            self.app.processEvents()
+            for focus in (None, "train/loss"):
+                self.src.focus = focus
+                w.render(False)
+                self.app.processEvents()
+                tree = next(t for t in root.findChildren(QTreeWidget) if t.isVisible())
+                side = tree.parentWidget()
+                first = studio.charts[0].parentWidget()
+                last = (studio.table if focus else studio.charts[-1]).parentWidget()
+
+                self.assertEqual(top(side), top(first))
+                self.assertEqual(top(side) + side.height(), top(last) + last.height())
+                self.assertEqual(w.scroll.horizontalScrollBar().maximum(), 0)
+        w.resize(930, 690)
+        self.src.focus = None
+        self.app.processEvents()
+        w.render(False)
+        self.app.processEvents()
+        pane = next(p for p in root.findChildren(QScrollArea) if p.isVisible())
+        bar = pane.verticalScrollBar()
+        self.assertGreater(bar.maximum(), 0)
+        bar.setValue(70)
+        w.render()
+        for _ in range(3):
+            self.app.processEvents()
+        current = next(p for p in root.findChildren(QScrollArea) if p.isVisible())
+        self.assertEqual(current.verticalScrollBar().value(), 70)
 
     def test_runs_switch_zoom_and_export(self):
         self.assertTrue(self.s.viewing)

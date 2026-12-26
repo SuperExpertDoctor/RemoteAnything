@@ -77,6 +77,7 @@ function capacity(bytes: number): string {
 
 export class Server {
   address: Host
+  sessionId: string
   connected: boolean = true
   snapshot: Snapshot = new Snapshot()
   previous: number[] = []
@@ -90,11 +91,12 @@ export class Server {
   nextLog: number = 0
   notices: string[] = []
   stable: string[] = []
-  constructor(address: Host) {
+  constructor(address: Host, sessionId: string) {
     this.address = address
+    this.sessionId = sessionId
   }
   async execute(command: string, request: string = ''): Promise<string> {
-    return await call(this.address.id, 'exec', [command, request])
+    return await call(this.sessionId, 'exec', [command, request])
   }
   async python(script: string, prefix: string, input: string = ''): Promise<string> {
     const text = await this.execute('python3 -I -u -c ' + quoted(script), input)
@@ -147,7 +149,7 @@ export class Server {
     if (!req.path || Date.now() < this.nextLog) return
     this.nextLog = Date.now() + 10000
     const response = await this.python(events, 'RA_EVENTS ', JSON.stringify(req) + '\n')
-    if (this.log !== req) return
+    if (!this.connected || this.log !== req) return
     const batch = JSON.parse(response) as Batch
     if (batch.error) {
       this.status = '日志同步失败 · ' + batch.error
@@ -175,7 +177,7 @@ export class Server {
           while (line.data.length && line.data[line.data.length-2] >= p[0]) line.data.splice(-2)
           if (Number.isFinite(p[2])) line.data.push(p[0],p[2])
         })
-        line.data = line.data.slice(-4000)
+        if (line.data.length > 4000) line.data = line.data.slice(-4000)
       })
     })
     this.trace = this.trace.filter((t: Trace) => t.data.length > 0)

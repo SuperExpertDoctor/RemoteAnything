@@ -21,7 +21,15 @@ enum class Page(val title: String) {
 
 class MainActivity : Views() {
     val prefs by lazy { getSharedPreferences("hosts",MODE_PRIVATE) }
-    val pool = Executors.newCachedThreadPool()
+    val pool = Executors.newFixedThreadPool(4)
+    private val samplingPool = Executors.newFixedThreadPool(3)
+    private val cleanup = Executors.newSingleThreadExecutor()
+    private var refreshPending = false
+    private val redraw = Runnable {
+        refreshPending = false
+        if(active || isInPictureInPictureMode) render()
+    }
+    fun postTerminal(flush: () -> Unit) { main.postDelayed({ flush() }, 50) }
     private val main = Handler(Looper.getMainLooper())
     private val notices by lazy { getSystemService(NotificationManager::class.java)!! }
     private val servers = mutableListOf<Server>()
@@ -81,6 +89,7 @@ class MainActivity : Views() {
     override fun onStart() {
         super.onStart()
         active=true
+        if(terminalOwner==null && ::frame.isInitialized) refreshSoon()
     }
     override fun onStop() {
         active=false
@@ -88,8 +97,12 @@ class MainActivity : Views() {
     }
     override fun onDestroy() {
         main.removeCallbacks(tick)
+        main.removeCallbacks(redraw)
+        picker=null
         servers.forEach { disconnect(it) }
+        samplingPool.shutdownNow()
         pool.shutdown()
+        cleanup.shutdown()
         super.onDestroy()
     }
     override fun onConfigurationChanged(config: Configuration) {
@@ -144,8 +157,14 @@ class MainActivity : Views() {
         if(page==Page.FILES && server!=null) browse(server,server.directory)
         render(false)
     }
+    private fun refreshSoon() {
+        if(!refreshPending && !isDestroyed) {
+            refreshPending=true
+            main.postDelayed(redraw,80)
+        }
+    }
     fun refresh(s: Server) {
-        if(current==null || (s==current && page!=Page.TERMINAL && page!=Page.FILES && page!=Page.TOOLS)) render()
+        if(current==null || (s==current && page!=Page.TERMINAL && page!=Page.FILES && page!=Page.TOOLS)) refreshSoon()
     }
     private fun saveServers() {
         prefs.edit().putString("servers",JSONArray(servers.map { it.address.json() }).toString()).apply()
@@ -157,10 +176,12 @@ class MainActivity : Views() {
         s.sampling=false
         s.loading=false
         s.transfer=""
-        s.training?.busy=false
+        s.releaseSamples()
+        s.terminalBuffer?.close()
+        s.terminalBuffer=null
         s.terminal=""
         s.entries=emptyList()
-        if(link!=null) pool.execute { link.close() }
+        if(link!=null) cleanup.execute { link.close() }
     }
 
     private fun verify(s: Server, fingerprint: String): Boolean {
@@ -303,13 +324,14 @@ class MainActivity : Views() {
         if(!s.sampling && now>=s.next) {
             s.sampling=true
             s.next=now+5000
-            pool.execute {
+            samplingPool.execute {
                 val result=runCatching { link.python(probe,"RA_METRICS ") }
                 runOnUiThread {
                     if(link!==s.link) return@runOnUiThread
                     s.sampling=false
                     runCatching {
-                        s.append(result.getOrThrow(),System.currentTimeMillis()-now)
+                        val cap = 2160 / maxOf(1,servers.count { it.online })
+                        s.append(result.getOrThrow(),System.currentTimeMillis()-now,cap)
                         s.issue=""
                         val idle=s.latest!!.gpus.filter { idle(it) }.map { it.index }.toSet()
                         val stable=s.idle.intersect(idle)
@@ -325,12 +347,17 @@ class MainActivity : Views() {
         if(tr.busy || now<tr.next) return
         tr.busy=true
         val request=tr.request()
-        pool.execute {
-            val result=runCatching { link.python(events,"RA_EVENTS ",request) }
+        val prior=tr.lines
+        val sources=servers.count { it.online && it.training!=null }
+        val budget=minOf(80000,160000/maxOf(1,sources))
+        samplingPool.execute {
+            val result=runCatching {
+                tr.prepare(link.python(events,"RA_EVENTS ",request),prior,budget)
+            }
             runOnUiThread {
                 if(s.link!==link || s.training!==tr) return@runOnUiThread
                 tr.busy=false
-                runCatching { tr.merge(result.getOrThrow()) }.onFailure {
+                result.onSuccess { tr.commit(it) }.onFailure {
                     tr.status=if(it is IllegalStateException) it.message.orEmpty() else "日志同步失败"
                     tr.next=System.currentTimeMillis()+15000
                 }
@@ -341,6 +368,8 @@ class MainActivity : Views() {
 
     fun render(keep: Boolean=true) {
         if(isDestroyed) return
+        main.removeCallbacks(redraw)
+        refreshPending=false
         val y=if(keep && ::scroll.isInitialized) scroll.scrollY else 0
         frame.removeAllViews()
         frame.setBackgroundColor(BG)
@@ -348,6 +377,7 @@ class MainActivity : Views() {
         terminalOwner=null
         val s=current
         if(isInPictureInPictureMode && s!=null) {
+            if(::scroll.isInitialized) scroll.removeAllViews()
             frame.setBackgroundColor(INK)
             compact(frame,s)
             return
@@ -365,25 +395,77 @@ class MainActivity : Views() {
                 else -> Unit
             }
         } else {
-            head.button("‹") { open(Page.HOME) }
-            head.label(s.address.name+"  ▾",17,INK,true,1f).setOnClickListener {
-                val list=servers.filter { it.online }
-                AlertDialog.Builder(this).setItems(list.map { it.address.name }.toTypedArray()) { _,i -> open(page,list[i]) }.show()
+            head.setPadding(dp(3),dp(5),dp(9),dp(5))
+            head.button("") { open(Page.HOME) }.apply {
+                minWidth=dp(44)
+                background=null
+                contentDescription="返回服务器列表"
+                setCompoundDrawables(headerIcon(HeaderIcon.BACK),null,null,null)
             }
-            head.button(if(s.online) "在线" else "重连") { if(s.online) manage(s) else login(s) }
-            if(page==Page.TRAIN || page==Page.STATUS) head.button("小窗") {
-                if(packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
-                    runCatching { enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(Rational(4,3)).build()) }
-                        .onFailure { toast("请允许系统画中画权限") }
-                } else toast("设备不支持画中画")
+            val serverTitle=TextView(this).apply {
+                text=s.address.name
+                setTextColor(INK)
+                textSize=18f
+                typeface=Typeface.DEFAULT_BOLD
+                maxLines=1
+                minHeight=dp(48)
+                gravity=Gravity.CENTER_VERTICAL or Gravity.START
+                ellipsize=android.text.TextUtils.TruncateAt.END
+                compoundDrawablePadding=dp(6)
+                setCompoundDrawables(null,null,headerIcon(HeaderIcon.DOWN),null)
+                contentDescription=s.address.name+"，切换服务器"
+                isFocusable=true
+                setOnClickListener {
+                    val list=servers.filter { it.online }
+                    if(list.isEmpty()) { open(Page.HOME); return@setOnClickListener }
+                    AlertDialog.Builder(this@MainActivity).setItems(list.map { it.address.name }.toTypedArray()) { _,i -> open(page,list[i]) }.show()
+                }
+            }
+            head.attach(FrameLayout(this).apply {
+                addView(serverTitle,FrameLayout.LayoutParams(-2,-2))
+            },1f)
+            head.button(if(s.online) "在线" else "重连") { if(s.online) manage(s) else login(s) }.apply {
+                background=null
+                setTextColor(if(s.online) TEAL else BLUE)
+                if(s.online) {
+                    compoundDrawablePadding=dp(5)
+                    setCompoundDrawables(rounded(TEAL,4).apply { setBounds(0,0,dp(7),dp(7)) },null,null,null)
+                    contentDescription="在线，管理连接"
+                }
+            }
+            if(page==Page.TRAIN || page==Page.STATUS) {
+                head.addView(View(this).apply { setBackgroundColor(0xffdce4f2.toInt()) },
+                    LinearLayout.LayoutParams(dp(1),dp(18)))
+                head.button("小窗") {
+                    if(packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
+                        runCatching { enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(Rational(4,3)).build()) }
+                            .onFailure { toast("请允许系统画中画权限") }
+                    } else toast("设备不支持画中画")
+                }.apply {
+                    background=null
+                    compoundDrawablePadding=dp(5)
+                    setCompoundDrawables(headerIcon(HeaderIcon.PIP),null,null,null)
+                }
             }
         }
         frame.attach(head)
-        scroll=ScrollView(this)
-        val body=stack()
-        body.setPadding(dp(9),dp(9),dp(9),dp(12))
-        scroll.addView(body)
-        frame.attach(scroll,1f,h=0)
+        val shell=page==Page.TERMINAL && s!=null
+        scroll=if(shell) TranscriptPane(this) else ScrollView(this)
+        val body=if(shell) {
+            // Only the terminal transcript scrolls. The composer stays above the keyboard.
+            TerminalLayout(this).also {
+                terminal(it,requireNotNull(s))
+                frame.attach(it,1f,h=0)
+            }
+        } else stack().also {
+            it.setPadding(dp(9),dp(9),dp(9),dp(12))
+            if(page==Page.TRAIN) {
+                scroll.isVerticalFadingEdgeEnabled=true
+                scroll.setFadingEdgeLength(dp(16))
+            }
+            scroll.addView(it)
+            frame.attach(scroll,1f,h=0)
+        }
         if(s==null) when(page) {
             Page.HOME -> body.home()
             Page.RADAR -> body.radar()
@@ -396,7 +478,7 @@ class MainActivity : Views() {
         } else when(page) {
             Page.STATUS -> body.status(s)
             Page.TRAIN -> training(body,s)
-            Page.TERMINAL -> terminal(body,s)
+            Page.TERMINAL -> Unit
             Page.FILES -> files(body,s)
             Page.TOOLS -> tools(body,s)
             else -> Unit
@@ -407,7 +489,7 @@ class MainActivity : Views() {
         for(tab in pages) nav.button(tab.title+(if(tab==Page.MESSAGES && unread>0) " •" else ""),page==tab,1f) { open(tab,s) }
         frame.attach(nav)
         val pane=scroll
-        pane.post { if(scroll===pane) pane.scrollTo(0,if(page==Page.TERMINAL) body.height else y) }
+        if(!shell) pane.post { if(scroll===pane) pane.scrollTo(0,y) }
     }
 
     private fun idle(g: Gpu) = Core.idle(g.load.toDouble(),g.used.toDouble(),maxLoad.toDouble(),maxMem.toDouble())
@@ -490,12 +572,12 @@ class MainActivity : Views() {
     }
     private fun LinearLayout.status(s: Server) {
         label("资源监视",22,INK,true)
-        if(s.issue.isNotBlank()) label(s.issue+" · 显示上次采集",13,RED)
-        val latest=s.latest ?: run { label("等待服务器数据…"); return }
+        if(s.issue.isNotBlank()) label(s.issue+(if(s.latest!=null) " · 显示上次采集" else ""),13,RED)
+        val latest=s.latest ?: run { if(s.online) label("等待服务器数据…"); return }
         row { for(n in listOf(5,30,60)) button("$n 分钟",minutes==n,1f) { minutes=n; render() } }
         val records=s.history.filter { latest.time-it.time<minutes*60000 }
         card {
-            label("CPU 利用率    "+percent(latest.rates[0])+"   ·   "+latest.data.optInt("cores")+" 核",16,INK,true)
+            label("CPU 利用率    "+percent(latest.rates[0])+"   ·   "+s.cores+" 核",16,INK,true)
             attach(Plot(context,listOf(indexed(records.map { it.rates[0] }))),h=110)
             label("系统内存    "+size(latest.memory[0]*1024)+" / "+size(latest.memory[1]*1024),15,INK,true)
             attach(Plot(context,listOf(indexed(records.map { 100*it.memory[0]/it.memory[1] }))),h=110)
@@ -508,7 +590,7 @@ class MainActivity : Views() {
         }
         card {
             label("存储空间",17,INK,true)
-            for(row in latest.data.getJSONArray("disks").rows()) {
+            for(row in s.disks.rows()) {
                 label(row.getString(0)+"    "+size(row.getDouble(1))+" / "+size(row.getDouble(2)))
                 meter(row.getDouble(1)/row.getDouble(2))
             }
@@ -554,4 +636,3 @@ class MainActivity : Views() {
 fun indexed(points: List<Double>) = points.flatMapIndexed { i,y ->
     if(y<0) emptyList() else listOf(i.toDouble(),y)
 }.toDoubleArray()
-

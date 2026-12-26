@@ -36,6 +36,39 @@ fun Context.rounded(fill: Int, radius: Int = 14) = GradientDrawable().apply {
     setColor(fill)
 }
 
+enum class HeaderIcon { BACK, DOWN, RIGHT, PIP }
+
+fun Context.headerIcon(icon: HeaderIcon): android.graphics.drawable.ShapeDrawable {
+    val path=Path()
+    val edge=when(icon) {
+        HeaderIcon.BACK -> {
+            path.moveTo(15f,5f); path.lineTo(8f,12f); path.lineTo(15f,19f)
+            24
+        }
+        HeaderIcon.RIGHT -> {
+            path.moveTo(9f,5f); path.lineTo(16f,12f); path.lineTo(9f,19f)
+            16
+        }
+        HeaderIcon.DOWN -> {
+            path.moveTo(5f,9f); path.lineTo(12f,16f); path.lineTo(19f,9f)
+            16
+        }
+        HeaderIcon.PIP -> {
+            path.addRoundRect(2f,4f,22f,20f,3f,3f,Path.Direction.CW)
+            path.addRoundRect(12f,11f,19f,17f,1f,1f,Path.Direction.CW)
+            20
+        }
+    }
+    return android.graphics.drawable.ShapeDrawable(android.graphics.drawable.shapes.PathShape(path,24f,24f)).apply {
+        paint.color=when(icon) { HeaderIcon.PIP -> BLUE; HeaderIcon.BACK -> INK; else -> SUB }
+        paint.style=Paint.Style.STROKE
+        paint.strokeWidth=if(edge==16) 2.6f else 2f
+        paint.strokeJoin=Paint.Join.ROUND
+        paint.strokeCap=Paint.Cap.ROUND
+        setBounds(0,0,dp(edge),dp(edge))
+    }
+}
+
 open class Views : Activity() {
     fun stack(horizontal: Boolean = false) = LinearLayout(this).apply {
         orientation = if(horizontal) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
@@ -85,7 +118,7 @@ open class Views : Activity() {
         attach(t,weight,margin=3)
         return t
     }
-    fun LinearLayout.field(title: String, value: String="", pass: Boolean=false): EditText {
+    fun LinearLayout.field(title: String, value: String="", pass: Boolean=false, weight: Float=0f): EditText {
         val t=EditText(context)
         t.hint=title
         t.setText(value)
@@ -99,7 +132,7 @@ open class Views : Activity() {
         t.setPadding(dp(13),dp(10),dp(13),dp(10))
         t.isSaveEnabled=false
         t.importantForAutofill=View.IMPORTANT_FOR_AUTOFILL_NO
-        attach(t,margin=4)
+        attach(t,weight,margin=4)
         return t
     }
     fun LinearLayout.meter(amount: Double, color: Int=BLUE) {
@@ -128,9 +161,13 @@ open class Views : Activity() {
 }
 
 class Plot(context: Context, series: List<DoubleArray>, smooth: Double = 0.0,
-           val mini: Boolean=false): View(context) {
-    private val raw=series.filter { it.size>=2 }
-    private val data=raw.map { Core.curve(it,if(mini)100 else 500,smooth) }
+           val mini: Boolean=false, private val colors: IntArray=palette,
+           supply: () -> List<DoubleArray> = { series }): View(context) {
+    // Off-screen cards allocate no sample arrays and perform no JNI resampling.
+    private val raw by lazy(LazyThreadSafetyMode.NONE) { supply().filter { it.size>=2 } }
+    private val data by lazy(LazyThreadSafetyMode.NONE) {
+        raw.map { Core.curve(it,if(mini)100 else 500,smooth) }
+    }
     private val paint=Paint(Paint.ANTI_ALIAS_FLAG)
     private var cursor: Float?=null
     private var zoom=1f
@@ -174,8 +211,13 @@ class Plot(context: Context, series: List<DoubleArray>, smooth: Double = 0.0,
         if(!mini) {
             paint.style=Paint.Style.FILL
             paint.color=SUB
-            c.drawText(fmt(ymin),0f,bottom,paint)
-            c.drawText(fmt(ymax),0f,top,paint)
+            for(i in 0..2) {
+                if(i==1 && height<150*scale) continue
+                val label=fmt(ymax-(ymax-ymin)*i/2)
+                paint.textScaleX=minOf(1f,(left-4*scale)/paint.measureText(label))
+                c.drawText(label,0f,top+(bottom-top)*i/2,paint)
+                paint.textScaleX=1f
+            }
             c.drawText(xmin.toLong().toString(),left,height-3*scale,paint)
             val end=xmax.toLong().toString()
             c.drawText(end,right-paint.measureText(end),height-3*scale,paint)
@@ -190,7 +232,7 @@ class Plot(context: Context, series: List<DoubleArray>, smooth: Double = 0.0,
             for(i in line.indices step 2) {
                 if(i==0) path.moveTo(x(line[i]),y(line[i+1])) else path.lineTo(x(line[i]),y(line[i+1]))
             }
-            paint.color=if(mini) 0xff65e4d5.toInt() else palette[j%palette.size]
+            paint.color=if(mini) 0xff65e4d5.toInt() else colors[j%colors.size]
             paint.style=Paint.Style.STROKE
             paint.strokeWidth=1.8f*scale
             paint.strokeJoin=Paint.Join.ROUND

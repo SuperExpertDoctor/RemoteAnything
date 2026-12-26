@@ -3,17 +3,6 @@ package io.remoteanything.mobile
 import android.content.Intent
 import android.net.Uri
 import android.widget.LinearLayout
-import java.util.TreeMap
-
-private fun TreeMap<Long,Double>.samples(): DoubleArray {
-    val out=DoubleArray(size*2)
-    var n=0
-    for((step,value) in this) {
-        out[n++]=step.toDouble()
-        out[n++]=value
-    }
-    return out
-}
 
 fun MainActivity.compact(frame: LinearLayout,s: Server) = with(frame) {
     setPadding(dp(8),dp(4),dp(8),dp(4))
@@ -24,7 +13,7 @@ fun MainActivity.compact(frame: LinearLayout,s: Server) = with(frame) {
     val name=line?.key?.tag ?: "CPU"
     label(s.address.name+"  ·  "+name,13,WHITE,true).maxLines=1
     val value=if(line==null) percent(s.latest?.rates?.get(0) ?: -1.0) else
-        fmt(line.value.lastEntry()!!.value)+"   Step "+line.value.lastKey()
+        fmt(line.value.latest())+"   Step "+line.value.lastKey()
     label(value,15,WHITE,true).maxLines=1
     val points=line?.value?.samples() ?: indexed(s.history.map { it.rates[0] })
     attach(Plot(context,listOf(points),mini=true),1f,h=0)
@@ -111,52 +100,146 @@ fun MainActivity.training(body: LinearLayout,s: Server) = with(body) {
         return@with
     }
     val runs=tr.lines.keys.map { it.run }.distinct()
-    val tags=tr.lines.keys.map { it.tag }.distinct()
-    val selected=tr.lines.filterKeys { it.tag==tr.selected && it.run !in tr.hidden }.entries.take(5)
-    card(true) {
-        label(tr.path,14,WHITE,true).setTextIsSelectable(true)
-        label(if(!s.online) "已断线 · 显示缓存" else tr.status,17,WHITE,true)
-        val step=selected.maxOfOrNull { it.value.lastKey() }
-        if(step!=null) label("Step  "+step+"      "+stamp(tr.time),22,WHITE,true)
-    }
-    row {
-        button("更换目录",weight=1f) { logDirectory(s) }
-        button(if(smooth) "平滑 0.65" else "原始值",smooth,1f) { smooth=!smooth; render() }
-        button("刷新") { tr.next=0; toast("已请求同步") }
-    }
-    if(tags.isEmpty()) return@with
-    label("实验对比",17,INK,true)
-    strip {
-        for(run in runs) button(if(run==".") "根目录" else run,run !in tr.hidden) {
-            if(!tr.hidden.remove(run)) tr.hidden.add(run)
-            render()
+    val visible=runs.filterNot { it in tr.hidden }
+    val sections=tr.sections()
+    val byTag=tr.lines.entries.filter { it.key.run !in tr.hidden }.groupBy { it.key.tag }
+    if(tr.selected !in byTag && byTag.isNotEmpty()) tr.selected=byTag.keys.first()
+    val step=byTag[tr.selected]?.take(5)?.maxOfOrNull { it.value.lastKey() }
+    card {
+        row {
+            label(tr.path,14,INK,true,1f).apply {
+                maxLines=2
+                ellipsize=android.text.TextUtils.TruncateAt.MIDDLE
+                setTextIsSelectable(true)
+            }
+            button("更换目录") { logDirectory(s) }
+        }
+        row {
+            label(if(!s.online) "已断线 · 重连后同步" else tr.status,13,if(s.online) TEAL else SUB,false,1f)
+            if(tr.time>0) label(stamp(tr.time),12,SUB)
+        }
+        row {
+            label(if(step==null) "等待数据" else "Step  $step",18,INK,true,1f)
+            button(if(smooth) "平滑 0.65" else "原始值",smooth) { smooth=!smooth; render() }
+            button("刷新") { tr.next=0; toast("已请求同步") }
         }
     }
-    strip {
-        for(tag in tags) button(tag,tr.selected==tag) { tr.selected=tag; render() }
+    if(sections.isEmpty()) return@with
+    row {
+        setPadding(dp(7),dp(6),dp(6),dp(1))
+        label("实验对比",16,INK,true,1f)
+        label("已选 ${visible.size} / ${runs.size}",13,SUB)
     }
-    if(selected.isEmpty()) {
-        label("请勾选包含此指标的实验",14,SUB)
+    strip {
+        for(run in runs) {
+            val on=run !in tr.hidden
+            val color=if(on) palette[visible.indexOf(run)%palette.size] else SUB
+            button((if(on) "●  " else "")+run.ifRoot()) {
+                if(!tr.hidden.remove(run)) tr.hidden.add(run)
+                render()
+            }.apply {
+                setTextColor(color)
+                background=rounded(if(on) (color and 0xffffff) or 0x14000000 else WHITE,12)
+                    .apply { setStroke(dp(1),if(on) (color and 0xffffff) or 0x55000000 else LIGHT) }
+                isSelected=on
+            }
+        }
+    }
+    if(visible.isEmpty()) {
+        label("请至少选择一个实验",14,SUB)
         return@with
     }
-    card {
-        label(tr.selected,17,INK,true)
-        selected.forEachIndexed { index,line ->
-            label(line.key.run+"     "+fmt(line.value.lastEntry()!!.value),15,palette[index],true)
+    if(visible.size>5) label("每个指标最多对比前 5 个有数据的实验。",12,SUB)
+    sections.entries.forEachIndexed { index,(section,tags) ->
+        val limit=tr.sectionLimits[section] ?: if(index<3 || tr.selected in tags) 3 else 0
+        val title=section.ifBlank { "未分组" }
+        val header=stack(true).apply {
+            label(title,17,INK,true,1f).apply {
+                compoundDrawablePadding=dp(8)
+                val caret=headerIcon(if(limit==0) HeaderIcon.RIGHT else HeaderIcon.DOWN)
+                setCompoundDrawables(caret,null,null,null)
+            }
+            label("${tags.size} 个指标",13,SUB)
+            minimumHeight=dp(48)
+            setPadding(dp(5),dp(5),dp(5),0)
+            isFocusable=true
+            contentDescription=title+if(limit==0) "，展开指标" else "，收起指标"
+            setOnClickListener {
+                tr.sectionLimits[section]=if(limit==0) 3 else 0
+                render()
+            }
         }
-        attach(Plot(context,selected.map { it.value.samples() },if(smooth) .65 else 0.0),h=220)
-        label("滑动查看原始值，双指缩放最近步数。最多同屏对比 5 组。",12,SUB)
-    }
-    card {
-        label("原始记录",16,INK,true)
-        for((k,line) in selected) {
-            label(k.run+"   ·   "+line.size+" 点",14,BLUE,true)
-            val lo=line.entries.minBy { it.value }
-            val hi=line.entries.maxBy { it.value }
-            label("最低   "+fmt(lo.value)+"   ·   Step "+lo.key)
-            label("最高   "+fmt(hi.value)+"   ·   Step "+hi.key)
+        attach(header)
+        if(limit>0) {
+            for(tag in tags.take(limit)) {
+                val lines=byTag[tag].orEmpty().take(5)
+                val available=palette.toMutableList()
+                val colors=lines.map {
+                    val preferred=palette[visible.indexOf(it.key.run)%palette.size]
+                    if(available.remove(preferred)) preferred else available.removeAt(0)
+                }.toIntArray()
+                card {
+                    row {
+                        val name=if(section.isBlank()) tag else tag.substringAfter('/')
+                        label(name.ifBlank { tag },17,INK,true,1f).contentDescription=tag
+                        val active=tr.selected==tag
+                        button(if(active) "小窗指标" else "设为小窗") { tr.selected=tag; render() }.apply {
+                            setTextColor(if(active) BLUE else SUB)
+                            background=rounded(if(active) LIGHT else BG,10)
+                            textSize=12f
+                        }
+                    }
+                    if(lines.isEmpty()) {
+                        label("已选实验没有此指标",13,SUB)
+                        return@card
+                    }
+                    val legend=MetricLegend(context)
+                    lines.forEachIndexed { i,line ->
+                        legend.label("● "+line.key.run.ifRoot()+"   "+fmt(line.value.latest()),13,colors[i],true)
+                            .setPadding(dp(3),dp(4),dp(11),dp(4))
+                    }
+                    attach(legend)
+                    attach(Plot(context,emptyList(),if(smooth) .65 else 0.0,colors=colors,
+                        supply={ lines.map { it.value.samples() } }),h=175)
+                    val expanded=tag in tr.details
+                    row {
+                        label("Step  "+lines.maxOf { it.value.lastKey() },12,SUB,false,1f)
+                        button(if(expanded) "收起记录" else "原始记录") {
+                            if(!tr.details.remove(tag)) tr.details.add(tag)
+                            render()
+                        }.apply { background=null; textSize=12f }
+                    }
+                    if(expanded) {
+                        lines.forEachIndexed { i,(k,line) ->
+                            label(k.run.ifRoot()+"   ·   "+line.size+" 点",14,colors[i],true)
+                            val lo=line.extreme(true)
+                            val hi=line.extreme(false)
+                            label("最低   "+fmt(lo.second)+"   ·   Step "+lo.first)
+                            label("最高   "+fmt(hi.second)+"   ·   Step "+hi.first)
+                        }
+                        label("统计范围为手机当前保留的有限数值。",12,SUB)
+                    }
+                }
+            }
+            if(tags.size>limit) button("再显示 ${minOf(3,tags.size-limit)} 个指标") {
+                tr.sectionLimits[section]=limit+3
+                render()
+            }
         }
-        label("统计范围为手机当前保留的有限数值。",12,SUB)
     }
     Unit
 }
+
+// Never clip a reading when names or accessibility fonts make the legend wider than the card.
+private class MetricLegend(context: android.content.Context) : LinearLayout(context) {
+    override fun onMeasure(widthMeasureSpec: Int,heightMeasureSpec: Int) {
+        val width=(0 until childCount).sumOf { i ->
+            val item=getChildAt(i) as android.widget.TextView
+            item.paint.measureText(item.text.toString()).toInt()+item.paddingLeft+item.paddingRight+1
+        }
+        orientation=if(width>MeasureSpec.getSize(widthMeasureSpec)) VERTICAL else HORIZONTAL
+        super.onMeasure(widthMeasureSpec,heightMeasureSpec)
+    }
+}
+
+private fun String.ifRoot() = if(this==".") "根目录" else this

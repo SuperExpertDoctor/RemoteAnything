@@ -86,33 +86,36 @@ def main(root):
         listener.bind(("127.0.0.1", 0))
         listener.listen(3)
 
+        def serve(connection):
+            server = Handler()
+            ssh = paramiko.Transport(connection)
+            ssh.add_server_key(key)
+            ssh.set_subsystem_handler("sftp", paramiko.SFTPServer, Files)
+            try:
+                ssh.start_server(server=server)
+            except (EOFError, paramiko.SSHException):
+                return
+            channels = []
+            while ssh.active:
+                channel = ssh.accept(timeout=0.15)
+                if channel:
+                    channels.append(channel)
+                    if channel.chanid in server.forward:
+                        assert channel.recv(4096).startswith(b"GET / ")
+                        channel.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+                        channel.close()
+
         def accept():
-            for _ in range(3):
+            for _ in range(4):
                 connection, _ = listener.accept()
-                server = Handler()
-                ssh = paramiko.Transport(connection)
-                ssh.add_server_key(key)
-                ssh.set_subsystem_handler("sftp", paramiko.SFTPServer, Files)
-                try:
-                    ssh.start_server(server=server)
-                except (EOFError, paramiko.SSHException):
-                    continue
-                channels = []
-                while ssh.active:
-                    channel = ssh.accept(timeout=0.15)
-                    if channel:
-                        channels.append(channel)
-                        if channel.chanid in server.forward:
-                            assert channel.recv(4096).startswith(b"GET / ")
-                            channel.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
-                            channel.close()
+                threading.Thread(target=serve, args=(connection,), daemon=True).start()
 
         threading.Thread(target=accept, daemon=True).start()
         subprocess.run([
             "node", str(ROOT / "tests/check.cjs"), str(module),
             str(listener.getsockname()[1]), key.fingerprint, str(root)
         ], check=True, env=dict(os.environ, TEST_SECRET=Handler.secret), timeout=35)
-        assert Handler.auth_count == 1
+        assert Handler.auth_count == 2
         print("SSH trust, exec, PTY, SFTP and direct-tcpip passed")
 
 

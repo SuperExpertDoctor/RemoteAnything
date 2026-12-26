@@ -12,6 +12,26 @@ class ProcessHistory:
         self.hidden = set()
         self.time = 0
 
+    def clear(self):
+        self.lines.clear()
+        self.hidden.clear()
+        self.ended.clear()
+        self.time = 0
+
+    @staticmethod
+    def balance(histories, budget=240_000):
+        """Share a workspace-wide sample budget, keeping each PID's newest data."""
+        streams = [line for history in histories for line in history.lines.values()]
+        if sum(map(len, streams)) <= budget:
+            return
+        # Short lines only consume what they need. Redistribute the rest evenly.
+        streams.sort(key=len)
+        for i, line in enumerate(streams):
+            keep = max(1, budget // (len(streams) - i))
+            while len(line) > keep:
+                line.popleft()
+            budget -= len(line)
+
     def prune(self, rules):
         allowed = {tuple(rule) for rule in rules}
         self.ended.intersection_update(allowed)

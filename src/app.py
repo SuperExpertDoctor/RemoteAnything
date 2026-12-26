@@ -618,12 +618,14 @@ class Window(QMainWindow):
         self.host_fields = {}
         self.watch_fields = {}
         self.scroll.show()
-        self.footer.parentWidget().setVisible(self.page not in (3, 8, 9))
+        self.footer.parentWidget().setVisible(self.page not in (3, 6, 8, 9))
         if self.page not in (5, 8):
             self.workspaces.hide()
         scroll = self.scroll.verticalScrollBar()
         y = scroll.value() if keep else self.scrolls.get(self.page, 0)
         self.views = {}
+        self.stack.setSpacing(12 if self.page == 1 else 15)
+        self.stack.setAlignment(Qt.AlignTop)
         self.top.parentWidget().setFixedHeight(62 if self.page == 9 else 80)
         self.overview.parentWidget().setVisible(
             self.page != 9 and (not self.filter or self.page in (3, 4))
@@ -795,7 +797,12 @@ class Window(QMainWindow):
         if self.page != 1 or not self.training.show(nodes):
             for n in nodes:
                 self.group(n)
-        self.stack.addStretch()
+        # Give charts the remaining viewport height. Compact pages retain their natural height.
+        if self.training.charts or (self.page == 2 and len(nodes) == 1):
+            self.stack.setAlignment(Qt.AlignmentFlag(0))
+            self.stack.setStretch(self.stack.count() - 1, 1)
+        else:
+            self.stack.addStretch()
         self.tick()
 
         key, page = self.tabs.active, self.page
@@ -1044,6 +1051,7 @@ class Window(QMainWindow):
             return
         self.watches.tick()
         self.training.tick()
+        ProcessHistory.balance(n.history for n in self.nodes)
         for n in self.nodes:
             if 9 in n.tools:
                 n.tools[9].controls.tick()
@@ -1454,8 +1462,10 @@ class Window(QMainWindow):
         else:
             self.connect_node(n)
 
-    @staticmethod
-    def forget_session(n):
+    def forget_session(self, n):
+        # Only final disconnects reach here. A retry keeps the same time series.
+        n.history.clear()
+        self.training.release(n)
         n.retry_at = n.failures = 0
         n.outage.clear()
         n.secret = None

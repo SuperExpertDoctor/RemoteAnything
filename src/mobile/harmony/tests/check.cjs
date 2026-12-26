@@ -15,8 +15,12 @@ async function main() {
   const auth = ['loopback', process.env.TEST_SECRET, '']
   assert.equal(await call('fingerprint', ...target), fingerprint)
   await assert.rejects(call('login', ...target, 'different', ...auth), /主机密钥/)
+  // One endpoint, two lifetimes. Late cleanup must not close the newer session.
+  await native.call('old', 'login', [...target, fingerprint, ...auth])
   await call('login', ...target, fingerprint, ...auth)
   try {
+    await native.call('old', 'close', [])
+    await assert.rejects(native.call('old', 'exec', ['echo-test', 'ping']), /请先连接/)
     assert.equal(await call('exec', 'echo-test', 'ping'), 'pong')
     const file = root + '/local'
     const data = Buffer.from([0,1,2,3,255])

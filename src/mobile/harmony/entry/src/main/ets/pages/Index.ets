@@ -15,6 +15,52 @@ const dim = '#586780'
   .width('100%').backgroundColor('#FFFFFF').padding(16).borderRadius(18)
 }
 
+function drawSeries(c: CanvasRenderingContext2D, points: number[]): void {
+  c.clearRect(0,0,c.width,c.height)
+  if (!points || points.length < 2) return
+  let low = points[1]
+  let high = low
+  for (let i = 1; i < points.length; i+=2) {
+    low = Math.min(low,points[i])
+    high = Math.max(high,points[i])
+  }
+  c.strokeStyle = blue
+  c.lineWidth = 2
+  c.beginPath()
+  for (let i=0; i<points.length; i+=2) {
+    const x = 4+(c.width-8)*(points[i]-points[0])/Math.max(1,points[points.length-2]-points[0])
+    const y = c.height-6-(c.height-12)*(points[i+1]-low)/Math.max(1e-15,high-low)
+    if (i === 0) c.moveTo(x,y)
+    else c.lineTo(x,y)
+  }
+  c.stroke()
+}
+
+@Component
+struct MetricPlot {
+  @Prop @Watch('redraw') revision: number = 0
+  read: () => number[] = (): number[] => []
+  private visible: boolean = false
+  private canvas: CanvasRenderingContext2D = new CanvasRenderingContext2D(new RenderingContextSettings(true))
+
+  private redraw(): void {
+    if (this.visible) drawSeries(this.canvas, this.read())
+  }
+  build() {
+    Canvas(this.canvas).width('100%').height(156)
+      .onReady(() => this.redraw())
+      .onVisibleAreaChange([0.0], (visible: boolean) => {
+        this.visible = visible
+        this.redraw()
+      })
+  }
+}
+
+function metricSection(tag: string): string {
+  const slash = tag.indexOf('/')
+  return slash < 0 ? '' : tag.substring(0, slash)
+}
+
 @Entry
 @Component
 struct Index {
@@ -36,8 +82,12 @@ struct Index {
   @State private command: string = ''
   @State private terminal: string = ''
   @State private path: string = ''
-  @State private metrics: Trace[] = []
-  @State private metric: number = 0
+  @State @Watch('chartsChanged') private metrics: Trace[] = []
+  @State @Watch('chartsChanged') private metric: number = 0
+  @State private revision: number = 0
+  @State private collapsed: string[] = []
+  private transcript: Scroller = new Scroller()
+  private follow: boolean = true
   @State private status: string = ''
   @State private output: string = ''
   @State private remoteFile: string = ''
@@ -48,6 +98,7 @@ struct Index {
   @State private info: string = ''
   private tabs: string[] = ['服务器','资源','训练','终端','文件','消息']
   private timer: number = -1
+  private lifetime: number = 0
   private sessions: Map<string,Server> = new Map()
   private selected?: Server
   private ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext
@@ -57,12 +108,17 @@ struct Index {
   private drawing: CanvasRenderingContext2D = new CanvasRenderingContext2D(new RenderingContextSettings(true))
 
   aboutToAppear(): void {
+    this.lifetime++
     this.hosts = JSON.parse(this.prefs.getSync('servers','[]') as string) as Host[]
     this.probe = this.readAsset('probe.py')
     this.events = this.readAsset('events.py')
     this.timer = setInterval(() => this.poll(), 700)
   }
   aboutToDisappear(): void {
+    this.lifetime++
+    this.busy = false
+    this.key = ''
+    this.pwd = ''
     clearInterval(this.timer)
     this.sessions.forEach((s:Server) => { this.close(s) })
   }
@@ -89,17 +145,23 @@ struct Index {
     } catch { this.info = '请在系统设置中开启通知' }
   }
   private async close(s: Server): Promise<void> {
+    if (this.sessions.get(s.address.id) !== s) return
     s.connected = false
     this.online = this.online.filter((id: string) => id !== s.address.id)
     this.sessions.delete(s.address.id)
     if (s === this.selected) {
       this.selected = undefined
       this.current = ''
+      this.metrics = []
+      this.metric = 0
+      this.state = new Snapshot()
+      this.command = ''
+      this.path = ''
       this.terminal = ''
       this.link = ''
       this.page = '服务器'
     }
-    try { await call(s.address.id,'close',[]) } catch {}
+    try { await call(s.sessionId,'close',[]) } catch {}
   }
   private select(s: Server): void {
     this.selected = s
@@ -109,6 +171,9 @@ struct Index {
     this.path = s.log.path
     this.metrics = s.trace.slice()
     this.metric = 0
+    this.collapsed = []
+    this.follow = true
+    this.command = ''
     this.link = s.link
     this.status = s.status
     this.page = '资源'
@@ -134,6 +199,9 @@ struct Index {
       return
     }
     this.busy = true
+    const lifetime = this.lifetime
+    // The endpoint is stable for saved profiles. Each login owns a distinct native handle.
+    const sessionId = util.generateRandomUUID()
     const address = this.host.trim()
     const addressPort = String(Number(this.port))
     const endpoint = '[' + address + ']:' + addressPort
@@ -144,25 +212,34 @@ struct Index {
       if (old) { this.select(old); return }
       let pin = this.prefs.getSync('pin:'+endpoint,'') as string
       if (!pin) {
-        pin = await call(h.id,'fingerprint',[address,addressPort])
+        pin = await call(sessionId,'fingerprint',[address,addressPort])
+        if (lifetime !== this.lifetime) return
         const choice = await this.getUIContext().getPromptAction().showDialog({
           title:'核对 SSH 主机指纹', message:endpoint+'\n'+pin+'\n请向管理员核对，一致后再信任。',
           buttons:[{text:'取消',color:dim},{text:'信任',color:blue}]
         })
-        if (choice.index !== 1) return
+        if (choice.index !== 1 || lifetime !== this.lifetime) return
         this.prefs.putSync('pin:'+endpoint,pin)
       }
-      await call(h.id,'login',[address,addressPort,pin,user,this.pwd,this.useKey ? this.key.trim()+'\n' : ''])
-      const machine = new Server(h)
+      await call(sessionId,'login',[address,addressPort,pin,user,this.pwd,this.useKey ? this.key.trim()+'\n' : ''])
+      if (lifetime !== this.lifetime || this.sessions.has(h.id)) {
+        await call(sessionId,'close',[])
+        return
+      }
+      const machine = new Server(h, sessionId)
       this.sessions.set(h.id,machine)
       this.online = Array.from(this.sessions.keys())
       this.hosts = [h].concat(this.hosts.filter((v: Host) => v.id !== h.id))
       this.prefs.putSync('servers',JSON.stringify(this.hosts))
       await this.prefs.flush()
+      if (lifetime !== this.lifetime || this.sessions.get(h.id) !== machine) return
       this.select(machine)
       this.event(h.name+' · SSH 已连接')
-    } catch (err) { this.info = (err as Error).message }
-    finally { this.pwd = ''; this.key = ''; this.busy = false }
+    } catch (err) {
+      if (lifetime === this.lifetime) this.info = (err as Error).message
+    } finally {
+      if (lifetime === this.lifetime) { this.pwd = ''; this.key = ''; this.busy = false }
+    }
   }
 
   private poll(): void {
@@ -179,24 +256,31 @@ struct Index {
         if (!s.connected) return
         if (s === this.selected) this.state = s.snapshot
         s.notices.splice(0).forEach((note: string) => this.event(s.address.name+' · '+note))
-        if (s.link && await call(s.address.id,'serving',[]) === 'no') {
-          await call(s.address.id,'stop',[])
+        if (s.link && await call(s.sessionId,'serving',[]) === 'no') {
+          if (!s.connected) return
+          await call(s.sessionId,'stop',[])
+          if (!s.connected) return
           s.link = ''
           if (s === this.selected) this.link = ''
           this.event(s.address.name + ' · TensorBoard 已停止')
         }
       }
+      if (!s.connected) return
       if (s.log.path && Date.now() >= s.nextLog) {
         await s.train(this.events)
         if (s === this.selected) {
+          const previous = this.metrics[this.metric]
           this.metrics = s.trace.slice()
-          if (this.metric >= this.metrics.length) this.metric = 0
+          this.metric = Math.max(0,this.metrics.findIndex((t: Trace) => t.name === previous?.name && t.run === previous?.run))
+          const active = this.sections()
+          this.collapsed = this.collapsed.filter((section: string) => active.includes(section))
           this.status = s.status
         }
       }
       if (s === this.selected && this.page === '终端') await this.send('')
       if (s === this.selected) this.draw()
     } catch (err) {
+      if (!s.connected) return
       const reason = (err as Error).message
       if (s === this.selected) this.info = reason
       if (reason.includes('SSH 通道') || reason.includes('超时')) {
@@ -209,8 +293,8 @@ struct Index {
     const s = this.selected
     if (!s) return
     try {
-      const chunk = await call(s.address.id,'shell',[data])
-      if (chunk) {
+      const chunk = await call(s.sessionId,'shell',[data])
+      if (chunk && s.connected) {
         s.terminal = (s.terminal+chunk.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g,'')).slice(-65536)
         if (this.selected === s) this.terminal = s.terminal
       }
@@ -222,12 +306,12 @@ struct Index {
     this.busy = true
     try {
       if (s.link) {
-        await call(s.address.id,'stop',[])
+        await call(s.sessionId,'stop',[])
         s.link = ''
       } else {
         const env = this.env.trim() ? 'conda run --no-capture-output -n '+quoted(this.env.trim())+' ' : ''
         const command = 'exec '+env+'tensorboard --host 127.0.0.1 --port 6006 --logdir '+quoted(this.path.trim())
-        const port = await call(s.address.id,'start',[command,'6006'])
+        const port = await call(s.sessionId,'start',[command,'6006'])
         s.link = 'http://127.0.0.1:'+port+'/'
       }
       if (s === this.selected) this.link = s.link
@@ -254,7 +338,7 @@ struct Index {
           this.key = util.TextDecoder.create('utf-8').decodeToString(new Uint8Array(bytes))
           this.useKey = true
         } else if (s) {
-          await call(s.address.id,op,[path,String(file.fd)])
+          await call(s.sessionId,op,[path,String(file.fd)])
           this.event(s.address.name+' · 文件传输完成')
           this.info = '文件传输完成'
         }
@@ -262,27 +346,34 @@ struct Index {
     } catch (err) { this.info = (err as Error).message }
     finally { this.busy = false }
   }
+  private chartsChanged(): void {
+    this.revision++
+  }
   private draw(): void {
+    if (this.page !== '资源' && !(this.page === '训练' && this.small && !this.external)) return
     const c = this.drawing
     const points = this.page === '训练' ? this.metrics[this.metric]?.graph() : this.state.cpuSeries
-    c.clearRect(0,0,c.width,c.height)
-    if (!points || points.length < 2) return
-    let low = points[1]
-    let high = low
-    for (let i = 1; i < points.length; i+=2) {
-      low = Math.min(low,points[i])
-      high = Math.max(high,points[i])
+    drawSeries(c, points || [])
+  }
+
+  private sections(): string[] {
+    return Array.from(new Set<string>(this.metrics.map((t: Trace) => metricSection(t.name))))
+  }
+  private tagsFor(section: string): string[] {
+    const tags = this.metrics.filter((t: Trace) => metricSection(t.name) === section).map((t: Trace) => t.name)
+    return Array.from(new Set<string>(tags))
+  }
+  private traceFor(tag: string): Trace {
+    const run = this.metrics[this.metric]?.run
+    const matches = this.metrics.filter((t: Trace) => t.name === tag)
+    return matches.find((t: Trace) => t.run === run) || matches[0] || new Trace('', tag)
+  }
+  private toggleSection(section: string): void {
+    if (this.collapsed.includes(section)) {
+      this.collapsed = this.collapsed.filter((name: string) => name !== section)
+    } else {
+      this.collapsed = this.collapsed.concat([section])
     }
-    c.strokeStyle = blue
-    c.lineWidth = 2
-    c.beginPath()
-    for (let i=0; i<points.length; i+=2) {
-      const x = 4+(c.width-8)*(points[i]-points[0])/Math.max(1,points[points.length-2]-points[0])
-      const y = c.height-6-(c.height-12)*(points[i+1]-low)/Math.max(1e-15,high-low)
-      if (i === 0) c.moveTo(x,y)
-      else c.lineTo(x,y)
-    }
-    c.stroke()
   }
 
   @Builder
@@ -354,9 +445,11 @@ struct Index {
       Row({space:8}) {
         Button('内置看板').backgroundColor(this.external ? dim : blue).onClick(() => {
           this.external=false
-          if (this.path.trim() && this.selected) {
+          if (this.path.trim() && this.selected && this.selected.log.path !== this.path.trim()) {
             this.selected.changePath(this.path.trim())
             this.metrics=[]
+            this.metric=0
+            this.collapsed=[]
             this.status='同步中'
           }
         })
@@ -378,69 +471,138 @@ struct Index {
         Text('远程 6006 → 本机回环地址 · 保持 SSH 在线').fontColor(dim).fontSize(12)
       }.panel()
     } else {
-      if (!this.small) {
-        Scroll() {
-          Row({space:5}) {
-            ForEach(this.metrics,(t: Trace,i: number) => {
-              Button(t.run+' · '+t.name).fontSize(13).backgroundColor(i===this.metric ? blue : dim)
-                .onClick(() => { this.metric=i; this.draw() })
-            },(t: Trace) => t.run+'/'+t.name)
+      if (this.small) {
+        Column({space:6}) {
+          if (this.metrics.length > this.metric) {
+            Text(this.metrics[this.metric].name).fontColor(navy).fontWeight(700)
+            Text(this.metrics[this.metric].latest()).fontColor(blue).fontSize(18)
+            Canvas(this.drawing).width('100%').height(58).onReady(() => this.draw())
           }
-        }.scrollable(ScrollDirection.Horizontal).width('100%')
-      }
-      Column({space:6}) {
-        if (this.metrics.length > this.metric) {
-          Text(this.metrics[this.metric].name).fontColor(navy).fontWeight(700)
-          Text(this.metrics[this.metric].latest()).fontColor(blue).fontSize(18)
-          Canvas(this.drawing).width('100%').height(this.small ? 58 : 168).onReady(() => this.draw())
-        }
+          Text(this.status).fontColor(dim).fontSize(12)
+        }.panel()
+      } else {
         Text(this.status || '输入目录后轻触内置看板开始同步').fontColor(dim).fontSize(12)
-      }.panel()
+        ForEach(this.sections(), (section: string) => {
+          Row({space:10}) {
+            Text(section || '未分组').fontColor(navy).fontWeight(700).fontSize(18).layoutWeight(1)
+            Text(this.tagsFor(section).length+' 个指标').fontColor(dim).fontSize(13)
+            Text(this.collapsed.includes(section) ? '＋' : '－').fontColor(blue).fontSize(18)
+          }.width('100%').height(44).onClick(() => this.toggleSection(section))
+          if (!this.collapsed.includes(section)) {
+            ForEach(this.tagsFor(section), (tag: string) => {
+              Column({space:8}) {
+                Row({space:8}) {
+                  Text((section ? tag.substring(section.length+1) : tag) || tag)
+                    .fontColor(navy).fontWeight(700).layoutWeight(1)
+                  Text(this.traceFor(tag).latest()).fontColor(blue).fontSize(13)
+                }.width('100%')
+                Scroll() {
+                  Row({space:6}) {
+                    ForEach(this.metrics.filter((t: Trace) => t.name === tag),(t: Trace) => {
+                      Button(t.run === '.' ? '根目录' : t.run).fontSize(13)
+                        .backgroundColor(this.traceFor(tag).run === t.run ? blue : '#EDF2FF')
+                        .fontColor(this.traceFor(tag).run === t.run ? Color.White : blue)
+                        .onClick(() => {
+                          this.metric=Math.max(0,this.metrics.findIndex((v: Trace) => v.run === t.run && v.name === tag))
+                        })
+                    }, (t: Trace) => t.run)
+                  }
+                }.scrollable(ScrollDirection.Horizontal).width('100%')
+                MetricPlot({revision:this.revision, read:(): number[] => this.traceFor(tag).graph()})
+              }.panel()
+            }, (tag: string) => tag)
+          }
+        }, (section: string) => 'group/'+section)
+      }
     }
   }
 
   @Builder
-  private terminalView() {
-    Text(this.terminal || '正在打开 PTY…').width('100%').backgroundColor(navy).fontColor('#B8F2EA')
-      .fontFamily('monospace').fontSize(13).padding(14).borderRadius(14).copyOption(CopyOptions.LocalDevice)
-    Row({space:6}) {
-      Button('Ctrl+C').onClick(() => this.send('\x03'))
-      Button('↑').onClick(() => this.send('\x1b[A'))
-      Button('Tab').onClick(() => this.send('\t'))
-      Button('GPU').onClick(() => this.send('nvidia-smi\r'))
-    }
-    TextInput({text:this.command,placeholder:'输入命令'}).onChange((v: string) => this.command=v)
-    Button('发送').onClick(() => { this.send(this.command+'\r'); this.command='' })
+  private terminalKey(name: string, data: string) {
+    Button(name).height(40).fontSize(14).fontColor(Color.White)
+      .backgroundColor('#243856').borderRadius(9).onClick(() => this.send(data))
   }
+  private submitCommand(): void {
+    this.send(this.command+'\r')
+    this.command=''
+    this.follow=true
+  }
+  @Builder
+  private terminalView() {
+    Column() {
+      if (!this.small) {
+        Row() {
+          Text('SSH  /  PTY').fontSize(14).fontColor(Color.White).fontWeight(700).layoutWeight(1)
+          Button('清屏').backgroundColor('#172641').fontColor('#68E2C6').fontSize(14)
+            .onClick(() => {
+              if (this.selected) this.selected.terminal=''
+              this.terminal=''
+              this.follow=true
+            })
+        }.width('100%').backgroundColor('#172641').padding({left:14,right:6})
+      }
+      if (this.info) { Text(this.info).fontColor('#FFB790').fontSize(13) }
+      Scroll(this.transcript) {
+        Text(this.terminal).width('100%').fontColor('#D0E7F4')
+          .fontFamily('monospace').fontSize(13).lineHeight(19).padding(14).copyOption(CopyOptions.LocalDevice)
+          .onAreaChange(() => {
+            if (this.follow) this.transcript.scrollEdge(Edge.Bottom)
+          })
+      }.layoutWeight(1).width('100%').align(Alignment.TopStart)
+        .onScroll(() => { this.follow=this.transcript.isAtEnd() })
+      Column({space:8}) {
+        Scroll() {
+          Row({space:6}) {
+            this.terminalKey('Esc','\x1b')
+            this.terminalKey('Tab','\t')
+            this.terminalKey('Ctrl+C','\x03')
+            this.terminalKey('↑','\x1b[A')
+            this.terminalKey('↓','\x1b[B')
+            this.terminalKey('GPU','nvidia-smi\r')
+          }
+        }.scrollable(ScrollDirection.Horizontal).width('100%')
+        Row({space:8}) {
+          TextInput({text:this.command,placeholder:'输入命令'}).layoutWeight(1).onChange((v: string) => this.command=v)
+            .backgroundColor('#0E192D').fontColor(Color.White).placeholderColor('#9FB3CF').borderRadius(12)
+            .enterKeyType(EnterKeyType.Send).onSubmit(() => this.submitCommand())
+          Button('发送 ↵').backgroundColor(blue).borderRadius(12).onClick(() => this.submitCommand())
+        }.width('100%')
+      }.padding(10).width('100%').backgroundColor('#172641')
+    }.width('100%').layoutWeight(1).backgroundColor('#0E192D')
+  }
+
   build() {
     Column() {
       Row({space:8}) {
         Image($r('app.media.icon')).width(30).height(30)
         Text(this.current || 'RemoteAnything').fontSize(18).fontWeight(700).fontColor(navy).layoutWeight(1)
-        if (this.small && this.selected) {
+        if (this.small && this.selected && (this.page==='训练' || this.page==='资源')) {
           Button(this.page==='训练'?'CPU':'训练').onClick(() => this.page=this.page==='训练'?'资源':'训练')
         }
       }.padding(10).backgroundColor(Color.White).width('100%')
-      Scroll() {
-        Column({space:12}) {
-          if (this.info) { Text(this.info).fontColor('#AE3551').fontSize(13) }
-          if (this.page==='服务器') { this.home() }
-          else if (this.page==='连接') { this.loginForm() }
-          else if (this.page==='消息') {
-            Button(this.enabled?'关闭系统通知':'开启系统通知').onClick(() => this.alerts())
-            ForEach(this.notices,(n: string) => { Text(n).fontColor(navy).panel() })
-          } else if (this.page==='资源') { this.resourcesView() }
-          else if (this.page==='训练') { this.trainingView() }
-          else if (this.page==='终端') { this.terminalView() }
-          else if (this.page==='文件') {
-            Text('SFTP 文件传输').fontSize(20).fontWeight(700).fontColor(navy)
-            TextInput({placeholder:'远程完整文件名',text:this.remoteFile}).onChange((v: string) => this.remoteFile=v)
-            Button('手机 → 远端').enabled(!this.busy).onClick(() => this.transfer('upload'))
-            Button('远端 → 手机').enabled(!this.busy).onClick(() => this.transfer('download'))
-            Text('上传时不会覆盖已有文件。').fontColor(dim)
-          }
-        }.padding(12).width('100%')
-      }.layoutWeight(1).width('100%')
+      if (this.page==='终端') {
+        this.terminalView()
+      } else {
+        Scroll() {
+          Column({space:12}) {
+            if (this.info) { Text(this.info).fontColor('#AE3551').fontSize(13) }
+            if (this.page==='服务器') { this.home() }
+            else if (this.page==='连接') { this.loginForm() }
+            else if (this.page==='消息') {
+              Button(this.enabled?'关闭系统通知':'开启系统通知').onClick(() => this.alerts())
+              ForEach(this.notices,(n: string) => { Text(n).fontColor(navy).panel() })
+            } else if (this.page==='资源') { this.resourcesView() }
+            else if (this.page==='训练') { this.trainingView() }
+            else if (this.page==='文件') {
+              Text('SFTP 文件传输').fontSize(20).fontWeight(700).fontColor(navy)
+              TextInput({placeholder:'远程完整文件名',text:this.remoteFile}).onChange((v: string) => this.remoteFile=v)
+              Button('手机 → 远端').enabled(!this.busy).onClick(() => this.transfer('upload'))
+              Button('远端 → 手机').enabled(!this.busy).onClick(() => this.transfer('download'))
+              Text('上传时不会覆盖已有文件。').fontColor(dim)
+            }
+          }.padding(12).width('100%')
+        }.layoutWeight(1).width('100%')
+      }
       if (!this.small || !this.current || (this.page!=='资源' && this.page!=='训练')) {
         Row() {
           ForEach(this.tabs,(tab: string) => {

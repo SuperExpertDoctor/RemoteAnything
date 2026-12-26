@@ -5,7 +5,7 @@ import statistics
 from PySide6.QtGui import QColor
 from visual import tone
 from shiboken6 import isValid
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QTreeWidget,
     QTreeWidgetItem,
     QSlider,
+    QScrollArea,
     QMessageBox,
     QTableWidget,
     QTableWidgetItem,
@@ -317,13 +318,9 @@ class Studio(Service):
             )
         if s.focus not in s.tags:
             s.focus = None
-        row = frame(w.stack, gap=14)
-        self.filters(row, s)
-        body = frame(row, vertical=True, gap=12, stretch=1)
-        head = frame(body, gap=7)
+        head = frame(w.stack, gap=7)
         tags = self.visible_tags(s)
-        if not self.compact:
-            label(head, tr("实验对比") if s.focus else tr("指标概览"), 17, INK, 650)
+        label(head, tr("实验对比") if s.focus else tr("指标概览"), 17, INK, 650)
         self.watch = label(head, "", 12, BLUE, 600, 1)
         button(
             head,
@@ -349,15 +346,39 @@ class Studio(Service):
         )
         if s.focus:
             tags = [s.focus]
-        grid = QGridLayout()
-        grid.setSpacing(12)
-        body.addLayout(grid)
         self.last_width = self.columns()
         columns = 1 if s.focus else min(len(tags), self.last_width)
+        row = frame(w.stack, gap=12)
+        self.filters(row, s)
+        body = frame(row, vertical=True, gap=12, stretch=1)
+        grid = QGridLayout()
+        grid.setSpacing(12)
+        if len(tags) > columns * 2:
+            # Keep the filters available while scrolling a long list of charts.
+            pane = QScrollArea()
+            pane.setFrameShape(QFrame.NoFrame)
+            pane.setWidgetResizable(True)
+            tiles = QFrame()
+            grid.setContentsMargins(0, 0, 0, 0)
+            tiles.setLayout(grid)
+            pane.setWidget(tiles)
+            tiles.setAutoFillBackground(False)
+            body.addWidget(pane, 1)
+            scrollbar = pane.verticalScrollBar()
+            offset = s.grid_offset
+            scrollbar.valueChanged.connect(lambda value: setattr(s, "grid_offset", value))
+            QTimer.singleShot(0, pane, lambda: scrollbar.setValue(offset))
+        else:
+            body.addLayout(grid, 1)
+        for column in range(columns):
+            grid.setColumnStretch(column, 1)
         for i, tag in enumerate(tags):
             host = QFrame()
             host.setObjectName("card")
-            grid.addWidget(host, i // columns, i % columns)
+            line_index, column = divmod(i, columns)
+            span = columns - column if i == len(tags) - 1 else 1
+            grid.addWidget(host, line_index, column, 1, span)
+            grid.setRowStretch(line_index, 1)
             box = layout(host, True, (13, 9, 12, 10), 4)
             title = frame(box, gap=10)
             name = self.caption(s, tag)
@@ -387,9 +408,9 @@ class Studio(Service):
                     tr("放大 / 返回"),
                 )
             self.chart_actions(title, chart)
-            box.addWidget(chart)
+            box.addWidget(chart, 1)
             chart.setMinimumHeight(
-                (max(196, min(302, self.w.height() - 654)) if s.focus else 185)
+                (196 if s.focus else 158)
                 + max(0, (len(chart.lines) - 2) // 2) * 25
             )
             self.charts.append(chart)
@@ -404,7 +425,7 @@ class Studio(Service):
                 GRAY,
                 400,
                 1,
-                True,
+                self.compact,
             )
             self.table = QTableWidget()
             self.table.setFrameShape(QFrame.NoFrame)
@@ -421,9 +442,8 @@ class Studio(Service):
             self.table.verticalHeader().setDefaultSectionSize(35)
             self.table.verticalHeader().hide()
             report.addWidget(self.table)
-            self.summary = label(report, "", 12, GRAY, stretch=0, wrap=True)
+            self.summary = label(report, "", 12, GRAY, wrap=self.compact)
             self.compare()
-        body.addStretch()
         w.hint.setText(
             tr("拖动读数 · Shift 框选 · 双击还原 · 右键导出")
             if self.compact
@@ -457,9 +477,8 @@ class Studio(Service):
 
     def filters(self, body, s):
         opt = s.config
-        side = frame(body, "card", True, (11, 14, 11, 12), 8)
+        side = frame(body, "card", True, (11, 12, 11, 12), 7)
         side.parentWidget().setFixedWidth(184 if self.compact else 210)
-        body.setAlignment(side.parentWidget(), Qt.AlignTop)
         title = frame(side)
         label(title, tr("实验"), 14, INK, 650)
         title.addStretch()
@@ -509,15 +528,7 @@ class Studio(Service):
         tree = QTreeWidget()
         tree.setHeaderHidden(True)
         tree.setStyleSheet(tree_style)
-        tree.setFixedHeight(
-            min(
-                190,
-                max(
-                    105,
-                    30 * (len(s.tags) + len({tag.split("/")[0] for tag in s.tags})) + 4,
-                ),
-            )
-        )
+        tree.setMinimumHeight(90)
         tree.setIndentation(13)
         tree.setVerticalScrollMode(QTreeWidget.ScrollPerPixel)
         groups = {}
@@ -661,7 +672,7 @@ class Studio(Service):
                 default=0,
             )
             self.watch.setText(
-                ("" if self.compact else tr("最新 Step") + "  " + f"{latest:,}")
+                (("Step" if self.compact else tr("最新 Step")) + f"  {latest:,}")
                 if x is None
                 else when(x)
                 if self.current.config.get("elapsed")

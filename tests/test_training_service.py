@@ -74,6 +74,39 @@ class ServiceTests(unittest.TestCase):
             context.start()
             self.addCleanup(context.stop)
 
+    def test_global_budget_preserves_selected_source_and_recent_samples(self):
+        points = {(".", "loss"): [(i, 100.0, 1.0) for i in range(10)]}
+        self.src.points = points
+        others = [self.s.get(self.node, self.node.add(name)) for name in ("x", "y")]
+        for src in others:
+            src.points = points
+        self.s._balance(budget=18)
+        self.assertIs(self.src.points, points)
+        for src in others:
+            self.assertEqual(src.points[(".", "loss")], points[(".", "loss")][-4:])
+        self.assertEqual(len(points[(".", "loss")]), 10)
+
+    def test_small_background_source_leaves_full_budget_for_comparison(self):
+        key = (".", "loss")
+        self.src.points = {key: [(i, 100.0, 1.0) for i in range(18)]}
+        other = self.s.get(self.node, self.node.add("background"))
+        other.points = {key: [(0, 100.0, 1.0)]}
+        self.s._balance(budget=18)
+        self.assertEqual(len(self.src.points[key]), 17)
+        self.assertEqual(len(other.points[key]), 1)
+
+    def test_released_session_rejects_queued_sample_and_drops_offline_restore(self):
+        self.s.tick()
+        self.node.active = False
+        self.s.release(self.node)
+        self.s.status_update()
+        self.assertTrue(self.src.cancel.is_set())
+        self.assertFalse(self.src.points or self.s.pool)
+        self.s.current = self.s.get(self.node, self.job)
+        self.s.viewing = False
+        self.s._sync_jobs()
+        self.assertFalse(self.s.pool)
+
     def test_generation_changes_after_read_before_commit(self):
         self.s.tick()
         self.assertTrue(self.src.busy)

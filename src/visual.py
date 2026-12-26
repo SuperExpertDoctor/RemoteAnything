@@ -277,6 +277,7 @@ class Plot(QWidget):
     def series(self, samples, column, gap, seconds, top, unit, end=None):
         now = time.time() if end is None else end
         signature = (
+            id(samples),
             samples[-1] if len(samples) else None,
             len(samples),
             seconds,

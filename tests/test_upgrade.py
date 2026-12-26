@@ -4,6 +4,7 @@ import os
 import shutil
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -181,6 +182,39 @@ class WorkflowTests(unittest.TestCase):
         n.state = "未连接"
         panel.update_data()
         self.assertEqual(panel.table.rowCount(), 0)
+
+    def test_radar_adapts_without_footer_or_extra_samples(self):
+        w, n = self.w, self.n
+        w.resize(1380, 960)
+        for i in range(8):
+            device = Device()
+            for offset in (2, 1):
+                device.add(
+                    time.time() - offset,
+                    [str(i), "GPU", str(i * 4), "512", "2048", "57", "112"],
+                )
+            n.devices[str(i)] = device
+        w.activate(n, 6)
+        self.app.processEvents()
+        panel = w.radar_view
+        self.assertTrue(w.footer.parentWidget().isHidden())
+        self.assertFalse(w.hint.text())
+        self.assertGreaterEqual(panel.table.rowHeight(0), 40)
+        panel.status.setCurrentIndex(1)
+        self.app.processEvents()
+        self.assertEqual(panel.table.rowCount(), 2)
+        self.assertTrue(panel.trends.parentWidget().isVisible())
+        panel.table.setCurrentCell(1, 1)
+        self.assertIn("GPU 1", panel.plots[0][0].text())
+        self.assertEqual(len(n.devices["1"].samples), 2)
+        panel.model.setText("nonexistent")
+        self.assertTrue(panel.empty.isVisible())
+        self.assertFalse(panel.trends.parentWidget().isVisible())
+        panel.model.clear()
+        panel.status.setCurrentIndex(0)
+        self.assertEqual(panel.table.rowCount(), 8)
+        w.activate(n, 0)
+        self.assertTrue(w.footer.parentWidget().isVisible())
 
     def test_installed_fonts_are_independent(self):
         from PySide6.QtWidgets import QComboBox, QPushButton

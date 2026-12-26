@@ -70,6 +70,7 @@ napi_value idle(napi_env env,napi_callback_info info) {
 }
 
 struct Work {
+    shared_ptr<ra::Sessions> sessions;
     string id,op,result,error;
     ra::Args args;
     napi_deferred promise;
@@ -78,7 +79,7 @@ struct Work {
         auto& self=*static_cast<Work*>(ptr);
         try {
             for(auto& arg:self.args) ra::require(arg.find('\0')==string::npos,"参数无效");
-            self.result=ra::execute(self.id,self.op,self.args);
+            self.result=ra::execute(*self.sessions,self.id,self.op,self.args);
         } catch(const exception& ex) {
             self.error=ex.what();
         }
@@ -102,8 +103,10 @@ struct Work {
 napi_value call(napi_env env,napi_callback_info info) {
     size_t n=3;
     napi_value a[3]{},promise;
-    napi_get_cb_info(env,info,&n,a,nullptr,nullptr);
+    void* registry=nullptr;
+    napi_get_cb_info(env,info,&n,a,nullptr,&registry);
     auto data=make_unique<Work>();
+    data->sessions=*static_cast<shared_ptr<ra::Sessions>*>(registry);
     data->id=text(env,a[0]);
     data->op=text(env,a[1]);
     uint32_t len=0;
@@ -121,8 +124,14 @@ napi_value call(napi_env env,napi_callback_info info) {
 }
 
 napi_value init(napi_env env,napi_value exports) {
+    auto registry=make_unique<shared_ptr<ra::Sessions>>(make_shared<ra::Sessions>());
+    auto cleanup=[](void* data){ delete static_cast<shared_ptr<ra::Sessions>*>(data); };
+    if(napi_add_env_cleanup_hook(env,cleanup,registry.get())!=napi_ok) {
+        napi_throw_error(env,nullptr,"无法初始化 SSH 会话");
+        return nullptr;
+    }
     napi_property_descriptor methods[]={
-        {"call",nullptr,call,nullptr,nullptr,nullptr,napi_default,nullptr},
+        {"call",nullptr,call,nullptr,nullptr,nullptr,napi_default,registry.release()},
         {"curve",nullptr,curve,nullptr,nullptr,nullptr,napi_default,nullptr},
         {"idle",nullptr,idle,nullptr,nullptr,nullptr,napi_default,nullptr},
         {"rates",nullptr,rates,nullptr,nullptr,nullptr,napi_default,nullptr}

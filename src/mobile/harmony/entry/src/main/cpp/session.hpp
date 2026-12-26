@@ -188,15 +188,21 @@ struct Session {
     }
 };
 
-inline string execute(const string& id,const string& operation,const Args& args) {
-    static mutex guard;
-    static unordered_map<string,shared_ptr<Session>> sessions;
+// Owned by one JS environment. Pending work keeps it alive only while in use.
+struct Sessions {
+    mutex guard;
+    unordered_map<string,shared_ptr<Session>> connections;
+};
+
+inline string execute(Sessions& owner,const string& id,const string& operation,const Args& args) {
+    auto& guard=owner.guard;
+    auto& sessions=owner.connections;
     if(operation=="fingerprint") return Session().handshake(args);
     if(operation=="login") {
         auto session=make_shared<Session>();
         session->authenticate(args);
         lock_guard<mutex> lk(guard);
-        sessions[id]=session;
+        require(sessions.emplace(id,session).second,"连接已存在");
         return "";
     }
     shared_ptr<Session> session;

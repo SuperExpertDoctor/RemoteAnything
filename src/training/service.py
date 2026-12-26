@@ -52,6 +52,7 @@ class Source:
         self.cursor = None
         self.zoom = None
         self.focus = None
+        self.grid_offset = 0
         self.fallback = False
         self.generation = node.generation
         self.tail_state = None
@@ -249,6 +250,36 @@ class Service:
         if self.current is src:
             self.current = None
 
+    def release(self, node):
+        """Drop a finished session's RAM buffers without erasing its saved views."""
+        for key, src in list(self.pool.items()):
+            if src.node is node:
+                self._remove(key)
+        for key in list(self.resource):
+            if key[0] is node:
+                del self.resource[key]
+
+    def _balance(self, budget=150_000):
+        # Never mutate a list that a worker may still be reading or saving.
+        sizes = [(sum(map(len, s.points.values())), s) for s in self.pool.values()]
+        if sum(n for n, _ in sizes) <= budget:
+            return
+        # Reserve the largest share for the visible chart and active comparisons.
+        visible, rest = [], []
+        for item in sizes:
+            (visible if self._displayed(item[1]) else rest).append(item)
+        # Let either group use spare capacity before shortening any curves.
+        background = min(sum(n for n, _ in rest), budget // 3)
+        reserved = min(sum(n for n, _ in visible), budget - background)
+        for group, available in ((visible, reserved), (rest, budget - reserved)):
+            for i, (size, src) in enumerate(sorted(group, key=lambda item: item[0])):
+                limit = available // (len(group) - i)
+                if size > limit:
+                    src.points = append_points(src.points, {}, set(), {}, budget=limit)
+                    if self._displayed(src):
+                        self.w.dirty = True
+                available -= sum(map(len, src.points.values()))
+
     def get(self, node, job):
         k = cache.key(node, job)
         src = self.pool.get(k)
@@ -418,6 +449,13 @@ class Service:
                 continue
             src.job = jobs[key][1]
             n = src.node
+            if (
+                not n.active
+                and not getattr(n, "recover", False)
+                and not self._displayed(src)
+            ):
+                self._remove(key)
+                continue
             if src.generation != n.generation or not n.active:
                 if src.generation != n.generation and (pending := src.pending):
                     background(pending.close)
@@ -437,6 +475,7 @@ class Service:
     def tick(self):
         self._sync_jobs()
         self.status_update()
+        self._balance()
         now = time.monotonic()
         in_flight = sum(s.busy for s in self.pool.values())
         for src in list(self.pool.values()):

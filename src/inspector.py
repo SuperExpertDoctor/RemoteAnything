@@ -107,6 +107,7 @@ class RadarView(QFrame):
         self.targets = []
         box = layout(self, True, gap=14)
         controls = frame(box, "card", True, 16, 12)
+        self.controls = controls.parentWidget()
         f = w.radar.filters
         top = frame(controls)
         label(top, tr("型号"), 13, GRAY)
@@ -149,6 +150,8 @@ class RadarView(QFrame):
         self.idle = label(row, "", 14, TEAL, 650)
         self.busy = label(row, "", 14, BLUE, 600)
         self.table = t = QTableWidget(0, 6)
+        self.table_max_height = t.maximumHeight()
+        self.table_title = row.parentWidget()
         t.setHorizontalHeaderLabels(
             [
                 tr("服务器 / 端口"),
@@ -160,7 +163,8 @@ class RadarView(QFrame):
             ]
         )
         t.verticalHeader().hide()
-        t.verticalHeader().setDefaultSectionSize(44)
+        t.verticalHeader().setMinimumSectionSize(40)
+        t.verticalHeader().setSectionResizeMode(QHeaderView.Stretch)
         t.setFrameShape(QFrame.NoFrame)
         t.setShowGrid(False)
         t.setEditTriggers(QAbstractItemView.NoEditTriggers)
@@ -174,16 +178,68 @@ class RadarView(QFrame):
         header.setSectionResizeMode(2, QHeaderView.Stretch)
         t.cellDoubleClicked.connect(self.open_node)
         content.addWidget(t, 1)
-        label(
-            box,
-            tr(
-                "连续两次符合条件后写入服务器日志。对所有在线服务器应用型号和可用显存筛选。"
-            ),
-            12,
-            GRAY,
-            wrap=True,
-        )
+        self.empty = label(content, "", 14, GRAY, stretch=1)
+        self.empty.setAlignment(Qt.AlignCenter)
+        self.trends = frame(content, gap=16, stretch=1)
+        self.plots = []
+        for title, color in ((tr("GPU 利用率"), BLUE), (tr("显存占用"), TEAL)):
+            side = frame(self.trends, vertical=True, stretch=1)
+            caption = label(side, title, 13, INK, 600)
+            plot = visual.Plot(color)
+            side.addWidget(plot, 1)
+            self.plots.append((caption, plot))
+        self.trends.parentWidget().hide()
+        t.currentCellChanged.connect(self.update_trends)
         self.update_data()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.fit_rows()
+
+    def fit_rows(self):
+        # A short filtered list leaves space for existing samples, without another SSH poll.
+        count = len(self.targets)
+        trends = self.trends.parentWidget()
+        box = self.table.parentWidget().layout()
+        margins = box.contentsMargins()
+        header = self.table.horizontalHeader().sizeHint().height()
+        room = (
+            self.height() - self.controls.sizeHint().height() - self.layout().spacing()
+            - margins.top() - margins.bottom() - self.table_title.sizeHint().height()
+            - box.spacing() - header
+        )
+        show = (
+            count > 0
+            and room > 90 * count
+            and room >= 44 * count + box.spacing() + trends.minimumSizeHint().height()
+        )
+        self.table.setMaximumHeight(header + count * 60 if show else self.table_max_height)
+        if show and trends.isHidden():
+            trends.show()
+            self.update_trends()
+        elif not show:
+            trends.hide()
+
+    def update_trends(self, *_):
+        if not self.targets or self.trends.parentWidget().isHidden():
+            return
+        index = max(0, self.table.currentRow())
+        if index >= len(self.targets):
+            return
+        n, i = self.targets[index]
+        dev = n.devices.get(i)
+        if dev is None:
+            return
+        total = number(dev.row[4])
+        gap = max(5, n.server.interval * 2.6)
+        prefix = (n.server.name + "   ·   " if not self.w.filter else "") + "GPU " + i
+        for col, (caption, plot) in enumerate(self.plots, 1):
+            title = tr("GPU 利用率") if col == 1 else tr("显存占用")
+            caption.setText(prefix + "   ·   " + title)
+            top = 100 if col == 1 else (total or 1024) / 1024
+            plot.series(
+                dev.samples, col, gap, self.w.seconds, top, "%" if col == 1 else " GiB"
+            )
 
     def reset_filters(self):
         self.model.clear()
@@ -216,8 +272,8 @@ class RadarView(QFrame):
         self.update_data()
 
     def open_node(self, row, _column):
-        if row < len(self.targets):
-            self.w.activate(self.targets[row], 0)
+        if 0 <= row < len(self.targets):
+            self.w.activate(self.targets[row][0], 0)
 
     def update_data(self):
         w = self.w
@@ -259,8 +315,15 @@ class RadarView(QFrame):
             if devices
             else "—"
         )
-        self.targets = [n for n, _, _ in view]
+        current_row = self.table.currentRow()
+        selected = self.targets[current_row] if 0 <= current_row < len(self.targets) else None
+        self.targets = [(n, i) for n, i, _ in view]
         self.table.setRowCount(len(view))
+        self.table.setVisible(bool(view))
+        self.empty.setVisible(not view)
+        self.empty.setText(
+            tr("没有符合筛选条件的 GPU") if devices else tr("暂无 GPU 数据")
+        )
         for k, (n, i, d) in enumerate(view):
             row = d.row
             idle, free = w.radar.data(row)
@@ -304,6 +367,12 @@ class RadarView(QFrame):
                             )
                         )
                     )
+        if selected is not None and self.targets:
+            index = self.targets.index(selected) if selected in self.targets else 0
+            if index != self.table.currentRow():
+                self.table.setCurrentCell(index, 1)
+        self.fit_rows()
+        self.update_trends()
 
 
 def show_radar(w):
@@ -329,4 +398,4 @@ def show_radar(w):
         TEAL,
     )
     button(w.top, tr("立即采集"), w.refresh, "", "refresh")
-    w.hint.setText(tr("双击 GPU 查看服务器详情。利用率或显存未知时不记录空闲事件。"))
+    w.hint.clear()

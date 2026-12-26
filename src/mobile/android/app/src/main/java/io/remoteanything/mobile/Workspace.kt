@@ -1,6 +1,7 @@
 package io.remoteanything.mobile
 
 import android.app.AlertDialog
+import android.content.Context
 import android.graphics.Typeface
 import android.provider.OpenableColumns
 import android.view.View
@@ -27,64 +28,178 @@ fun MainActivity.task(s: Server, message: String, block: (Remote)->Unit) {
 
 private val ansi=Regex("\u001b\\[[0-?]*[ -/]*[@-~]|\u001b\\][^\u0007]{0,2048}\u0007")
 fun MainActivity.startTerminal(s: Server) {
-    task(s,"") { remote ->
-        val input=remote.terminal() ?: return@task
-        val buffer=CharArray(4096)
-        input.use {
-            while(true) {
-                val n=it.read(buffer)
-                if(n<0) break
-                val data=ansi.replace(String(buffer,0,n),"").replace("\r\n","\n").replace('\r','\n')
-                runOnUiThread {
-                    if(s.link!==remote) return@runOnUiThread
-                    s.terminal=(s.terminal+data).takeLast(65536)
-                    if(terminalOwner===s) terminalText?.let { text ->
-                        text.text=s.terminal
-                        text.post { if(terminalOwner===s) scroll.fullScroll(View.FOCUS_DOWN) }
-                    }
+    val remote = s.link ?: return
+    if(s.terminalBuffer!=null) return
+    val queue = TerminalBuffer()
+    s.terminalBuffer = queue
+    fun flush() {
+        if(s.link!==remote || s.terminalBuffer!==queue || isDestroyed) return
+        val chunk = queue.drain()
+        if(chunk.isEmpty()) return
+        s.terminal = (s.terminal+chunk).takeLast(65536)
+        if(terminalOwner===s) terminalText?.let { text ->
+            if(text.length()+chunk.length<=65536) text.append(chunk)
+            else text.text=s.terminal
+        }
+    }
+    // Blocking PTY reads must not occupy a worker that sends commands or polls.
+    kotlin.concurrent.thread(name="ssh-pty",isDaemon=true) {
+        val result = runCatching {
+            val input = remote.terminal() ?: return@runCatching
+            val buffer = CharArray(4096)
+            input.use {
+                while(true) {
+                    val n=it.read(buffer)
+                    if(n<0) break
+                    val data=ansi.replace(String(buffer,0,n),"").replace("\r\n","\n").replace('\r','\n')
+                    if(!queue.write(data) { postTerminal { flush() } }) break
                 }
             }
         }
-        runOnUiThread { if(s.link===remote) toast("终端会话结束，再次轻触终端可重新连接") }
+        runOnUiThread {
+            if(s.link!==remote || s.terminalBuffer!==queue || isDestroyed) return@runOnUiThread
+            flush()
+            s.terminalBuffer=null
+            toast(if(result.isFailure) "终端连接失败" else "终端会话结束，再次轻触终端可重新连接")
+        }
     }
 }
 
-fun MainActivity.terminal(body: LinearLayout,s: Server) = with(body) {
-    setBackgroundColor(INK)
-    row {
-        label("SSH  ·  交互终端",16,WHITE,true,1f)
-        button("清屏") { s.terminal=""; terminalText?.text="" }
+// Follow new output and IME resizes only while the user is reading the end.
+class TranscriptPane(context: Context) : ScrollView(context) {
+    private var follow=true
+    override fun onScrollChanged(x: Int,y: Int,oldX: Int,oldY: Int) {
+        super.onScrollChanged(x,y,oldX,oldY)
+        follow=!canScrollVertically(1)
     }
+    override fun onLayout(changed: Boolean,l: Int,t: Int,r: Int,b: Int) {
+        val atEnd=follow
+        super.onLayout(changed,l,t,r,b)
+        if(atEnd && childCount>0) scrollTo(0,getChildAt(0).bottom)
+    }
+}
+
+class TerminalLayout(context: Context) : LinearLayout(context) {
+    init { orientation=VERTICAL }
+    lateinit var heading: View
+    lateinit var shortcuts: View
+    lateinit var controls: View
+    override fun onMeasure(widthMeasureSpec: Int,heightMeasureSpec: Int) {
+        // Reserve room for the transcript and composer before measuring the dock.
+        val room=View.MeasureSpec.getSize(heightMeasureSpec)
+        heading.visibility=if(room<context.dp(260)) View.GONE else View.VISIBLE
+        shortcuts.visibility=if(room<context.dp(335)) View.GONE else View.VISIBLE
+        controls.visibility=if(room<context.dp(180)) View.GONE else View.VISIBLE
+        super.onMeasure(widthMeasureSpec,heightMeasureSpec)
+    }
+}
+
+fun MainActivity.terminal(body: TerminalLayout,s: Server) = with(body) {
+    val surface=0xff0e192d.toInt()
+    val bar=0xff172641.toInt()
+    val keyColor=0xff243856.toInt()
+    val mint=0xff68e2c6.toInt()
+    setBackgroundColor(surface)
     terminalOwner=s
-    terminalText=label(s.terminal,13,0xffb8f2ea.toInt()).apply {
-        minLines=14
+    val pane=scroll
+    val jump=TextView(context).apply {
+        text="↓ 最新"
+        textSize=13f
+        gravity=android.view.Gravity.CENTER
+        setTextColor(mint)
+        visibility=View.GONE
+        setPadding(dp(8),0,dp(8),0)
+        setOnClickListener { pane.scrollTo(0,pane.getChildAt(0).bottom) }
+    }
+    heading=stack(true).apply {
+        setBackgroundColor(bar)
+        setPadding(dp(12),0,dp(8),0)
+        label("SSH  /  PTY",14,WHITE,true)
+        label(s.address.user+"@"+s.address.host,12,0xffa8bedb.toInt(),false,1f).apply {
+            maxLines=1
+            ellipsize=android.text.TextUtils.TruncateAt.END
+        }
+        attach(jump,h=44)
+        button("清屏") { s.terminalBuffer?.drain(); s.terminal=""; terminalText?.text="" }.apply {
+            background=null
+            setTextColor(mint)
+        }
+    }
+    attach(heading)
+    val output=TextView(context).apply {
+        text=s.terminal
+        textSize=13f
+        setLineSpacing(0f,1.22f)
+        setTextColor(0xffd0e7f4.toInt())
+        setPadding(dp(14),dp(14),dp(14),dp(12))
         typeface=Typeface.MONOSPACE
         setTextIsSelectable(true)
     }
-    val command=field("输入命令")
-    command.typeface=Typeface.MONOSPACE
+    terminalText=output
+    pane.addView(output)
+    pane.setOnScrollChangeListener { _,_,_,_,_ ->
+        jump.visibility=if(pane.canScrollVertically(1)) View.VISIBLE else View.GONE
+    }
+    attach(pane,1f,h=0)
     fun send(data: String) = task(s,"") { it.send(data) }
+    val dock=stack().apply {
+        setBackgroundColor(bar)
+        setPadding(dp(8),dp(5),dp(8),dp(6))
+    }
+    val composer=stack(true)
+    val command=composer.field("输入命令",weight=1f).apply {
+        typeface=Typeface.MONOSPACE
+        background=rounded(surface,12).apply { setStroke(dp(1),0xff395073.toInt()) }
+        setTextColor(WHITE)
+        setHintTextColor(0xff9fb3cf.toInt())
+        minHeight=dp(46)
+        imeOptions=EditorInfo.IME_ACTION_SEND or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+    }
     fun submit() {
         send(command.text.toString()+"\r")
         command.text.clear()
     }
-    command.imeOptions=EditorInfo.IME_ACTION_SEND or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
     command.setOnEditorActionListener { _,action,_ ->
         if(action==EditorInfo.IME_ACTION_SEND) { submit(); true } else false
     }
-    strip {
-        for(cmd in listOf("pwd","ls -lh","nvidia-smi","conda env list")) button(cmd) { send(cmd+"\r") }
-    }
-    strip {
-        val keys=listOf("Esc" to "\u001b","Tab" to "\t","Ctrl+C" to "\u0003","↑" to "\u001b[A",
-            "↓" to "\u001b[B","←" to "\u001b[D","→" to "\u001b[C")
-        for((name,data) in keys) button(name) {
-            val text=command.text.toString()
-            send((if(name=="Tab") text else "")+data)
-            if(name=="Tab") command.text.clear()
+    composer.button(" 发送 ↵ ",true) { submit() }
+    fun LinearLayout.shortcut(name: String, weight: Float, accent: Boolean, action: ()->Unit) {
+        button(name,weight=weight,action=action).apply {
+            textSize=if(accent) 12f else 14f
+            setTextColor(if(accent) mint else WHITE)
+            typeface=Typeface.MONOSPACE
+            background=rounded(if(accent) bar else keyColor,9)
+            setPadding(dp(6),dp(4),dp(6),dp(4))
+            minWidth=dp(38)
+            maxLines=1
+            minHeight=dp(44)
         }
     }
-    button("发送  ↵",true) { submit() }
+    shortcuts=HorizontalScrollView(context).apply {
+        isHorizontalScrollBarEnabled=false
+        addView(stack(true).apply {
+            for(cmd in listOf("pwd","ls -lh","nvidia-smi","conda env list")) shortcut(cmd,0f,true) { send(cmd+"\r") }
+        })
+    }
+    dock.attach(shortcuts)
+    controls=HorizontalScrollView(context).apply {
+        isFillViewport=true
+        isHorizontalScrollBarEnabled=false
+        addView(stack(true).apply {
+            val keys=listOf("Esc" to "\u001b","Tab" to "\t","Ctrl+C" to "\u0003","↑" to "\u001b[A",
+                "↓" to "\u001b[B","←" to "\u001b[D","→" to "\u001b[C")
+            for((name,data) in keys) {
+                shortcut(name,if(name=="Ctrl+C") 1.65f else 1f,false) {
+                    val text=command.text.toString()
+                    send((if(name=="Tab") text else "")+data)
+                    if(name=="Tab") command.text.clear()
+                }
+            }
+        })
+    }
+    dock.attach(controls)
+    dock.attach(composer)
+    attach(dock)
 }
 
 fun MainActivity.browse(s: Server,path: String) {

@@ -144,15 +144,15 @@ class WatchPanel:
         row.addWidget(period)
         self.detail = label(card, "", 12, GRAY, wrap=True)
         self.charts = []
-        charts = frame(card, gap=12)
+        charts = frame(card, gap=12, stretch=1)
         for caption in (tr("GPU 显存占用"), tr("CPU 内存占用（RSS）")):
             side = frame(charts, "card", True, 10, 6, 1)
             head = frame(side)
             label(head, caption, 13, INK, 600, 1)
             total = label(head, "—", 13, BLUE, 600)
             plot = Plot(BLUE)
-            plot.setFixedHeight(140)
-            side.addWidget(plot)
+            plot.setMinimumHeight(140)
+            side.addWidget(plot, 1)
             self.charts.append((total, plot))
         self.legend = frame(card)
         self.keys = None
