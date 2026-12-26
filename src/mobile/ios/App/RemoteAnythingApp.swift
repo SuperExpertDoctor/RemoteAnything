@@ -36,6 +36,13 @@ struct RootView: View {
             else if workspace.selected != nil { workspace.showServers = true }
             opening = false
         }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+            for s in workspace.sessions {
+                s.metrics.reduceMemory()
+                s.console.trim()
+                if s.pane != .files && !s.files.busy && s.files.export == nil { s.files.listing = nil }
+            }
+        }
         .onOpenURL { url in
             guard url.isFileURL else { return }
             guard let session = workspace.selected, !session.remote.demo else {

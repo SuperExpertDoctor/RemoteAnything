@@ -9,6 +9,11 @@ final class ConsoleBuffer: ObservableObject {
     private var generation = UUID()
     private var pending = ""
     private var active = false
+    func trim() {
+        if output.utf8.count > 16384 {
+            output = String(decoding: output.utf8.suffix(16384), as: UTF8.self)
+        }
+    }
     func clear() {
         output = ""
         text = ""

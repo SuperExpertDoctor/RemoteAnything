@@ -44,6 +44,8 @@ struct MetricCard: View {
     @State private var plots: [PlotLine] = []
     @State private var cursor: Double?
     @State private var details = false
+    @State private var snapshot: ChartSnapshot?
+    @State private var renderFailed = false
 
     private var spec: PlotSpec {
         let lower = tag.lowercased().split(separator: "/").last
@@ -98,6 +100,9 @@ struct MetricCard: View {
                         Text("Step \(step)").foregroundStyle(.secondary).monospacedDigit()
                     }
                     Spacer()
+                    Button(action: makeSnapshot) {
+                        Image(systemName: "pencil.tip.crop.circle").font(.body).frame(width: 44, height: 44)
+                    }.accessibilityLabel("标注并导出曲线")
                     Button {
                         details = true
                     } label: {
@@ -113,6 +118,31 @@ struct MetricCard: View {
             plots = next
         }
         .sheet(isPresented: $details) { statistics }
+        .sheet(item: $snapshot) { ChartMarkup(original: $0.image) }
+        .alert("无法生成曲线图片", isPresented: $renderFailed) { Button("好", role: .cancel) {} }
+    }
+
+    private func makeSnapshot() {
+        let chart = VStack(alignment: .leading, spacing: 18) {
+            Text(tag).font(.title.bold()).lineLimit(2)
+            ForEach(plots) { plot in
+                let point = selectedPoint(plot)
+                HStack {
+                    Text(plot.key.displayRun).lineLimit(1)
+                    Spacer()
+                    if let point { Text("Step \(point.step)    \(MetricsModel.format(point.value))") }
+                }.monospacedDigit().foregroundStyle(runColor(plot.slot))
+            }
+            MetricPlot(lines: plots, cursor: .constant(cursor)).frame(height: 310)
+            Text("RemoteAnything").font(.caption).foregroundStyle(.secondary)
+        }
+        .padding(30).frame(width: 860).background(.white)
+        .environment(\.colorScheme, .light)
+        .environment(\.dynamicTypeSize, .large)
+        let renderer = ImageRenderer(content: chart)
+        renderer.scale = 1
+        if let image = renderer.uiImage { snapshot = ChartSnapshot(image: image) }
+        else { renderFailed = true }
     }
 
     private var pinMenu: some View {

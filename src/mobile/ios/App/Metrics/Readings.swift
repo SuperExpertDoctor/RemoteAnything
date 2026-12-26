@@ -395,6 +395,16 @@ struct TrainingCache {
         }
     }
 
+    mutating func reduceMemory() {
+        let limit = max(32, 16000 / max(1, lines.count))
+        for key in Array(lines.keys) {
+            if let points = lines[key], points.count > limit {
+                lines[key] = Array(points.suffix(limit))
+            }
+        }
+        revision &+= 1
+    }
+
     static func demo() -> TrainingCache {
         var result = TrainingCache()
         for (index, run) in ["GeoOPSD v2", "Baseline", "Ablation"].enumerated() {

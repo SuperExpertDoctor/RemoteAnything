@@ -348,6 +348,12 @@ final class MetricsModel: ObservableObject {
         }
     }
 
+    func reduceMemory() {
+        history = Array(history.suffix(60))
+        gpuSamples = history.reduce(0) { $0 + $1.load.count }
+        training.reduceMemory()
+    }
+
     func reset() {
         session = UUID()
         sampling = false

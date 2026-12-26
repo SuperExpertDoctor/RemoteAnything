@@ -35,7 +35,7 @@ for device in iPhone iPad; do
   xcrun simctl install "$target" "$app"
   xcrun simctl status_bar "$target" override --time 09:41 --batteryState charged --batteryLevel 100
   if [[ "$device" == iPhone ]]; then
-    capture resources -pane 0
+    capture resources -pane 0 -check-session-lifetimes
     capture training -pane 1
     capture terminal -pane 2
     capture files -pane 3

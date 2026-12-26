@@ -113,6 +113,22 @@ final class Workspace: ObservableObject {
         }
         if let raw = UserDefaults.standard.data(forKey: key),
            let list = try? JSONDecoder().decode([HostProfile].self, from: raw) { profiles = list }
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("-check-session-lifetimes") {
+            for _ in 0..<8 {
+                weak var retired: HostSession?
+                weak var retiredModel: MetricsModel?
+                autoreleasepool {
+                    demo()
+                    retired = selected
+                    retiredModel = selected?.metrics
+                    if let id = selected?.id { disconnect(id) }
+                }
+                precondition(retired == nil && retiredModel == nil && sessions.isEmpty)
+            }
+            notices.removeAll()
+        }
+        #endif
         if ProcessInfo.processInfo.arguments.contains("-demo") { demo() }
     }
 

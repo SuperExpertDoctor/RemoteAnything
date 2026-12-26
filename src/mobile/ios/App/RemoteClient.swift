@@ -43,7 +43,7 @@ private final class NativeLane: @unchecked Sendable {
         return message
     }
     func call(_ op: String, _ args: [String]) async throws -> String {
-        if op != "disconnect" { try Task.checkCancellation() }
+        if op != "disconnect" && op != "stopBoard" { try Task.checkCancellation() }
         return try await withCheckedThrowingContinuation { continuation in
             let executor = op == "disconnect" ? DispatchQueue.global(qos: .utility) : queue
             executor.async {

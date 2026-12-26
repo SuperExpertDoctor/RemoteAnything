@@ -40,9 +40,10 @@ jobs:
         run: |
           xcodebuild -version
           echo "version=$(xcodebuild -version | tail -1 | awk '{print $NF}')" >> "$GITHUB_OUTPUT"
-          command -v xcodegen || brew install xcodegen
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: '1'
+          curl -fsSL --retry 3 https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip -o "$RUNNER_TEMP/xcodegen.zip"
+          echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
+          unzip -qo "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
       - name: Exercise Swift caches and C++ downsampling
         run: |
           c++ -std=c++17 -DRA_METRICS_ONLY -c Native/RemoteBridge.cpp -o "$RUNNER_TEMP/curve.o"
