@@ -7,7 +7,7 @@ a = Analysis(
     [str(src / "app.py")],
     pathex=[str(src)],
     datas=[(str(src / file), ".") for file in ("app.ico", "arrow.svg")]
-    + [(str(src / "assets"), "assets"), (str(src / "gitgraph" / "reader.py"), "gitgraph")],
+    + [(str(src / "assets"), "assets"), (str(src / "gitgraph" / "reader.py"), "gitgraph"), (str(src / "training" / "events.py"), "training"), (str(src / "research" / "reader.py"), "research")],
     excludes=["tkinter", "PIL"],
 )
 pyz = PYZ(a.pure)

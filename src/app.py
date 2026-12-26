@@ -43,7 +43,7 @@ from dialogs import BoardEditor, PasteKeyDialog, ServerEditor
 from tasks.task_panel import task_panel, port_dialog
 from tasks.process_history import ProcessHistory
 from fleet import Connection, load_profiles, save_profiles
-from notifications import Inbox, SSHStatus, alert
+from notifications import Inbox, SSHStatus, alert, notify, Event
 from inspector import refresh_host, refresh_watch, show_radar
 from log_dialog import LogDialog
 from manager import Login, Manager
@@ -197,6 +197,12 @@ class Window(QMainWindow):
         self.radar = Radar(data / "radar.json")
         self.radar_view = None
         self.notice = Inbox(self)
+        from training.studio import Studio
+        from edit_menu import EditMenu
+
+        self.training = Studio(self)
+        self.edits = EditMenu(self)
+        QApplication.instance().installEventFilter(self.edits)
         self.log_settings = data / "log_limits.json"
         self.log_lock = QLockFile(str(folder / "session.lock"))
         self.log_error = ""
@@ -423,6 +429,9 @@ class Window(QMainWindow):
                     from files import Transfer
 
                     tool = Transfer(n.conn.transport)
+                    tool.finished_notice = lambda value: notify(
+                        self, n, Event.TRANSFER, tr("文件传输"), value
+                    )
                 section = tr(PAGES[self.page][0]) if self.page != 4 else tr("文件传输")
                 if self.page in (3, 4):
                     self.previews.attach(
@@ -579,6 +588,11 @@ class Window(QMainWindow):
         if self.closing:
             return
         self.dirty = False
+        self.training.viewing = False
+        self.training.charts = []
+        self.training.status_label = None
+        self.training.table = None
+        self.training.watch = None
         if (
             hasattr(self, "templates")
             and self.templates.node
@@ -682,12 +696,19 @@ class Window(QMainWindow):
             if any(n.active for n in nodes):
                 button(
                     self.top,
+                    tr("科研工具"),
+                    lambda: self.training.research(nodes),
+                    "",
+                    "archive",
+                )
+                button(
+                    self.top,
                     tr("端口检测"),
                     lambda: self.inspect_ports(nodes),
                     "",
                     "tasks",
                 )
-                if any(n.jobs and n.active for n in nodes):
+                if sum(len(n.jobs) for n in nodes if n.active) > 1:
                     button(self.top, tr("全部启动"), self.start_all, "", "play")
                 button(self.top, tr("添加日志目录"), self.add_task, "primary", "add")
             self.hint.setText(
@@ -763,8 +784,9 @@ class Window(QMainWindow):
             label(self.overview, tr("{0} 张 GPU").format(count), 13, GRAY)
         if not nodes:
             self.empty()
-        for n in nodes:
-            self.group(n)
+        if self.page != 1 or not self.training.show(nodes):
+            for n in nodes:
+                self.group(n)
         self.stack.addStretch()
         self.tick()
 
@@ -903,7 +925,7 @@ class Window(QMainWindow):
     def job_card(self, card, n, j):
         b = j.board
         row = frame(card, gap=8)
-        label(row, b.name, 17, INK, 650, 1, True)
+        label(row, tr("浏览器访问"), 17, INK, 650, 1, True)
         ready = j.state == "运行中" and j.worker is not None
         badge(
             row,
@@ -911,13 +933,6 @@ class Window(QMainWindow):
             1 if ready else 3 if j.error else 2 if j.worker or j in n.waiting else 0,
         )
         if ready:
-            button(
-                row,
-                tr("在本地浏览器打开"),
-                lambda: show_board(self, j),
-                "primary",
-                "open",
-            )
             button(row, tr("连接教程"), lambda: show_guide(self, j), "link", "log")
         active = j.worker or j in n.waiting
         if ready or not active:
@@ -931,22 +946,54 @@ class Window(QMainWindow):
         go = button(
             row,
             tr("停止") if active else tr("启动"),
-            lambda: self.toggle_job(n, j),
+            lambda: (
+                self.toggle_job(n, j)
+                if not j.worker
+                or self.ask(
+                    tr(
+                        "确定停止此任务的 TensorBoard 服务或端口转发？训练与日志文件将保留。"
+                    )
+                )
+                else None
+            ),
             "stop" if active else "",
             "pause" if active else "play",
             color=RED if active else TEAL,
         )
         go.setDisabled(n.state == "断开中" or j.state == "停止中")
-        menu = button(
-            row,
-            "",
-            lambda: self.board_menu(n, j, menu),
-            "icon",
-            "more",
-            tr("管理监视任务"),
-        )
         cfg = j.worker.cfg if ready else b
-        info = frame(card, "settingGroup", True, 14, 10)
+        if ready:
+            access = frame(card, "settingGroup", False, (17, 14, 16, 14), 10)
+            caption = frame(access, vertical=True, gap=3, stretch=1)
+            label(caption, tr("本地地址"), 12, GRAY, 500)
+            address = label(caption, cfg.url, 19, BLUE, 650)
+            address.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            button(
+                access,
+                "",
+                lambda: QApplication.clipboard().setText(cfg.url),
+                "icon",
+                "copy",
+                tr("复制本地地址"),
+            )
+            button(
+                access,
+                tr("在本地浏览器打开"),
+                lambda: show_board(self, j),
+                "primary",
+                "open",
+            )
+        else:
+            label(
+                card,
+                tr("启动后将在此显示本地访问链接。仅查看指标可切换到内置看板。")
+                if b.mode == "launch"
+                else tr("仅转发现有实例"),
+                13,
+                GRAY,
+                wrap=True,
+            )
+        info = frame(card, vertical=True, gap=14)
         env = frame(info, gap=8)
         label(env, tr("Conda 环境"), 13, GRAY, 550)
         badge(env, b.env if b.mode == "launch" else tr("仅转发现有实例"), 2)
@@ -981,8 +1028,6 @@ class Window(QMainWindow):
 
         if b.mode == "launch":
             field("日志目录", b.logdir)
-        if ready:
-            field("本地地址", cfg.url)
         if j.error:
             label(card, tr(j.error), 13, RED, wrap=True)
 
@@ -990,6 +1035,7 @@ class Window(QMainWindow):
         if self.closing:
             return
         self.watches.tick()
+        self.training.tick()
         for n in self.nodes:
             if 9 in n.tools:
                 n.tools[9].controls.tick()
@@ -1320,6 +1366,11 @@ class Window(QMainWindow):
         else:
             n.server.boards.append(b)
             n.jobs.append(new)
+        self.training.selected[self.filter] = new
+        if dlg.auto.isChecked():
+            from training.cache import key
+
+            self.preferences.setValue("linkView/" + key(n, new), True)
         self.save()
         if dlg.auto.isChecked():
             self.toggle_job(n, new)
@@ -1681,7 +1732,16 @@ class Window(QMainWindow):
                     )
                 n.history.sample(n.host, n.server.watches, rows, t, error)
             if ended:
-                alert(self, name + tr("  ·  进程已退出"), ended, n)
+                notify(self, n, Event.EXIT, tr("进程监视"), " · ".join(ended))
+            self.training.limits(
+                n,
+                Event.DISK,
+                [
+                    f"{mount}: {free / 2**30:.1f} GiB"
+                    for mount, free, *_ in n.host.disks
+                    if free < self.preferences.value("alerts/free", 5, type=int) * 2**30
+                ],
+            )
             refresh_host(self, n)
             changed = not n.cpu.samples or error != n.proc_error
             n.cpu.add(t, cpu)
@@ -1733,7 +1793,20 @@ class Window(QMainWindow):
                 d.add(t, row)
                 devices[idx] = d
             n.devices = devices
-            alert(self, name + tr("  ·  GPU 空闲"), self.radar.sample(n), n)
+            notify(
+                self, n, Event.GPU, tr("GPU 资源雷达"), " · ".join(self.radar.sample(n))
+            )
+            self.training.limits(
+                n,
+                Event.VRAM,
+                [
+                    f"GPU {idx}"
+                    for idx, d in devices.items()
+                    if number(d.row[4])
+                    and (number(d.row[3]) or 0) * 100 / number(d.row[4])
+                    >= self.preferences.value("alerts/vram", 98, type=int)
+                ],
+            )
             if not changed:
                 return
         self.dirty = True
@@ -1872,6 +1945,8 @@ class Window(QMainWindow):
             from native_icon import free_icons
 
             free_icons(self)
+            QApplication.instance().removeEventFilter(self.edits)
+            self.training.clear()
             self.watches.clear()
             self.previews.shutdown()
             self.clock.stop()

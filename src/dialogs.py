@@ -476,7 +476,13 @@ class BoardEditor(Editor):
             (tr("Conda 环境"), self.env),
             (tr("远端日志目录"), self.path),
         ]:
-            self.form.addRow(caption, widget)
+            if widget is self.path:
+                row = QHBoxLayout()
+                row.addWidget(widget, 1)
+                self.browse_button = button(row, tr("浏览"), self.browse, "", "folder")
+                self.form.addRow(caption, row)
+            else:
+                self.form.addRow(caption, widget)
 
         def port_row(title, field, port, last):
             row = QHBoxLayout()
@@ -498,6 +504,7 @@ class BoardEditor(Editor):
             tr("本地访问端口"), self.local, b.local, b.last_local
         )
         checks = QHBoxLayout()
+        self.scan_button = button(checks, tr("扫描并预览"), self.scan, "link", "chart")
         checks.addStretch()
         button(checks, tr("端口检测"), self.inspect, "link", "tasks")
         self.box.addLayout(checks)
@@ -506,6 +513,8 @@ class BoardEditor(Editor):
             self.env.setEnabled(self.mode.currentData() == "launch")
             self.conda.setEnabled(self.env.isEnabled())
             self.path.setEnabled(self.env.isEnabled())
+            self.browse_button.setEnabled(self.env.isEnabled())
+            self.scan_button.setEnabled(self.env.isEnabled())
             self.name.setPlaceholderText(
                 tr("自动 · ") + experiment_name(self.path.text().strip())
                 if self.env.isEnabled()
@@ -520,13 +529,41 @@ class BoardEditor(Editor):
         self.mode.currentIndexChanged.connect(update)
         self.path.textChanged.connect(update)
         update()
-        self.auto = QCheckBox(tr("保存后启动此任务"))
-        self.auto.setChecked(not current)
+        self.auto = QCheckBox(tr("保存后启动 TensorBoard 并建立端口映射"))
+        self.auto.setChecked(False)
         self.box.addWidget(self.auto)
 
         self.finish(tr("保存任务"))
 
+    def scan(self):
+        from training.scan import preview
+
+        n = next(
+            (n for n in self.owner.nodes if n.server is self.server and n.active), None
+        )
+        path = self.path.text().strip()
+        if not path:
+            self.path.setFocus()
+            return
+        if n and n.conn:
+            preview(self, n.conn.transport, path)
+
+    def browse(self):
+        from gitgraph.panel import Directory
+
+        n = next(
+            (n for n in self.owner.nodes if n.server is self.server and n.active), None
+        )
+        if not n or not n.conn:
+            return
+        dlg = Directory(self, n.conn.transport, self.path.text().strip() or ".")
+        if dlg.exec():
+            self.path.setText(dlg.chosen())
+        dlg.deleteLater()
+
     def ports_only(self):
+        self.scan_button.setEnabled(False)
+        self.browse_button.setEnabled(False)
         self.setWindowTitle(tr("修改端口"))
         for widget in (self.mode, self.name, self.conda, self.env, self.path):
             widget.setEnabled(False)

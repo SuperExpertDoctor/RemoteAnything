@@ -42,11 +42,38 @@ class GitStatus(Enum):
         return self != GitStatus.CONSENT
 
 
+class Event(Enum):
+    GPU = "GPU 空闲"
+    EXIT = "进程已退出"
+    TRANSFER = "传输完成"
+    THRESHOLD = "指标达标"
+    BEST = "最佳指标更新"
+    INVALID = "数值异常"
+    RISE = "指标突增"
+    STALL = "指标停止更新"
+    DISK = "存储空间不足"
+    VRAM = "显存占用过高"
+    OOM = "CUDA 显存不足"
+    FINISH = "训练完成"
+
+    @property
+    def success(self):
+        return self in (self.GPU, self.TRANSFER, self.THRESHOLD, self.BEST, self.FINISH)
+
+    @property
+    def category(self):
+        return (
+            self.name
+            if self in (self.GPU, self.EXIT, self.TRANSFER, self.DISK, self.VRAM)
+            else "training"
+        )
+
+
 @dataclass
 class Message:
     name: str
     account: str
-    status: SSHStatus | GitStatus
+    status: SSHStatus | GitStatus | Event
     timestamp: str
     read: bool = False
 
@@ -54,6 +81,13 @@ class Message:
     detail: str = ""
 
     def fields(self):
+        if isinstance(self.status, Event):
+            return (
+                (tr("来源"), self.repository),
+                (tr("服务器"), self.name),
+                (tr("事件"), tr(self.status.value)),
+                (self.timestamp[-8:], self.detail),
+            )
         if isinstance(self.status, GitStatus):
             return (
                 (tr("仓库"), self.repository),
@@ -128,7 +162,7 @@ class CardDelegate(QStyledItemDelegate):
             y = card.top() + 11 + i * self.step
             glyphs = (
                 self.git_glyphs
-                if isinstance(message.status, GitStatus)
+                if isinstance(message.status, (GitStatus, Event))
                 else self.glyphs
             )
             glyphs[i].paint(
@@ -285,7 +319,7 @@ class Panel(QFrame):
             f"QPushButton:disabled {{color:{tone(GRAY)};background:transparent;border-color:transparent}}"
         )
         self.sweep = button(
-            row, "", self.clear_all, "icon", "broom", tr("清空全部通知")
+            row, "", self.ask_clear, "icon", "broom", tr("清空全部通知")
         )
         self.dismiss = button(row, "", self.close, "icon", "closeNotice", tr("关闭"))
         for btn in [self.sweep, self.dismiss]:
@@ -352,6 +386,21 @@ class Panel(QFrame):
         self.listing.viewport().update()
         self.inbox.refresh()
 
+    def ask_clear(self):
+        from PySide6.QtWidgets import QMessageBox
+
+        if (
+            QMessageBox.question(
+                self,
+                tr("清空全部通知"),
+                tr("确定清空所有已读和未读通知？此操作不可撤销。会话日志将保留。"),
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No,
+            )
+            == QMessageBox.Yes
+        ):
+            self.clear_all()
+
     def clear_all(self):
         self.inbox.entries.clear()
         self.listing.clear()
@@ -366,6 +415,15 @@ class Panel(QFrame):
         super().closeEvent(event)
 
 
+def muted(w, critical=False):
+    hour = time.localtime().tm_hour
+    return (
+        w.preferences.value("notify/quiet", False, type=bool)
+        and (hour >= 22 or hour < 8)
+        and not (critical and w.preferences.value("notify/critical", True, type=bool))
+    )
+
+
 def alert(w, title, lines, node, *, status: SSHStatus | None = None):
     """Log all events. Only explicit SSH outcomes reach the inbox and tray."""
     if not lines or w.closing:
@@ -374,9 +432,11 @@ def alert(w, title, lines, node, *, status: SSHStatus | None = None):
     if len(lines) > 10:
         message += tr("\n另有 {0} 条").format(len(lines) - 10)
     w.log(tr("提醒"), title + "\n" + message, node)
-    if status is None:
+    if status is None or not w.preferences.value("notify/ssh", True, type=bool):
         return
     item = w.notice.post(node, status)
+    if muted(w, not status.success):
+        return
     if (
         w.tray
         and (not w.isVisible() or w.isMinimized())
@@ -389,10 +449,36 @@ def alert(w, title, lines, node, *, status: SSHStatus | None = None):
         )
 
 
+def notify(w, node, status, source, detail):
+    if w.closing or not detail:
+        return
+    detail = str(detail)[:320]
+    w.log(tr(status.value), source[:120] + " · " + detail, node)
+    if not w.preferences.value("notify/" + status.category, True, type=bool):
+        return
+    item = w.notice.post(node, status, source[:120], detail)
+    if muted(w, status in (Event.OOM, Event.INVALID, Event.EXIT)):
+        return
+    if (
+        w.tray
+        and (not w.isVisible() or w.isMinimized())
+        and QSystemTrayIcon.supportsMessages()
+    ):
+        w.tray.showMessage(
+            "RemoteAnything · " + tr(status.value),
+            item.text(),
+            QSystemTrayIcon.Information if status.success else QSystemTrayIcon.Warning,
+        )
+
+
 def git_alert(w, node, status, repository, detail):
     if w.closing:
         return
+    if not w.preferences.value("notify/git", True, type=bool):
+        return
     item = w.notice.post(node, status, repository, detail)
+    if muted(w):
+        return
     if (
         w.tray
         and (not w.isVisible() or w.isMinimized())

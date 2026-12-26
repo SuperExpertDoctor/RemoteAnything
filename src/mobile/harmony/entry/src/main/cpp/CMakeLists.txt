@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.16)
+project(metrics LANGUAGES CXX)
+include(vendor/include/libssh2-oh.cmake)
+add_library(metrics SHARED bridge.cpp)
+target_compile_features(metrics PRIVATE cxx_std_17)
+target_include_directories(metrics PRIVATE ../../../../../shared)
+target_link_libraries(metrics PRIVATE libace_napi.z.so libssh2-oh::ssh2)

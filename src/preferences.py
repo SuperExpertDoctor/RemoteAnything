@@ -19,7 +19,7 @@ from desktop import autorun
 from titlebar import TitleBar
 from visual import GRAY, INK, button, frame, label, layout, line
 
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 MODES = {
     "ask": "每次询问",
     "tray": "最小化到系统托盘",
@@ -405,6 +405,42 @@ class Preferences(QDialog):
         row.addStretch()
         box.addStretch()
 
+        box = page("训练可视化")
+        spin(box, "train/interval", "默认刷新间隔", 10, 3600, "秒").setMinimum(3)
+        spin(box, "train/limit", "每条曲线绘制上限", 2000, 10000, "点").setMinimum(100)
+        spin(box, "train/cache", "指标缓存容量", 500, 4096, "MiB")
+        cols = QComboBox()
+        cols.addItems([tr("自动"), "1", "2", "3", "4"])
+        cols.setCurrentIndex(prefs.value("train/columns", 0, type=int))
+        cols.currentIndexChanged.connect(
+            lambda i: self.update_value("train/columns", i)
+        )
+        setting(box, "每行图表数", cols)
+        checkbox(box, "train/slow", "省流量模式（至少 60 秒刷新一次）", False)
+        checkbox(box, "train/link", "默认打开 TensorBoard 链接", False)
+        checkbox(box, "train/disk", "在此设备缓存指标与读取位置", True)
+        button(box, tr("清空指标缓存"), lambda: w.training.clear_cache(self), "stop")
+        box.addStretch()
+        box = page("消息通知")
+        for key, name in [
+            ("ssh", "SSH 连接"),
+            ("git", "Git 监视"),
+            ("GPU", "GPU 空闲"),
+            ("EXIT", "进程已退出"),
+            ("training", "训练指标"),
+            ("TRANSFER", "传输完成"),
+            ("DISK", "存储空间不足"),
+            ("VRAM", "显存占用过高"),
+        ]:
+            checkbox(box, "notify/" + key, name, True)
+        checkbox(box, "notify/quiet", "夜间静音（22:00–08:00）", False)
+        checkbox(box, "notify/critical", "严重异常仍提醒", True)
+        box.addStretch()
+        box = page("资源告警")
+        spin(box, "alerts/free", "磁盘可用空间低于", 5, 100000, "GiB")
+        spin(box, "alerts/vram", "显存占用达到", 98, 100, "%")
+        spin(box, "alerts/samples", "连续样本数", 3, 100, "次")
+        box.addStretch()
         box = page("关于 RemoteAnything")
         label(box, "RemoteAnything  " + VERSION, 18, INK, 650)
         label(box, tr("\nSSH 远程工作区 · TensorBoard 与资源监视"), 13, GRAY, wrap=True)
@@ -458,6 +494,7 @@ class Preferences(QDialog):
             self.selector.setCurrentIndex(self.selector.findData("zh"))
             self.accept()
             w.change_corner("br")
+            w.training.clear()
             w.preferences.clear()
             w.preferences.sync()
             if w.preferences.status() != w.preferences.Status.NoError:

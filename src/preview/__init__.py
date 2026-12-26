@@ -108,12 +108,21 @@ class Previews(QObject):
             popup.setAttribute(Qt.WA_DeleteOnClose)
             name = posixpath.join(pane.path, item.text(0)) if item else pane.path
             if not item or item.data(0, Qt.UserRole):
-                popup.addAction(tr("使用 Git Graph 打开"), lambda: self.w.open_git(n, name))
+                popup.addAction(
+                    tr("使用 Git Graph 打开"), lambda: self.w.open_git(n, name)
+                )
             else:
+                from training.studio import open_research
+
+                popup.addAction(
+                    tr("科研文件预览"), lambda: open_research(self.w, n, path=name)
+                )
                 for title, choose in [(tr("打开"), False), (tr("打开方式…"), True)]:
                     popup.addAction(
                         title,
-                        lambda checked=False, choice=choose: self.fetch(n, name, choice),
+                        lambda checked=False, choice=choose: self.fetch(
+                            n, name, choice
+                        ),
                     )
             popup.popup(pane.tree.viewport().mapToGlobal(point))
 

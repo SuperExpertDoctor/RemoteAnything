@@ -615,6 +615,8 @@ class Transfer(QFrame):
                     self.status.setText(tr("传输已停止，已完成的文件会保留"))
                 else:
                     (self.remote if self.upload else self.local).refresh()
+                    if hasattr(self, "finished_notice"):
+                        self.finished_notice(value)
                 self.controls()
 
     def stop(self):

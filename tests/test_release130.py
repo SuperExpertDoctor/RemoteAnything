@@ -211,8 +211,18 @@ class Features(unittest.TestCase):
         self.assertEqual(w.notice.unread, 1)
         self.assertTrue(w.notice.panel.all.isEnabled())
         self.assertEqual(w.notice.panel.listing.count(), 3)
+        from PySide6.QtWidgets import QMessageBox
+
         panel = w.notice.panel
-        panel.sweep.click()
+        with patch(
+            "PySide6.QtWidgets.QMessageBox.question", return_value=QMessageBox.No
+        ):
+            panel.sweep.click()
+        self.assertGreater(len(w.notice.entries), 0)
+        with patch(
+            "PySide6.QtWidgets.QMessageBox.question", return_value=QMessageBox.Yes
+        ):
+            panel.sweep.click()
         self.assertEqual(w.notice.unread, 0)
         self.assertEqual(len(w.notice.entries), 0)
         self.assertTrue(panel.empty.isVisible())
