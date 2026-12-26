@@ -71,7 +71,7 @@ struct TerminalView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     Text(log.output).font(.system(.footnote, design: .monospaced))
-                        .lineSpacing(3).textSelection(.enabled)
+                        .lineSpacing(3).foregroundStyle(Color(red: 0.80, green: 0.94, blue: 0.93)).textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 12).padding(.top, 6)
                     Color.clear.frame(height:1).id("end")
@@ -116,6 +116,10 @@ struct TerminalView: View {
         .background(dark).foregroundStyle(.white)
         .environment(\.colorScheme,.dark)
         .navigationTitle("终端").navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(dark, for: .navigationBar, .tabBar)
+        .toolbarBackground(.visible, for: .navigationBar, .tabBar)
+        .toolbarColorScheme(.dark, for: .navigationBar, .tabBar)
+        .tint(.mint)
         .toolbar {
             ToolbarItem(placement:.topBarTrailing) {
                 Button("清屏") { log.clear() }

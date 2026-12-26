@@ -1,5 +1,14 @@
 import SwiftUI
 
+extension Color {
+    // Keep small legends legible on white cards and separate them from blue.
+    static let metricGreen = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 0.25, green: 0.87, blue: 0.70, alpha: 1)
+            : UIColor(red: 0.00, green: 0.43, blue: 0.34, alpha: 1)
+    })
+}
+
 extension View {
     func metricsCard() -> some View {
         padding(15)
@@ -90,7 +99,7 @@ struct ResourceView: View {
                     }
                     adaptivePair {
                         reading("CPU", icon: "cpu", value: percent(latest.cpu),
-                                points: recent.map(\.cpu), color: .teal, range: 0...100)
+                                points: recent.map(\.cpu), color: .metricGreen, range: 0...100)
                         reading("内存", icon: "memorychip",
                                 value: "\(decimal(latest.memory)) / \(decimal(machine.memory[1] / 1_048_576)) GiB",
                                 points: recent.map(\.memory), color: .purple)
@@ -102,7 +111,7 @@ struct ResourceView: View {
                             Text("采样 \(model.delayMS) ms").font(.caption).foregroundStyle(.secondary)
                         }
                         adaptivePair {
-                            networkRate("接收", icon: "arrow.down", speed: latest.rx, points: recent.map(\.rx), color: .teal)
+                            networkRate("接收", icon: "arrow.down", speed: latest.rx, points: recent.map(\.rx), color: .metricGreen)
                             networkRate("发送", icon: "arrow.up", speed: latest.tx, points: recent.map(\.tx), color: .blue)
                         }
                     }.metricsCard()
@@ -157,7 +166,7 @@ struct ResourceView: View {
                     showIdle = true
                 } label: {
                     Label("空闲 \(available) 张", systemImage: "slider.horizontal.3")
-                        .font(.subheadline.weight(.medium)).foregroundStyle(.teal)
+                        .font(.subheadline.weight(.medium)).foregroundStyle(Color.metricGreen)
                         .frame(minHeight: 44)
                 }.accessibilityIdentifier("metrics.gpu.threshold")
             }
@@ -219,16 +228,16 @@ struct ResourceView: View {
 
     private func gpuButton(_ item: GPUReading, selected: Bool) -> some View {
         let idle = model.isIdle(item)
-        let tint: Color = idle ? .teal : .secondary
+        let tint: Color = idle ? .metricGreen : .secondary
         return Button {
             model.chosenGPU = item.id
         } label: {
             VStack(spacing: 3) {
                 Text(item.id).font(.subheadline.bold())
-                Circle().fill(idle ? (selected ? Color.white : Color.teal) : Color.clear)
+                Circle().fill(idle ? (selected ? Color.white : Color.metricGreen) : Color.clear)
                     .frame(width: 4, height: 4)
             }
-            .foregroundStyle(selected ? Color.white : idle ? Color.teal : Color.primary)
+            .foregroundStyle(selected ? Color.white : idle ? Color.metricGreen : Color.primary)
             .frame(minWidth: 44, maxWidth: 88, minHeight: 44)
             .background(selected ? Color.blue : tint.opacity(0.11), in: RoundedRectangle(cornerRadius: 12))
         }

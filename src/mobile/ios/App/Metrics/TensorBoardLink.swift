@@ -17,7 +17,7 @@ struct TensorBoardLink: View {
                 if model.boardBusy {
                     ProgressView()
                 } else if model.endpoint != nil {
-                    Text(remote.demo ? "演示" : "转发中").font(.caption).foregroundStyle(.teal)
+                    Text(remote.demo ? "演示" : "转发中").font(.caption).foregroundStyle(Color.metricGreen)
                 }
             }
             if let endpoint = model.endpoint, let url = endpoint.url {

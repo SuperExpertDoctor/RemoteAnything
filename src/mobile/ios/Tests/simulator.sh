@@ -9,6 +9,10 @@ case "$device" in
 esac
 out="$PWD/.sim-results"
 mkdir -p "$out"
+screencheck="$out/check-screen"
+if [[ ! -x "$screencheck" ]]; then
+  xcrun swiftc Tests/ScreenCheck.swift -o "$screencheck"
+fi
 app="$PWD/build/Build/Products/Debug-iphonesimulator/RemoteAnything.app"
 bundle=io.remoteanything.mobile.ios
 test -f "$app/probe.py"
@@ -24,7 +28,7 @@ for r,devices in json.load(sys.stdin)["devices"].items():
         if not d["name"].startswith(sys.argv[1]): continue
         # Prefer the stable iOS 18 runtime on Intel, where the latest runtime
         # can take many minutes to boot. Still exercise a newer runtime if needed.
-        choices.append(("iOS-18-" in r, r, "Pro" in d["name"], d["name"],d["udid"]))
+        choices.append(("iOS-18-" in r, r, "Pro" in d["name"], "13-inch" in d["name"],d["name"],d["udid"]))
 print(max(choices)[-1])' "$1"
 }
 capture() {
@@ -32,8 +36,17 @@ capture() {
   shift
   local pid
   pid=$(xcrun simctl launch --terminate-running-process "$target" "$bundle" -demo -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN "$@" | awk '{print $NF}')
-  if [[ "$name" == resources || "$name" == tablet ]]; then sleep 12; else sleep 6; fi
-  xcrun simctl io "$target" screenshot "$out/$device/$name.png"
+  local shot="$out/$device/$name.png" retry=0
+  sleep 11
+  while true; do
+    xcrun simctl io "$target" screenshot "$shot"
+    if "$screencheck" "$shot"; then break; fi
+    if ! kill -0 "$pid" || (( ++retry >= 10 )); then
+      echo "::error::No visible demo content in $name"
+      exit 1
+    fi
+    sleep 4
+  done
   printf '%-15s ' "$name" >> "$out/$device/$device-rss.txt"
   ps -o pid=,rss=,comm= -p "$pid" >> "$out/$device/$device-rss.txt" || {
     echo "::error::Simulator process exited unexpectedly ($name)"

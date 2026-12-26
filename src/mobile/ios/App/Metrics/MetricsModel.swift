@@ -397,16 +397,18 @@ final class MetricsModel: ObservableObject {
         notifyIdle = false
         for i in 0...60 {
             let t = Double(i)
-            rx += (8.5 + sin(t * 1.19) * 3) * 1_048_576
-            tx += (1.2 + cos(t * 1.57) * 0.4) * 1_048_576
-            ticks += 530 + sin(t * 1.42) * 110
+            let burst = exp(-pow((t - 38) / 6, 2.0))
+            let traffic = 6.9 + 2.7 * sin(t * 0.21) + sin(t * 0.8) + 3.8 * burst
+            rx += max(0, traffic) * 1_048_576
+            tx += (1.2 + 0.36 * cos(t * 0.41) + 0.13 * sin(t * 1.32) + 0.45 * burst) * 1_048_576
+            ticks += 530 + sin(t * 0.23) * 122 + cos(t * 1.31) * 32 - 84 * burst
             let devices = loads.indices.map { j -> GPUReading in
-                let delta = loads[j] < 5 || i == 60 ? 0 : Int(12 * sin(t * 1.46 + Double(j)))
+                let delta = loads[j] < 5 || i == 60 ? 0 : Int(7 * sin(t * 0.4 + Double(j)) - 15 * burst + 4 * cos(t * 1.4))
                 return GPUReading(id: "\(j)", name: "NVIDIA RTX 4090", load: min(100, loads[j] + delta),
                                   used: sizes[j], total: 24_576, temperature: loads[j] < 5 ? 34 : 68)
             }
             let reading = ProbeReading(gpu: devices, disks: disks,
-                                       memory: [(178 + 2 * sin(t * 1.67)) * 1_048_576, 256.0 * 1_048_576],
+                                       memory: [(176 + 0.06 * t + 1.2 * sin(t * 0.17) + 0.3 * sin(t * 0.9)) * 1_048_576, 256.0 * 1_048_576],
                                        cores: 64, counters: [t, t * 1000, ticks, rx, tx])
             append(reading, date: end.addingTimeInterval(t - 60))
         }

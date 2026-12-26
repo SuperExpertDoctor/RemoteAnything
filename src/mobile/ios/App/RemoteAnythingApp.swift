@@ -124,7 +124,9 @@ struct ServerView: View {
                 if session.stale {
                     Text("上次采样失败，正在重试").font(.caption).foregroundStyle(.orange).padding(5)
                 } else if session.remote.demo {
-                    Text("演示数据 · 未连接服务器").font(.caption).foregroundStyle(.secondary).padding(4)
+                    Text("演示数据 · 未连接服务器").font(.caption)
+                        .foregroundStyle(item == .terminal ? Color.white.opacity(0.78) : Color.secondary)
+                        .padding(4)
                 }
             }
         }

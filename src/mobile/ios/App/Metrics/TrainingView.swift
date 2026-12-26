@@ -7,7 +7,7 @@ private enum TrainingPanel: String, Identifiable {
 }
 
 func runColor(_ slot: Int) -> Color {
-    [Color.blue, Color.teal, Color.purple, Color.orange, Color.pink][slot % 5]
+    [Color.blue, Color.metricGreen, Color.purple, Color.orange, Color.pink][slot % 5]
 }
 
 private struct TagSection: Identifiable {
@@ -121,7 +121,7 @@ struct TrainingView: View {
                     } else {
                         Text(model.readError == nil ? model.training.status : "同步失败")
                             .font(.caption.weight(.medium))
-                            .foregroundStyle(model.readError == nil ? Color.teal : Color.orange)
+                            .foregroundStyle(model.readError == nil ? Color.metricGreen : Color.orange)
                             .multilineTextAlignment(.trailing)
                     }
                 }
@@ -157,7 +157,7 @@ struct TrainingView: View {
                 groupHeader(section)
                 if !folded.contains(section.id) {
                     let count = limits[section.id] ?? 4
-                    let columns: [GridItem] = width == .regular && !textSize.isAccessibilitySize
+                    let columns: [GridItem] = section.tags.count > 1 && width == .regular && !textSize.isAccessibilitySize
                         ? [GridItem(.adaptive(minimum: 340), spacing: 12)]
                         : [GridItem(.flexible())]
                     LazyVGrid(columns: columns, spacing: 12) {

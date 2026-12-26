@@ -27,7 +27,7 @@ concurrency:
 jobs:
   build:
     runs-on: ${{ inputs.runner || 'macos-15-intel' }}
-    timeout-minutes: 38
+    timeout-minutes: 46
     defaults:
       run:
         working-directory: src/mobile/ios
@@ -73,7 +73,7 @@ jobs:
             -destination 'generic/platform=iOS Simulator' -configuration Debug -derivedDataPath build \
             ARCHS="$(uname -m)" ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO build | tee build-output.log
       - name: Launch iPhone demo and verify session release
-        timeout-minutes: 11
+        timeout-minutes: 15
         run: bash Tests/simulator.sh iPhone
       - uses: actions/upload-artifact@v4
         if: always()
@@ -87,7 +87,7 @@ jobs:
           if-no-files-found: warn
       - name: Launch iPad demo
         if: "!cancelled() && steps.compile.outcome == 'success'"
-        timeout-minutes: 11
+        timeout-minutes: 15
         run: bash Tests/simulator.sh iPad
       - uses: actions/upload-artifact@v4
         if: always()
