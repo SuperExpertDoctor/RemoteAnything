@@ -32,7 +32,7 @@
 | **Linux x86_64** | [便携版 tar.gz][linux-tar] · [DEB][linux-deb] · [AppImage][linux-appimage] · [单文件程序][linux-bin] |
 | **Android 9+** | [调试版 APK][android-apk] · [校验值][android-sha] · [安装说明](https://superexpertdoctor.github.io/RemoteAnything.github.io/mobile.html#install) |
 | **iPhone / iPad** | [ARM64 未签名 IPA][ios-ipa] · [通用模拟器 ZIP][ios-sim] · [Xcode 签名说明](src/mobile/ios/README.md) · iOS 17 / iPadOS 17 起 |
-| **HarmonyOS** | [可签名工程和双包][harmony-project] · [未签名 APP][harmony-app] · [未签名 HAP][harmony-hap] · [ARM64 / API 18 构建说明](src/mobile/README.md#构建-harmonyos) |
+| **HarmonyOS** | [可签名工程和双包][harmony-project] · [未签名 APP（ZIP）][harmony-app] · [未签名 HAP][harmony-hap] · [ARM64 / API 18 构建说明](src/mobile/README.md#构建-harmonyos) |
 
 IPA、APP 和 HAP 需要先配置对应平台的签名。Android 提供调试签名包。[移动端校验值][mobile-check]
 
@@ -530,7 +530,7 @@ python src/build.py --installers
 [linux-bin]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-linux-x86_64
 [ios-ipa]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-iOS-arm64-unsigned.ipa
 [ios-sim]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-iOS-Simulator-universal.zip
-[harmony-app]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-HarmonyOS-arm64-unsigned.app
+[harmony-app]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-HarmonyOS-arm64-unsigned-APP.zip
 [harmony-project]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/Harmony-RemoteAything.zip
 [harmony-hap]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-HarmonyOS-arm64-unsigned.hap
 [mobile-check]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/SHA256SUMS-mobile.txt
