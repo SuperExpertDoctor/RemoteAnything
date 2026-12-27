@@ -42,6 +42,8 @@ targets:
       path: Generated/Info.plist
       properties:
         CFBundleDisplayName: RemoteAnything
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight, UIInterfaceOrientationPortraitUpsideDown]
         NSFaceIDUsageDescription: 解锁保存在本机钥匙串中的 SSH 凭据。
@@ -72,6 +74,8 @@ targets:
       path: Generated/Widget.plist
       properties:
         CFBundleDisplayName: RemoteAnything
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
 schemes:

@@ -80,7 +80,19 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/ios" "$RUNNER_TEMP/device/Payload"
+          # Check the built bundles. XcodeGen can otherwise emit its default 1.0/1.
+          version=$(ruby -ryaml -e 'puts YAML.safe_load(File.read("project.yml")).dig("settings", "base", "MARKETING_VERSION")')
+          buildNumber=$(ruby -ryaml -e 'puts YAML.safe_load(File.read("project.yml")).dig("settings", "base", "CURRENT_PROJECT_VERSION")')
+          verify_version() {
+            local plist
+            for plist in "$1/Info.plist" "$1/PlugIns/Monitor.appex/Info.plist"; do
+              echo "Verifying $plist ($version, build $buildNumber)"
+              test "$(plutil -extract CFBundleShortVersionString raw "$plist")" = "$version"
+              test "$(plutil -extract CFBundleVersion raw "$plist")" = "$buildNumber"
+            done
+          }
           sim=build/Build/Products/Debug-iphonesimulator/RemoteAnything.app
+          verify_version "$sim"
           simArch=arm64
           if [[ $(uname -m) == x86_64 ]]; then simArch=universal; fi
           for binary in RemoteAnything PlugIns/Monitor.appex/Monitor; do
@@ -92,6 +104,7 @@ jobs:
             -destination 'generic/platform=iOS' -configuration Release -derivedDataPath build \
             ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO build
           device=build/Build/Products/Release-iphoneos/RemoteAnything.app
+          verify_version "$device"
           test -f "$device/probe.py"
           test -f "$device/events.py"
           test -d "$device/PlugIns/Monitor.appex"
