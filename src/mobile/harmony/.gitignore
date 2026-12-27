@@ -1,3 +1,7 @@
 /entry/src/main/cpp/vendor/
 /entry/src/main/resources/rawfile/
 **/oh-package-lock.json5
+/build/
+**/oh_modules/
+**/.hvigor/
+/entry/build/

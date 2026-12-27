@@ -25,7 +25,8 @@ from visual import (
     frame,
     label,
     layout,
-    line,
+    icon,
+    tone,
 )
 from curves import segment
 
@@ -39,7 +40,8 @@ def change(w, n):
     if n.conn:
         n.conn.rules = tuple(n.server.watches)
         n.conn.refresh.set()
-    w.save()
+    w.store_profiles()
+    w.render()
 
 
 def add_rule(w, n, mode, pattern):
@@ -82,17 +84,40 @@ class WatchPanel:
         self.w = w
         self.h = n.history
         self.rules = n.server.watches
-        line(card)
         row = frame(card)
-        label(row, tr("进程存活监视"), 15, INK, 650, 1)
-        label(row, tr("当前用户  ·  连续两次确认退出后记录日志"), 12, GRAY)
+        label(row, tr("进程存活监视"), 16, INK, 650)
+        count = label(row, str(len(self.rules)))
+        count.setStyleSheet(
+            "color:"
+            + tone(TEAL)
+            + ";background:rgba(0,168,148,0.11);padding:3px 9px;border-radius:6px;font-weight:600;"
+        )
+        row.addStretch()
+        titlebar = row
+        label(row, tr("当前用户  ·  连续两次未检出后提醒"), 12, GRAY)
         row = frame(card)
-        mode = QComboBox()
+        self.mode = mode = QComboBox()
+        mode.setAccessibleName(tr("监视方式"))
         for key, title in MODES.items():
             mode.addItem(tr(title), key)
         row.addWidget(mode)
-        value = QLineEdit()
-        value.setPlaceholderText(tr("进程名、脚本名、PID 或远端工作目录"))
+        self.value = value = QLineEdit()
+        value.setClearButtonEnabled(True)
+        value.setMaxLength(256)
+        value.setAccessibleName(tr("监视内容"))
+
+        def prompt():
+            sample = {
+                "name": "python",
+                "pid": "248393",
+                "script": "train.py",
+                "cwd": "~/projects/experiment",
+            }
+            hint = tr(MODES[mode.currentData()])
+            value.setPlaceholderText(hint + "   ·   " + sample[mode.currentData()])
+
+        prompt()
+        mode.currentIndexChanged.connect(prompt)
         row.addWidget(value, 1)
         add = button(
             row,
@@ -101,20 +126,26 @@ class WatchPanel:
             "primary",
             "add",
         )
+        add.setEnabled(False)
+        value.textChanged.connect(lambda text: add.setEnabled(bool(text.strip())))
         value.returnPressed.connect(add.click)
         self.table = QTreeWidget()
         self.table.setHeaderLabels(
             [tr("监视方式"), tr("监视内容"), tr("匹配数量"), tr("运行状态"), tr("操作")]
         )
         self.table.setRootIsDecorated(False)
+        self.table.setUniformRowHeights(True)
+        self.table.setStyleSheet(
+            "QTreeWidget{border:none;}QTreeWidget::item{height:35px;padding:0 6px;} QHeaderView::section{border:none;background:rgba(128,152,199,0.10);color:"
+            + tone(GRAY)
+            + ";padding:7px 6px;}"
+        )
         self.table.header().setStretchLastSection(False)
         self.table.header().setSectionResizeMode(1, QHeaderView.Stretch)
         for col, width in [(0, 92), (2, 80), (3, 124), (4, 78)]:
             self.table.setColumnWidth(col, width)
         card.addWidget(self.table)
-        self.combo = QComboBox()
-        self.combo.setMinimumWidth(90)
-        self.combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.table.setAccessibleName(tr("监视对象"))
         for i, (key, pattern) in enumerate(self.rules):
             item = QTreeWidgetItem(
                 self.table, [tr(MODES.get(key, key)), pattern, "0", tr("等待匹配"), ""]
@@ -123,14 +154,8 @@ class WatchPanel:
             cell = QWidget()
             button(layout(cell), tr("移除"), lambda i=i: self.remove(i), "link")
             self.table.setItemWidget(item, 4, cell)
-            self.combo.addItem(f"{tr(MODES.get(key, key))}  ·  {pattern}")
         self.table.setVisible(bool(self.rules))
         self.table.setFixedHeight(34 + min(len(self.rules), 4) * 35)
-        row = frame(card)
-        label(row, tr("监视对象"), 13, GRAY)
-        row.addWidget(self.combo, 1)
-        self.combo.setPlaceholderText(tr("尚未添加任务"))
-        self.combo.setEnabled(bool(self.rules))
         period = QComboBox()
         for t, text in [
             (60, tr("1 分钟")),
@@ -141,32 +166,42 @@ class WatchPanel:
             period.addItem(text, t)
         period.setCurrentIndex(period.findData(self.h.seconds))
         period.currentIndexChanged.connect(lambda _: self.period(period.currentData()))
-        row.addWidget(period)
+        period.setVisible(bool(self.rules))
+        period.setAccessibleName(tr("时间范围"))
+        titlebar.addWidget(period)
         self.detail = label(card, "", 12, GRAY, wrap=True)
         self.charts = []
         charts = frame(card, gap=12, stretch=1)
         for caption in (tr("GPU 显存占用"), tr("CPU 内存占用（RSS）")):
             side = frame(charts, "card", True, 10, 6, 1)
             head = frame(side)
-            label(head, caption, 13, INK, 600, 1)
-            total = label(head, "—", 13, BLUE, 600)
-            plot = Plot(BLUE)
+            color = BLUE if not self.charts else VIOLET
+            label(head, "").setPixmap(
+                icon("gpu" if not self.charts else "server", color).pixmap(17, 17)
+            )
+            label(head, caption, 14, INK, 600, 1)
+            total = label(head, "—", 14, color, 600)
+            plot = Plot(color)
             plot.setMinimumHeight(140)
             side.addWidget(plot, 1)
             self.charts.append((total, plot))
         self.legend = frame(card)
+        self.legend.parentWidget().hide()
         self.keys = None
-        self.combo.currentIndexChanged.connect(self.select)
-        self.table.itemClicked.connect(
-            lambda item, _: self.combo.setCurrentIndex(
-                self.table.indexOfTopLevelItem(item)
+        self.h.selected = max(0, min(self.h.selected, len(self.rules) - 1))
+        if self.rules:
+            self.table.setCurrentItem(self.table.topLevelItem(self.h.selected))
+        self.table.currentItemChanged.connect(
+            lambda item, _: (
+                self.select(self.table.indexOfTopLevelItem(item)) if item else None
             )
         )
-        self.combo.setCurrentIndex(min(self.h.selected, len(self.rules) - 1))
         self.refresh()
 
     def remove(self, i):
         if self.w.ask(tr("移除此条监视规则和曲线？运行中的进程会保留。")):
+            if i < self.h.selected:
+                self.h.selected -= 1
             self.rules.pop(i)
             change(self.w, self.n)
 
@@ -175,7 +210,7 @@ class WatchPanel:
         self.refresh()
 
     def select(self, index):
-        if index >= 0:
+        if index >= 0 and index != self.h.selected:
             self.h.selected = index
             self.refresh()
 
@@ -223,7 +258,7 @@ class WatchPanel:
             scroll = QScrollArea()
             scroll.setWidgetResizable(True)
             scroll.setFixedHeight(38)
-            scroll.setVisible(bool(keys))
+            self.legend.parentWidget().setVisible(len(keys) > 1)
             body = QWidget()
             row = layout(body, gap=14)
             for i, key in enumerate(keys):
@@ -235,6 +270,8 @@ class WatchPanel:
             row.addStretch()
             scroll.setWidget(body)
             self.legend.addWidget(scroll)
+        if len(keys) == 1:
+            h.hidden.discard(keys[0])
         for col, (display, plot) in enumerate(self.charts, 1):
             plot.end = h.time or time.time()
             plot.start = plot.end - h.seconds
@@ -257,7 +294,11 @@ class WatchPanel:
                     stride = max(1, len(g) // 300)
                     values = g[:-1:stride] + [g[-1]]
                     plot.traces.append(
-                        (f"PID {k[1]}  ", COLORS[i % len(COLORS)], values)
+                        (
+                            f"PID {k[1]}  ",
+                            plot.color if len(keys) == 1 else COLORS[i % len(COLORS)],
+                            values,
+                        )
                     )
             unit = 1024 if high >= 1024 else 1
             plot.unit = " GiB" if unit > 1 else " MiB"
@@ -269,5 +310,12 @@ class WatchPanel:
                 ]
             display.setText(
                 f"{sum(current) / unit:.2f}" + plot.unit if current else "—"
+            )
+            plot.empty_text = (
+                tr("尚未添加监视")
+                if not self.rules
+                else tr("等待进程采样")
+                if not keys
+                else tr("暂无监视数据")
             )
             plot.update()

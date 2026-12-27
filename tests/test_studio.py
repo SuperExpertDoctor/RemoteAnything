@@ -20,7 +20,6 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QLineEdit,
     QMenu,
-    QScrollArea,
     QTreeWidget,
 )
 
@@ -90,13 +89,17 @@ class StudioTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QApplication.instance() or application()
 
+    def make_ready(self, job):
+        job.worker = Mock(cfg=self.n.server.config(job.board), pid=1742, managed=None)
+        job.worker.stop.is_set.return_value = False
+        job.state = "运行中"
+
     def setUp(self):
         self.tmp = TemporaryDirectory()
         root = self.root = Path(self.tmp.name)
         self.w = w = Window(root, root)
         self.s = w.training
         w.preferences.setValue("train/disk", False)
-        w.preferences.setValue("train/link", False)
         self.n = n = Node(
             Server(
                 "Demo",
@@ -116,7 +119,9 @@ class StudioTests(unittest.TestCase):
         }
         w.resize(1360, 918)
         w.show()
+        self.make_ready(n.jobs[0])
         w.activate(n, 1)
+        self.s.select(n, n.jobs[0])
         self.app.processEvents()
 
     def tearDown(self):
@@ -132,6 +137,7 @@ class StudioTests(unittest.TestCase):
         s, w, n = self.s, self.w, self.n
         other = Job(Board("Other", 0, 0, logdir="/other"))
         n.jobs.append(other)
+        self.make_ready(other)
         n.server.boards.append(other.board)
         second = s.get(n, other)
         second.points = {
@@ -157,8 +163,10 @@ class StudioTests(unittest.TestCase):
         lines = s.series(self.src, "train/loss")
         self.assertEqual(len(lines), 3)
         self.assertEqual(len(set(c for _, c, _ in lines)), 3)
-        self.assertTrue(all(j.worker is None for j in n.jobs))
+        self.assertTrue(all(j.worker is not None for j in n.jobs))
         s.switch(True)
+        other.worker = None
+        other.state = "已停止"
         info = dict(pid=25, birth="88", name="ra-tb-test", port=6010)
         n.conn = Mock()
         n.conn.stop.is_set.return_value = False
@@ -168,6 +176,156 @@ class StudioTests(unittest.TestCase):
         n.conn = None
         self.assertEqual(other.state, "已停止")
         w.render(False)
+
+    def test_tabs_ready_and_server_scope(self):
+        from app import Job
+        from PySide6.QtWidgets import QPushButton
+
+        w, s, n = self.w, self.s, self.n
+        m = s.manager
+        s.switch(True)
+        first = n.jobs[0]
+        first.worker = None
+        first.state = "启动中"
+        w.render()
+        self.settle_board()
+
+        def visible():
+            return {
+                b.text(): b
+                for b in w.findChildren(QPushButton)
+                if b.isVisible() and b.text()
+            }
+
+        actions = ("打开内置看板", "打开 TensorBoard")
+        self.assertTrue(all(not visible()[text].isEnabled() for text in actions))
+        self.make_ready(first)
+        other = Job(Board("Other", 0, 0, logdir="/other"))
+        n.jobs.append(other)
+        self.make_ready(other)
+        s.get(n, other).points = self.src.points
+        w.render()
+        self.settle_board()
+        self.assertTrue(all(visible()[text].isEnabled() for text in actions))
+        self.assertNotIn("全部服务器", visible())
+        visible()[actions[0]].click()
+        self.settle_board()
+        first_token = m.book.current
+        self.assertNotIn("添加日志目录", visible())
+        self.assertEqual(m.book.entries, [first_token])
+        s.filters.search.setText("loss")
+        s.primary(n, other)
+        self.settle_board()
+        second_token = m.book.current
+        self.assertNotEqual(second_token, first_token)
+        s.primary(n, first)
+        self.settle_board()
+        self.assertEqual(m.book.current, first_token)
+        self.assertEqual(m.book.entries, [first_token, second_token])
+        self.assertEqual(s.filters.search.text(), "loss")
+        server = Node(
+            Server(
+                "B",
+                "192.0.2.88",
+                "train",
+                boards=[Board("Run", 0, 0, logdir="/work/run")],
+            )
+        )
+        w.nodes.append(server)
+        w.activate(server, 1)
+        self.assertFalse(m.book.entries)
+        self.assertEqual(m.jobs, [(server, server.jobs[0])])
+        w.activate(n, 1)
+        self.assertEqual(m.book.current, first_token)
+        m.close_tab(first_token)
+        m.close_tab(second_token)
+        self.assertFalse(m.book.entries)
+        self.assertIsNone(m.book.current)
+        for j in n.jobs:
+            j.worker.stop.set.assert_not_called()
+        s.select(n, other)
+        other.state = "已停止"
+        other.worker = None
+        w.render()
+        self.settle_board()
+        self.assertIsNone(m.book.current)
+        self.assertIn("最近使用", visible())
+
+    def test_no_combined_instances_even_without_any_active_connection(self):
+        other = Node(
+            Server(
+                "B", "192.0.2.88", "train", boards=[Board("B", 0, 0, logdir="/work/B")]
+            )
+        )
+        self.w.nodes.append(other)
+        self.w.activate("fleet", 0)
+        self.w.view(1)
+        self.assertIs(self.w.filter, self.n)
+        self.assertEqual(self.s.manager.jobs, [(self.n, self.n.jobs[0])])
+        self.n.state = "已停止"
+        self.w.activate("fleet", 1)
+        self.assertIs(self.w.screens.currentWidget(), self.w.manager)
+
+    def test_browser_preference_and_url_isolation(self):
+        from board_view import show_board
+        from training.browser import local_url
+        from PySide6.QtCore import QUrl
+
+        w, j = self.w, self.n.jobs[0]
+        with (
+            patch("board_view.QDesktopServices.openUrl", return_value=True) as system,
+            patch("board_view.browser_executable", return_value="browser") as browser,
+            patch(
+                "board_view.QProcess.startDetached", return_value=(True, 345)
+            ) as launch,
+        ):
+            for name in ("chrome", "edge"):
+                w.preferences.setValue("train/browser", name)
+                show_board(w, j)
+                browser.assert_called_with(name)
+                launch.assert_called_with("browser", [j.worker.cfg.url])
+            browser.return_value = None
+            with patch.object(w, "ask", return_value=False) as ask:
+                show_board(w, j)
+                ask.assert_called_once()
+                system.assert_not_called()
+                ask.return_value = True
+                show_board(w, j)
+                system.assert_called_once_with(QUrl(j.worker.cfg.url))
+            with patch.object(w.training.manager, "open_web") as show:
+                w.preferences.setValue("train/browser", "internal")
+                show_board(w, j)
+                show.assert_called_once_with(j)
+                j.state = "启动中"
+                show_board(w, j)
+                show.assert_called_once()
+        self.assertTrue(local_url(QUrl("http://127.0.0.1:16333/#scalars"), 16333))
+        for address in (
+            "file:///test",
+            "http://127.0.0.1:16334",
+            "http://user@127.0.0.1:16333",
+            "http://192.0.2.1:16333",
+        ):
+            self.assertFalse(local_url(QUrl(address), 16333))
+
+    def test_oversized_tag_groups_do_not_hide_late_matches(self):
+        self.w.timer.stop()
+        self.w.clock.stop()
+        self.src.points = {
+            ("run", f"agent/policy/{i:04}"): [(0, 1, i), (2, 3, i)] for i in range(1024)
+        }
+        self.w.render()
+        self.settle_board()
+        p = self.s.filters
+        p.groups["agent/policy"].setExpanded(True)
+        self.assertLessEqual(len(p.tag_items), 128)
+        p.open_node(p.more["agent/policy"])
+        self.assertIn("agent/policy/0230", p.tag_items)
+        p.match("1023")
+        p.open_node(p.tag_items["agent/policy/1023"])
+        p.match("")
+        self.assertEqual([c.tag for c in self.s.charts], ["agent/policy/1023"])
+        self.assertLess(len(p.tag_items), 300)
 
     def test_final_disconnect_releases_samples_but_retry_preserves_them(self):
         from collections import deque
@@ -241,14 +399,14 @@ class StudioTests(unittest.TestCase):
         self.app.processEvents()
         w.render(False)
         self.app.processEvents()
-        pane = next(p for p in root.findChildren(QScrollArea) if p.isVisible())
+        pane = studio.pane
         bar = pane.verticalScrollBar()
         self.assertGreater(bar.maximum(), 0)
         bar.setValue(70)
         w.render()
         for _ in range(3):
             self.app.processEvents()
-        current = next(p for p in root.findChildren(QScrollArea) if p.isVisible())
+        current = studio.pane
         self.assertEqual(current.verticalScrollBar().value(), 70)
 
     def populate_long_board(self):
@@ -323,6 +481,106 @@ class StudioTests(unittest.TestCase):
         self.s.set_opt("elapsed", True)
         self.assertTrue(first.elapsed)
         check_position()
+
+    def test_metric_tree_navigates_subtrees_without_hijacking_checkboxes(self):
+        self.w.timer.stop()
+        self.w.clock.stop()
+        self.src.points = {
+            ("run", name): [(0, 1, 3), (1, 2, 1)]
+            for name in (
+                "collect/rollout/env_return",
+                "collect/rollout/total_return",
+                "collect/progress",
+                "eval/rollout/env_return",
+                "collect/rollout2/loss",
+                "collect/rollout",
+                "accuracy",
+            )
+        }
+        self.w.resize(1280, 900)
+        self.w.render()
+        self.settle_board()
+        panel = self.s.filters
+        tree = panel.tags
+
+        def hit(item, offset):
+            tree.scrollToItem(item)
+            self.settle_board()
+            rect = tree.visualItemRect(item)
+            QTest.mouseClick(
+                tree.viewport(),
+                Qt.LeftButton,
+                Qt.NoModifier,
+                QPoint(rect.left() + offset, rect.center().y()),
+            )
+            self.settle_board()
+
+        def charts():
+            return [c.tag for c in self.s.charts]
+
+        group = panel.groups["collect/rollout"]
+        initial = charts()
+        hit(group, -7)
+        self.assertFalse(group.isExpanded())
+        self.assertEqual(charts(), initial)
+        hit(group, 50)
+        self.assertEqual(
+            charts(), ["collect/rollout/env_return", "collect/rollout/total_return"]
+        )
+        hit(panel.tag_items["collect/rollout/env_return"], 50)
+        self.assertEqual(charts(), ["collect/rollout/env_return"])
+        hit(panel.tag_items["eval/rollout/env_return"], 10)
+        self.assertEqual(
+            charts(), ["collect/rollout/env_return", "eval/rollout/env_return"]
+        )
+        tree.setCurrentItem(panel.groups["collect"])
+        QTest.keyClick(tree, Qt.Key_Return)
+        self.settle_board()
+        self.assertEqual(
+            charts(), [t for t in self.src.tags if t.startswith("collect/")]
+        )
+        panel.search.setText("total_return")
+        hit(panel.groups["collect"], 56)
+        self.assertEqual(charts(), ["collect/rollout/total_return"])
+        panel.search.clear()
+        self.s.focus(charts()[0])
+        self.settle_board()
+        tree = self.s.filters.tags
+        hit(self.s.filters.groups["collect/rollout"], 46)
+        self.assertIsNone(self.src.focus)
+        self.assertEqual(len(charts()), 2)
+
+    def test_large_branch_pages_and_lazy_loading(self):
+        self.w.timer.stop()
+        self.w.clock.stop()
+        self.src.points = {
+            ("run", f"step/{name}/loss-{n:03}"): [(0, 1, 2)]
+            for name in ("policy", "value")
+            for n in range(101)
+        }
+        self.w.render()
+        self.settle_board()
+        panel = self.s.filters
+        self.assertNotIn("step/value/loss-001", panel.tag_items)
+        panel.open_node(panel.groups["step/value"])
+        self.settle_board()
+        self.assertEqual(len(self.s.charts), 16)
+        self.assertTrue(self.s.pager.isVisible())
+        seen = set()
+        for i in range(7):
+            seen.update(c.tag for c in self.s.charts)
+            if i < 6:
+                self.s.next_metrics.click()
+                self.settle_board()
+        self.assertEqual(
+            seen, {t for t in self.src.tags if t.startswith("step/value/")}
+        )
+        self.assertFalse(self.s.next_metrics.isEnabled())
+        self.s.previous_metrics.click()
+        self.assertEqual(len(self.s.charts), 16)
+        panel.open_node(panel.tag_items["step/value/loss-047"])
+        self.assertFalse(self.s.pager.isVisible())
+        self.assertEqual([c.tag for c in self.s.charts], ["step/value/loss-047"])
 
     def test_filters_during_an_empty_reader_update(self):
         studio = self.s
@@ -421,7 +679,9 @@ class StudioTests(unittest.TestCase):
         self.assertEqual(self.s.pane.verticalScrollBar().value(), 160)
         other = type(self.n.jobs[0])(Board("Other", 0, 0, logdir="/other"))
         self.n.jobs.append(other)
+        self.make_ready(other)
         self.s.get(self.n, other).points = self.src.points
+        self.w.render(False)
         self.s.select(self.n, other)
         self.settle_board()
         self.assertEqual(self.s.filters.search.text(), "")
@@ -504,13 +764,16 @@ class StudioTests(unittest.TestCase):
             rows = list(csv.reader(f))
             self.assertEqual(rows[1][0], "'=unsafe")
             self.assertEqual(rows[2][-1], "0.2")
+        worker = self.n.jobs[0].worker
         self.s.switch(True)
         self.assertFalse(self.s.viewing)
         self.s.switch(False)
         self.assertIs(self.s.current, self.src)
-        self.assertIsNone(self.n.jobs[0].worker)
+        self.assertIs(self.n.jobs[0].worker, worker)
 
     def test_new_job_and_preview_do_not_start_service(self):
+        self.n.jobs[0].worker = None
+        self.n.jobs[0].state = "已停止"
         editor = BoardEditor(self.w, [self.n.server], self.n.server)
         self.assertFalse(editor.auto.isChecked())
         editor.deleteLater()

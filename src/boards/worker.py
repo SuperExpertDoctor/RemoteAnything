@@ -161,7 +161,31 @@ def stop_owned(path, owner, expected):
     return tmux("kill-pane", "-t", info["pane"]).returncode == 0
 
 
-def prepare(folder, port, last, reserved, owner):
+def clear_dead_pane(name, items):
+    """A server with remain-on-exit can retain the dead session's name."""
+    if len(items) != 1:
+        return False
+    pane, pid = items[0]
+    current = tmux(
+        "display-message",
+        "-p",
+        "-t",
+        pane,
+        "#{session_name} #{pane_id} #{pane_pid} #{pane_dead}",
+    )
+    if current.returncode or current.stdout.strip() != f"{name} {pane} {pid} 1":
+        return False
+    # Recheck in the tmux server before removing anything. Never target a
+    # session by prefix or a PID that may already have been recycled.
+    if not (pane.startswith("%") and pane[1:].isdigit()):
+        return False
+    tmux("if-shell", "-F", "-t", pane, "#{pane_dead}", f"kill-pane -t {pane}")
+    return name not in panes()
+
+
+def prepare(folder, port, last, reserved, owner, runtime="tmux"):
+    if runtime not in ("tmux", "direct"):
+        sys.exit("请选择 tmux 后台或 SSH 直连。")
     path = canonical(folder)
     if not os.path.isdir(path) or not os.access(path, os.R_OK | os.X_OK):
         sys.exit("无法读取日志目录，请检查远端路径和权限。")
@@ -171,7 +195,9 @@ def prepare(folder, port, last, reserved, owner):
         guard.bind("\0RemoteAnything.dir." + hashlib.sha256(path.encode()).hexdigest())
     except OSError:
         sys.exit("此日志目录正在启动，请稍后刷新。")
-    sessions = panes()
+    # Direct mode must also work with missing or broken tmux installations.
+    # The same-UID process check below still protects existing services.
+    sessions = panes() if runtime == "tmux" else {}
     info = owned(path, owner, sessions)
     if info:
         if int(port) and int(port) != info["port"]:
@@ -179,7 +205,7 @@ def prepare(folder, port, last, reserved, owner):
         if not listening(info):
             sys.exit("已有同目录进程尚未就绪，请稍后刷新。")
         return info
-    if name in sessions:
+    if name in sessions and not clear_dead_pane(name, sessions[name]):
         sys.exit("同名 tmux 会话身份不匹配，未接管或关闭该会话。")
     for pid in os.listdir("/proc"):
         if not pid.isdigit():
@@ -191,9 +217,41 @@ def prepare(folder, port, last, reserved, owner):
             return None
     if importlib.util.find_spec("tensorboard") is None:
         sys.exit("该 Conda 环境缺少 TensorBoard，请切换环境或安装 tensorboard。")
-    if not shutil.which("tmux"):
-        # Preserve compatibility with the original channel-bound supervisor.
+    if runtime == "direct":
         return guard
+    if not shutil.which("tmux"):
+        sys.exit("远端未安装 tmux，请改用 SSH 直连。")
+    number, lock = reserve_port(port, last, reserved)
+    argv = [
+        sys.executable,
+        "-m",
+        "tensorboard.main",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        str(number),
+        "--logdir",
+        path,
+    ]
+    # Older tmux versions reject new-session -e. Only change the child process
+    # environment. exec preserves the pane PID for recovery and safe stop.
+    keys = (
+        "PATH",
+        "CONDA_PREFIX",
+        "CONDA_DEFAULT_ENV",
+        "LD_LIBRARY_PATH",
+        "PYTHONPATH",
+    )
+    env = [key + "=" + os.environ.get(key, "") for key in keys]
+    cmd = "exec " + " ".join(shlex.quote(a) for a in ["/usr/bin/env", *env, *argv])
+    result = tmux("new-session", "-d", "-s", name, "-c", os.path.expanduser("~"), cmd)
+    if result.returncode:
+        sys.exit("tmux 启动失败：" + result.stderr.strip()[:240])
+    return wait_for_pane(path, owner, name, number)
+
+
+def reserve_port(port, last, reserved):
+    """Hold the port guard through launch so parallel requests cannot race."""
     manual = int(port)
     blocked = set(int(v) for v in reserved.split(",") if v)
     ports = (
@@ -212,41 +270,15 @@ def prepare(folder, port, last, reserved, owner):
                 sock.listen()
                 number = sock.getsockname()[1]
                 lock.bind("\0RemoteAnything.tensorboard." + str(number))
-                break
+                return number, lock
         except OSError:
             lock.close()
             if manual:
                 sys.exit("无法监听远端端口 " + port + "，请更换端口或选择仅转发。")
-    else:
-        sys.exit("远端没有可用端口")
-    argv = [
-        sys.executable,
-        "-m",
-        "tensorboard.main",
-        "--host",
-        "127.0.0.1",
-        "--port",
-        str(number),
-        "--logdir",
-        path,
-    ]
-    # Use a fresh environment for every tmux pane, even if the user's tmux
-    # server was started from a different Conda environment.
-    cmd = "exec " + " ".join(shlex.quote(a) for a in argv)
-    flags = []
-    for var in (
-        "PATH",
-        "CONDA_PREFIX",
-        "CONDA_DEFAULT_ENV",
-        "LD_LIBRARY_PATH",
-        "PYTHONPATH",
-    ):
-        flags.extend(["-e", var + "=" + os.environ.get(var, "")])
-    result = tmux(
-        "new-session", "-d", "-s", name, "-c", os.path.expanduser("~"), *flags, cmd
-    )
-    if result.returncode:
-        sys.exit("tmux 启动失败：" + result.stderr.strip()[:240])
+    sys.exit("远端没有可用端口")
+
+
+def wait_for_pane(path, owner, name, number):
     # Announce identity immediately so cancellation can target just this pane.
     for _ in range(60):
         sessions = panes()

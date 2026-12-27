@@ -31,14 +31,26 @@ try:
             gpu=float(mem.split()[0]) if re.match(r'^\d+(\.\d+)?\s+MiB',mem) else None
             if pid not in by_pid:
                 rss=start=None
+                comm=''
                 try:
-                    with open('/proc/'+pid+'/stat') as f:
-                        parts=f.read().rsplit(')',1)[1].split()
+                    with open('/proc/'+pid+'/stat',errors='replace') as f:
+                        stat=f.read()
+                        body,tail=stat.rsplit(')',1)
+                        comm=body.partition('(')[2].strip()
+                        parts=tail.split()
                         start=int(parts[19])
                         rss=int(parts[21])*os.sysconf('SC_PAGE_SIZE')/1048576
-                except (OSError,IndexError,ValueError): pass
-                by_pid[pid]=rss,start
-            rss,start=by_pid[pid]
+                except (OSError,IndexError,ValueError):
+                    try:
+                        with open('/proc/'+pid+'/status',errors='replace') as f:
+                            for line in f:
+                                if line.startswith('Name:'): comm=line[5:].strip()
+                                elif line.startswith('VmRSS:'): rss=int(line.split()[1])/1024
+                    except (OSError,IndexError,ValueError): pass
+                by_pid[pid]=rss,start,comm
+            rss,start,comm=by_pid[pid]
+            if name.strip().lower() in ('','—','n/a','[not found]','[unknown]','<unknown>','unknown'):
+                name=comm or '—'
             result.append([idx,int(pid),name,gpu,rss,start])
 except Exception:
     issue='无法读取 NVIDIA 进程，请检查 nvidia-smi 和驱动。'
@@ -162,6 +174,8 @@ def group_processes(rows):
         if pid not in result:
             result[pid] = Process(pid, name, rss)
         proc = result[pid]
+        if proc.name == "—" and name and name != "—":
+            proc.name = name
         if proc.rss is None:
             proc.rss = rss
         prev = proc.devices.get(gpu)

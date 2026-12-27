@@ -9,7 +9,6 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-import paramiko
 
 from key_input import PastedKey, from_file
 from remote import GPU_COMMAND
@@ -35,6 +34,7 @@ class Config:
     remote: int = 6006
     local: int = 16006
     interval: int = 3
+    runtime: str = "tmux"
 
     def validate(self):
         if not self.host or any(c.isspace() or c in "/@[]\0" for c in self.host):
@@ -58,6 +58,8 @@ class Config:
         ):
             raise ValueError("端口范围是 1 到 65535，留空自动选择。")
         if self.mode == "launch":
+            if self.runtime not in ("tmux", "direct"):
+                raise ValueError("请选择 tmux 后台或 SSH 直连。")
             if not self.env or self.env.startswith("-") or not self.logdir:
                 raise ValueError("请填写 Conda 环境名或路径，以及远端日志目录。")
             if any(
@@ -90,6 +92,8 @@ def credentials(cfg, secret):
         except ValueError as exc:
             raise LoginRejected(str(exc)) from None
     elif cfg.auth == "inline":
+        import paramiko
+
         if isinstance(secret, PastedKey):
             secret = secret.key
         if not isinstance(secret, paramiko.PKey) or not secret.can_sign():
@@ -98,7 +102,9 @@ def credentials(cfg, secret):
     return args
 
 
-class VerifyHost(paramiko.MissingHostKeyPolicy):
+class VerifyHost:
+    """Paramiko policy object, loaded without importing the full SSH stack."""
+
     def __init__(self, path, confirm):
         self.path = path
         self.confirm = confirm
@@ -112,6 +118,8 @@ class VerifyHost(paramiko.MissingHostKeyPolicy):
 
 
 def connect(client, cfg, secret, hosts, confirm):
+    import paramiko
+
     system_hosts = Path.home() / ".ssh" / "known_hosts"
     if system_hosts.is_file():
         client.load_system_host_keys(str(system_hosts))
@@ -149,6 +157,8 @@ def background(target, *args):
 
 
 def relay(source, destination):
+    import paramiko
+
     try:
         while data := source.recv(65536):
             destination.sendall(data)
@@ -163,6 +173,8 @@ def relay(source, destination):
 
 class Request(socketserver.BaseRequestHandler):
     def handle(self):
+        import paramiko
+
         server = self.server
         with server.lock:
             if server.closing:
@@ -237,6 +249,8 @@ class Tunnel(socketserver.ThreadingTCPServer):
         super().server_bind()
 
     def server_close(self):
+        import paramiko
+
         # Keep other TensorBoard tasks on the same SSH connection alive.
         with self.lock:
             self.closing = True

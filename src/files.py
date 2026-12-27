@@ -9,7 +9,6 @@ import time
 from functools import partial
 from pathlib import Path
 
-import paramiko
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -40,6 +39,8 @@ def fmt_size(n):
 
 
 def sftp(transport):
+    import paramiko
+
     channel = transport.open_session(timeout=12)
     channel.settimeout(30)
     try:

@@ -79,9 +79,10 @@ class SessionTabs(QTabBar):
     def focus_key(self, key):
         self.active = key
         self.manager.setChecked(key is None)
-        self.setProperty("paused", key is None)
-        self.style().unpolish(self)
-        self.style().polish(self)
+        if self.property("paused") != (key is None):
+            self.setProperty("paused", key is None)
+            self.style().unpolish(self)
+            self.style().polish(self)
         if key is not None:
             self.ensure(key)
             with QSignalBlocker(self):

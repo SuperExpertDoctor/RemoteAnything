@@ -24,15 +24,24 @@ struct TrainingView: View {
     @State private var folded = Set<String>()
     @State private var limits: [String: Int] = [:]
     @State private var filter = ""
+    @State private var path = ""
+    @State private var leaf = ""
     @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.horizontalSizeClass) private var width
 
-    private var sections: [TagSection] {
+    private var visibleKeys: [SeriesID] {
         let query = filter.trimmingCharacters(in: .whitespacesAndNewlines)
-        let keys = model.training.lines.keys.filter { key in
+        return model.training.lines.keys.filter { key in
             model.selected.contains(key.run) && (query.isEmpty || key.tag.localizedCaseInsensitiveContains(query))
         }
-        let byGroup = Dictionary(grouping: keys, by: \.group)
+    }
+
+    private func sections(_ keys: [SeriesID]) -> [TagSection] {
+        let matches = keys.filter { key in
+            if !leaf.isEmpty { return key.tag == leaf }
+            return path.isEmpty || key.tag.hasPrefix(path + "/")
+        }
+        let byGroup = Dictionary(grouping: matches) { path.isEmpty ? $0.group : path }
         return byGroup.keys.sorted().map { group in
             let tags = Set((byGroup[group] ?? []).map(\.tag))
             return TagSection(id: group, tags: tags.sorted { $0.localizedStandardCompare($1) == .orderedAscending })
@@ -87,10 +96,15 @@ struct TrainingView: View {
             filter = ""
             folded.removeAll()
             limits.removeAll()
+            path = ""
+            leaf = ""
             external = false
         }
         .onChange(of: model.training.revision) { _, _ in
-            let groups = Set(model.training.lines.keys.map(\.group))
+            let tags = Set(model.training.lines.keys.map(\.tag))
+            if !path.isEmpty && !tags.contains(where: { $0.hasPrefix(path + "/") }) { path = "" }
+            if !tags.contains(leaf) { leaf = "" }
+            let groups = Set(model.training.lines.keys.map(\.group)).union([path])
             folded.formIntersection(groups)
             limits = limits.filter { groups.contains($0.key) }
         }
@@ -149,7 +163,9 @@ struct TrainingView: View {
                     Label("清除筛选　\(filter)", systemImage: "xmark.circle").font(.subheadline)
                 }
             }
-            let visible = sections
+            let keys = visibleKeys
+            tagPicker(TagLevel(tags: Set(keys.map(\.tag)), path: path))
+            let visible = sections(keys)
             if visible.isEmpty {
                 ContentUnavailableView("没有匹配的指标", systemImage: "magnifyingglass")
             }
@@ -175,6 +191,54 @@ struct TrainingView: View {
         } else if model.readError == nil && !model.syncing {
             ContentUnavailableView("等待训练数据", systemImage: "chart.xyaxis.line",
                                    description: Text("请检查目录下是否有包含标量的 tfevents 文件。下拉可立即同步。"))
+        }
+    }
+
+    private func chooseBranch(_ branch: String, tag: String = "") {
+        path = branch
+        leaf = tag
+        limits.removeAll()
+        folded.removeAll()
+    }
+
+    @ViewBuilder
+    private func tagPicker(_ level: TagLevel) -> some View {
+        if !level.branches.isEmpty || level.leaves.count > 1 || !path.isEmpty || !leaf.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                if !path.isEmpty {
+                    HStack {
+                        Button { chooseBranch(level.parent) } label: {
+                            Label("上一级", systemImage: "chevron.left").frame(minHeight: 44)
+                        }
+                        Text(path).font(.subheadline.bold()).lineLimit(1).truncationMode(.middle)
+                    }
+                }
+                ScrollView(.horizontal) {
+                    LazyHStack(spacing: 8) {
+                        Button(path.isEmpty ? "全部指标" : "全部子项") { chooseBranch(path) }
+                            .buttonStyle(.borderedProminent).tint(leaf.isEmpty ? Color.accentColor : Color.secondary)
+                        ForEach(level.branches.keys.sorted(), id: \.self) { name in
+                            Button {
+                                chooseBranch(level.prefix + name)
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Text(name)
+                                    Text("\(level.branches[name] ?? 0)").monospacedDigit()
+                                    Image(systemName: "chevron.right").font(.caption)
+                                }.lineLimit(1).frame(maxWidth: 260)
+                            }.buttonStyle(.bordered)
+                        }
+                        ForEach(level.leaves, id: \.self) { name in
+                            Button(name) { chooseBranch(path, tag: level.prefix + name) }
+                                .buttonStyle(.bordered)
+                                .tint(leaf == level.prefix + name ? Color.accentColor : Color.secondary)
+                        }
+                    }.frame(minHeight: 44)
+                }
+                .scrollIndicators(.hidden)
+                .id(level.path)
+            }
+            .font(.subheadline)
         }
     }
 

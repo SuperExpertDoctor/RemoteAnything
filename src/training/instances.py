@@ -7,9 +7,10 @@ import time
 from PySide6.QtCore import Qt, QTimer, QSignalBlocker
 from PySide6.QtWidgets import (
     QAbstractItemView,
-    QApplication,
     QCheckBox,
     QDialog,
+    QFrame,
+    QScrollArea,
     QHeaderView,
     QMessageBox,
     QLineEdit,
@@ -20,6 +21,7 @@ from PySide6.QtWidgets import (
 from shiboken6 import isValid
 
 from board_view import show_board
+from feedback import BusyRing
 from fleet import stop_instance
 from i18n import tr
 from session import background
@@ -31,6 +33,7 @@ from visual import (
     TEAL,
     badge,
     button,
+    clear,
     frame,
     icon,
     label,
@@ -40,6 +43,8 @@ from visual import (
 )
 from . import cache
 from .filters import check_style
+from .notebook import Notebook, native, ready, tab_strip
+from .instance_detail import show_detail, mode_name, runtime_for
 
 
 def key(n, j):
@@ -83,14 +88,18 @@ class Instances:
         self.w = studio.w
         self.scope = None
         self.query = self.status = ""
-        self.expanded = set()
         self.reset()
 
     def reset(self):
         self.rows = {}
         self.timers = {}
         self.jobs = []
-        self.search = None
+        self.search = self.focus = self.detail = self.scroll = None
+        self.book = self.total = self.all = self.empty = self.start_btn = (
+            self.stop_btn
+        ) = self.compare_btn = None
+        self.lookup = {}
+        self.buttons = {}
 
     def bind(self, jobs):
         self.jobs = jobs
@@ -98,9 +107,17 @@ class Instances:
         if sid != self.scope:
             self.scope = sid
             self.query = self.status = ""
-            self.expanded.clear()
-        self.expanded.intersection_update(j for n, j in jobs)
-        self.picked = self.read_selection(jobs)
+        self.lookup = {key(n, j): (n, j) for n, j in jobs}
+        owner = self.w.filter or self.s
+        if not hasattr(owner, "notebook"):
+            owner.notebook = Notebook()
+        self.book = owner.notebook
+        self.book.prune(self.lookup)
+        self.picked = (
+            set(self.book.current[1])
+            if self.book.current
+            else self.read_selection(jobs)
+        )
         self.prefix = "multi/" + sid + "/"
         return self.prefix
 
@@ -125,13 +142,14 @@ class Instances:
         return [(n, j) for n, j in self.jobs if key(n, j) in self.picked]
 
     def locate(self, n, j, render=True):
-        if self.w.filter and self.w.filter is not n:
+        if self.w.filter is not n:
             self.w.activate(n, 1)
         self.s.selected[self.w.filter] = j
         base = "multi/" + scope(self.w.filter) + "/"
-        self.s.prefs.setValue(base + "list", True)
+        owner = self.w.filter or self.s
+        if hasattr(owner, "notebook"):
+            owner.notebook.current = None
         self.s.prefs.setValue(base + "selected", json.dumps([key(n, j)]))
-        self.expanded = {j}
         self.query = self.status = ""
         if render:
             self.w.render(False)
@@ -141,7 +159,9 @@ class Instances:
         if j in self.rows:
             widget = self.rows[j][0]
             QTimer.singleShot(
-                0, widget, lambda: self.w.scroll.ensureWidgetVisible(widget)
+                0,
+                widget,
+                lambda scroll=self.scroll: scroll.ensureWidgetVisible(widget, 0, 0),
             )
 
     def toggle(self, n, j, on, board=False):
@@ -156,17 +176,18 @@ class Instances:
             self.picked.add(k)
         else:
             self.picked.discard(k)
-        self.save()
         if board:
-            QTimer.singleShot(0, self.w, lambda: self.s.switch(not self.picked))
+            if self.picked:
+                self.open_board(self.selected())
+            else:
+                self.show_tab(None)
         else:
+            self.save()
             self.sync()
 
     def compare(self):
-        chosen = [(n, j) for n, j in self.selected() if j.board.mode == "launch"]
-        if not chosen:
-            chosen = [(n, j) for n, j in self.jobs if j.board.mode == "launch"][:1]
-        if not chosen:
+        chosen = self.selected()
+        if len(chosen) < 2 or not all(native(j) for n, j in chosen):
             return
         if len(chosen) > 8:
             QMessageBox.information(
@@ -176,13 +197,42 @@ class Instances:
         self.open_board(chosen)
 
     def open_board(self, chosen):
-        self.picked = {key(n, j) for n, j in chosen}
-        self.save()
+        if (
+            not chosen
+            or not self.book
+            or not all(native(j) and (n, j) in self.jobs for n, j in chosen)
+        ):
+            return
+        prior = self.s.selected.get(self.w.filter)
+        primary = next(((n, j) for n, j in chosen if j is prior), chosen[0])
+        self.s.selected[self.w.filter] = primary[1]
+        self.book.open([key(n, j) for n, j in chosen], primary=key(*primary))
         now = time.time()
         for n, j in chosen:
             j.board.last_open = now
-        self.s.prefs.setValue(self.s.mode_key + "list", False)
-        self.w.save()
+        self.w.store_profiles()
+        self.w.render(False)
+
+    def show_tab(self, token):
+        if (
+            self.book
+            and self.book.current != token
+            and (token is None or token in self.book.entries)
+        ):
+            self.book.current = token
+            self.w.render(False)
+
+    def close_tab(self, token):
+        if self.book and token in self.book.entries:
+            self.book.close(token)
+            self.w.render(False)
+
+    def open_web(self, j):
+        pair = next(((n, job) for n, job in self.jobs if job is j), None)
+        if not pair or not ready(j):
+            return
+        self.book.open([key(*pair)], browser=True)
+        self.w.render(False)
 
     def discover(self, n, force=False):
         if n.active and hasattr(n.conn, "discover"):
@@ -190,7 +240,10 @@ class Instances:
                 [
                     j.board.logdir
                     for j in n.jobs
-                    if j.board.mode == "launch" and not j.worker and j.state != "停止中"
+                    if j.board.mode == "launch"
+                    and (j.recovery or j.board.runtime == "tmux")
+                    and not j.worker
+                    and j.state != "停止中"
                 ],
                 force,
             )
@@ -298,124 +351,112 @@ class Instances:
                 self.w.save()
                 self.w.connect_node(n, [j])
 
-    def tabs(self, links):
-        row = frame(self.w.stack, gap=6)
-        modes = frame(row, "settingGroup", pad=3, gap=2)
-        for name, link, glyph in [
-            ("实例管理", True, "server"),
-            ("内置看板", False, "chart"),
-        ]:
-            selected = links == link
-            action = (lambda: self.s.switch(True)) if link else self.compare
-            b = button(
-                modes,
-                tr(name),
-                action if not selected else lambda: None,
-                "primary" if selected else "link",
-                glyph,
-            )
-            b.setCheckable(True)
-            b.setChecked(selected)
-            b.setAutoExclusive(True)
-            b.setStyleSheet(
-                "QPushButton{min-height:29px;padding:0 10px;border-radius:6px;}"
-            )
-            if not link:
-                b.setEnabled(any(j.board.mode == "launch" for n, j in self.jobs))
-        row.addStretch()
-        if self.w.filter:
-            button(
-                row,
-                "" if self.s.compact else tr("全部服务器"),
-                self.fleet,
-                "link",
-                "all",
-                tr("全部服务器"),
-            )
-        if links:
-            button(
-                row,
-                "" if self.s.compact else tr("重新检测"),
-                self.refresh,
-                "link",
-                "refresh",
-                tr("重新检测"),
-            )
-        return row
-
-    def fleet(self):
-        self.s.prefs.setValue("multi/fleet/list", True)
-        self.w.activate("fleet", 1)
+    def tabs(self):
+        return tab_strip(self)
 
     def display(self):
         w = self.w
         self.wide = not self.s.compact
-        card = frame(w.stack, "card", True, 0, 0)
-        bar = frame(card, pad=(14, 10, 14, 10), gap=4)
-        states = ["", "运行中", "待恢复", "已停止", "失败"]
-        counts = {
-            state: sum(not state or j.state == state for n, j in self.jobs)
-            for state in states
-        }
+        self.focus = None
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.NoFrame)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.scroll.setAccessibleName(tr("实例管理"))
+        card = frame(w.stack, "card", True, 0, 0, 4)
+        bar = frame(card, pad=(12, 10, 14, 10), gap=4)
         self.buttons = {}
-        for state, count in counts.items():
+        states = ["", "运行中", "待恢复", "已停止", "失败"]
+        for state in states:
+            count = sum(not state or j.state == state for n, j in self.jobs)
             if not count and state and state != self.status:
                 continue
             text = tr(state or "全部实例") + "  " + str(count)
             b = button(bar, text, lambda k=state: self.filter(k), "link")
             b.setCheckable(True)
             b.setStyleSheet(
-                "QPushButton{padding:0 6px;min-height:30px;}QPushButton:checked{background:rgba(75,116,255,0.13);border-radius:7px;}"
+                "QPushButton#link{padding:0 8px;min-height:30px;color:"
+                + tone(GRAY)
+                + ";}"
+                "QPushButton#link:hover{background:rgba(75,116,255,0.08);}"
+                "QPushButton#link:checked{color:" + tone(BLUE) + ";font-weight:600;"
+                "background:rgba(75,116,255,0.12);border-radius:7px;}"
             )
             self.buttons[state] = b
         bar.addStretch()
         self.search = QLineEdit(self.query)
         self.search.setClearButtonEnabled(True)
-        self.search.setMinimumWidth(70)
-        self.search.setMaximumWidth(260)
+        self.search.setMinimumWidth(88)
+        self.search.setMaximumWidth(255)
         self.search.setPlaceholderText(tr("搜索任务、目录或端口"))
+        self.search.setAccessibleName(self.search.placeholderText())
         self.search.addAction(icon("search", GRAY), QLineEdit.LeadingPosition)
         self.search.textChanged.connect(self.search_for)
         bar.addWidget(self.search, 1)
-        line(card)
-        head = frame(card, pad=(16, 12, 14, 12), gap=10)
+        button(bar, "", self.refresh, "icon", "refresh", tr("重新检测"))
+        head = frame(card, "instanceHead", pad=(16, 9, 16, 9), gap=9)
+        head.parentWidget().setStyleSheet(
+            "QFrame#instanceHead{background:rgba(107,143,201,0.09);}"
+        )
         self.all = check(head, tr("全选"))
         self.all.clicked.connect(self.pick_visible)
-        label(head, tr("实验名称 / 日志目录"), 12, GRAY, 600, 1)
-        label(cell(head, 164 if self.wide else 105), tr("远端 → 本地"), 12, GRAY, 600)
-        label(cell(head, 130 if self.wide else 88), tr("服务状态"), 12, GRAY, 600)
-        self.actions = 190 if self.wide else 118
+        self.actions = 182 if self.wide else 116
+        self.ports = 158 if self.wide else 115
+        self.states = 110 if self.wide else 82
+        self.modes = 145 if self.wide else 0
+        label(head, tr("实验名称"), 12, GRAY, 600, 1)
+        if self.modes:
+            label(cell(head, self.modes), tr("启动方式"), 12, GRAY, 600)
+        label(cell(head, self.ports), tr("远端 → 本地"), 12, GRAY, 600)
+        label(cell(head, self.states), tr("服务状态"), 12, GRAY, 600)
         label(cell(head, self.actions), tr("操作"), 12, GRAY, 600).setAlignment(
             Qt.AlignRight | Qt.AlignVCenter
         )
+        body = QFrame()
+        rows = layout(body, True, gap=0)
+        self.scroll.setWidget(body)
+        body.setAutoFillBackground(False)
+        card.addWidget(self.scroll, 1)
         for i, (n, j) in enumerate(self.jobs):
-            self.row(card, i, n, j)
-        self.empty = label(card, tr("没有匹配的实例"), 14, GRAY)
+            self.row(rows, i, n, j)
+        self.empty = label(rows, tr("没有匹配的实例"), 14, GRAY)
         self.empty.setAlignment(Qt.AlignCenter)
-        self.empty.setFixedHeight(80)
         line(card)
-        foot = frame(card, pad=(14, 12, 14, 12), gap=6)
+        foot = frame(card, pad=(16, 10, 14, 10), gap=6)
         self.total = label(foot, "", 13, INK, 500, 1)
         button(
             foot,
-            "" if self.s.compact else tr("清除选择"),
+            "" if not self.wide else tr("清除选择"),
             self.clear,
             "link",
             "closeNotice",
             tr("清除选择"),
         )
         self.start_btn = button(
-            foot, tr("批量启动"), lambda: self.batch(True), "", "play"
+            foot,
+            tr("批量启动") if not self.s.narrow else "",
+            lambda: self.batch(True),
+            "",
+            "play",
+            tr("批量启动"),
         )
         self.stop_btn = button(
-            foot, tr("批量停止"), lambda: self.batch(False), "", "pause"
+            foot,
+            tr("批量停止") if not self.s.narrow else "",
+            lambda: self.batch(False),
+            "",
+            "pause",
+            tr("批量停止"),
         )
         self.compare_btn = button(
             foot, tr("对比选中实验"), self.compare, "primary", "chart"
         )
+        self.detail = frame(w.stack, "card", True, (18, 12, 18, 16), 10, 3)
         self.filter(self.status)
+        if self.focus:
+            self.reveal(self.focus)
         self.tick()
-        w.hint.setText(tr("停止只影响对应的服务和端口转发，训练进程与日志文件会保留。"))
+        w.hint.setText(tr("点击实验名称查看详情，勾选多个实验可批量操作。"))
 
     def search_for(self, text):
         self.query = text
@@ -433,121 +474,206 @@ class Instances:
         self.sync()
 
     def pick_visible(self):
-        visible = self.visible_keys
-        if visible <= self.picked:
-            self.picked -= visible
+        if self.visible_keys <= self.picked:
+            self.picked -= self.visible_keys
         else:
-            self.picked |= visible
+            self.picked |= self.visible_keys
         self.save()
         self.sync()
 
     def sync(self):
         self.visible_keys = set()
+        visible = []
+        query = self.query.strip().casefold()
         for j, (container, box, k, search) in self.rows.items():
-            shown = (
-                not self.status or j.state == self.status
-            ) and self.query.strip().casefold() in search
+            shown = (not self.status or j.state == self.status) and query in search
             container.setVisible(shown)
             if shown:
                 self.visible_keys.add(k)
+                visible.append(j)
             with QSignalBlocker(box):
                 box.setChecked(k in self.picked)
-        self.all.setChecked(
-            bool(self.visible_keys) and self.visible_keys <= self.picked
+        self.all.setEnabled(bool(visible))
+        self.all.setChecked(bool(visible) and self.visible_keys <= self.picked)
+        self.empty.setVisible(not visible)
+        self.scroll.setMinimumHeight(max(1, min(2, len(visible))) * 68)
+        self.scroll.setMaximumHeight(max(1, len(visible)) * 78 if visible else 16777215)
+        self.scroll.parentWidget().setMaximumHeight(
+            150 + len(visible) * 78 if visible else 16777215
         )
-        self.empty.setVisible(not self.visible_keys)
+        self.detail.parentWidget().setVisible(bool(visible))
         chosen = self.selected()
         self.total.setText(tr("已选 {0} 个实验").format(len(chosen)))
         self.start_btn.setEnabled(any(self.can_start(n, j) for n, j in chosen))
         self.stop_btn.setEnabled(any(self.can_stop(n, j) for n, j in chosen))
-        self.compare_btn.setEnabled(any(j.board.mode == "launch" for n, j in chosen))
+        self.compare_btn.setEnabled(
+            len(chosen) >= 2 and all(native(j) for n, j in chosen)
+        )
+        self.total.parentWidget().setVisible(len(self.jobs) > 1)
+        if not visible:
+            return
+        preferred = self.s.selected.get(self.w.filter)
+        if preferred not in visible:
+            preferred = next((j for j in visible if j.error), None) or next(
+                (j for j in visible if self.rows[j][2] in self.picked), visible[0]
+            )
+        if self.focus is not preferred:
+            self.focus_row(preferred, remember=False)
+
+    def focus_row(self, j, remember=True):
+        if j not in self.rows:
+            return
+        if remember:
+            self.s.selected[self.w.filter] = j
+        if self.focus is j:
+            return
+        if self.focus in self.rows:
+            self.rows[self.focus][0].setStyleSheet(
+                "QFrame#instanceRow{border-left:3px solid transparent;}"
+            )
+        self.focus = j
+        self.rows[j][0].setStyleSheet(
+            "QFrame#instanceRow {background:rgba(74,114,245,0.075);border-left:3px solid "
+            + tone(BLUE)
+            + ";}"
+        )
+        self.rows[j][0].layout().setContentsMargins(0, 0, 0, 0)
+        clear(self.detail)
+        node = next(n for n, job in self.jobs if job is j)
+        show_detail(self, node, j)
+
+    def change_runtime(self, n, j, mode):
+        if (
+            j not in n.jobs
+            or j.board.mode != "launch"
+            or j.board.runtime == mode
+            or mode not in ("direct", "tmux")
+            or j.recovery
+            or not self.can_start(n, j)
+        ):
+            return
+        j.board.runtime = mode
+        j.error = ""
+        j.state = "已停止"
+        self.s.selected[self.w.filter] = j
+        self.status = ""
+        self.w.store_profiles()
+        self.w.render()
+
+    def run_action(self, n, j, start):
+        self.s.selected[self.w.filter] = j
+        if self.status:
+            self.status = ""
+        if start:
+            if self.can_start(n, j):
+                self.batch(True, [(n, j)])
+        elif self.can_stop(n, j):
+            self.w.toggle_job(n, j)
 
     def row(self, card, i, n, j):
         b = j.board
         ready = j.state == "运行中" and j.worker
-        details = j.recovery or getattr(j.worker, "managed", None) or {}
         cfg = j.worker.cfg if ready else b
-        remote = details.get("port") or cfg.remote or tr("自动")
-        local = cfg.local or tr("自动")
-        pid = details.get("pid") or getattr(j.worker, "pid", None)
-        path = b.logdir if b.mode == "launch" else tr("仅转发")
-        color = self.s.palette(i)
-        section = frame(card, vertical=True, gap=0)
-        line(section)
-        row = frame(section, pad=(16, 16, 14, 16), gap=10)
+        remote = (j.recovery or {}).get("port") or cfg.remote
+        local = cfg.local
+        section = frame(card, "instanceRow", True, gap=0, stretch=1)
+        widget = section.parentWidget()
+        widget.setStyleSheet("QFrame#instanceRow{border-left:3px solid transparent;}")
+        widget.setMinimumHeight(68)
+        row = frame(section, pad=(16, 7, 14, 7), gap=9, stretch=1)
         box = check(row, b.name)
         box.toggled.connect(lambda on: self.toggle(n, j, on))
+        mode = mode_name(runtime_for(j))
         self.rows[j] = (
-            section.parentWidget(),
+            widget,
             box,
             key(n, j),
             " ".join(
-                [b.name, n.server.name, path, b.env or "", str(remote), str(local)]
+                [
+                    b.name,
+                    n.server.name,
+                    b.logdir if b.mode == "launch" else "",
+                    b.env or "",
+                    str(remote or ""),
+                    str(local or ""),
+                    str(b.last_remote or ""),
+                    str(b.last_local or ""),
+                    mode,
+                ]
             ).casefold(),
         )
-        main = cell(row, 0)
-        title = frame(main, gap=5)
-        expand = button(
-            title,
-            b.name,
-            lambda: self.expand(j, extra),
+        main = cell(row, 0, True, 1)
+        main.parentWidget().setMaximumHeight(50)
+        title = button(
+            main,
+            b.name.replace("&", "&&"),
+            lambda: self.focus_row(j),
             "link",
             "folder",
             b.name,
-            color,
+            self.s.palette(i),
         )
-        expand.setStyleSheet(
-            f"QPushButton{{font-size:15px;font-weight:650;color:{tone(INK)};min-height:24px;text-align:left;padding:0 2px;}}"
+        title.setStyleSheet(
+            "QPushButton#link{font-size:15px;font-weight:650;color:"
+            + tone(INK)
+            + ";min-height:24px;text-align:left;padding:0 2px;}"
+            "QPushButton#link:hover{color:" + tone(BLUE) + ";}"
         )
-        expand.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
-        title.setStretch(0, 1)
-        if self.wide and b.mode == "launch":
-            env = badge(title, b.env or "base")
-            env.setMaximumWidth(125)
-            title.addSpacing(20)
-        label(
-            main,
-            (n.server.name + "  ·  " if not self.w.filter else "") + path,
-            12,
-            GRAY,
-            stretch=1,
+        title.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        caption = []
+        if not self.w.filter:
+            caption.append(n.server.name)
+        if b.mode == "launch":
+            caption.append(("Conda · " if self.wide else "") + (b.env or "base"))
+        if not self.wide or not caption:
+            caption.append(mode)
+        sub = label(main, "  ·  ".join(caption), 12, GRAY, stretch=1)
+        sub.setIndent(3)
+        if self.modes:
+            label(cell(row, self.modes), mode, 13, INK, 500)
+        ports = cell(row, self.ports)
+        ports.parentWidget().setMaximumHeight(48)
+        auto = tr("自动")
+        port_text = (
+            tr("远端 {0}").format(remote)
+            if j.recovery
+            else f"{remote or auto}  →  {local or auto}"
+            if remote or local
+            else tr("自动分配")
         )
-        ports = cell(row, 164 if self.wide else 105)
-        label(
-            ports,
-            f"{remote}  →  {local}" if not j.recovery else f"{remote}  →  —",
-            13,
-            INK,
-            600,
-        )
-        last = f"{b.last_remote} → {b.last_local}" if b.last_local else "—"
-        label(ports, f"PID {pid}" if pid else last if not ready else "SSH", 12, GRAY)
-        state = cell(row, 130 if self.wide else 88)
-        group = frame(state)
-        pill = badge(
-            group,
-            j.state,
-            1 if ready else 3 if j.error else 2 if j.state != "已停止" else 0,
-        )
-        if j.recovery:
-            pill.setStyleSheet(
-                "color:#99530A;background:#FFF1D8;font-size:12px;font-weight:600;border-radius:6px;padding:4px 9px"
+        label(ports, port_text, 13, INK, 550)
+        if (
+            not ready
+            and not j.recovery
+            and b.last_local
+            and b.last_remote
+            and (not b.remote or not b.local)
+        ):
+            label(
+                ports,
+                tr("上次 {0} → {1}").format(b.last_remote, b.last_local),
+                12,
+                GRAY,
             )
+        state = cell(row, self.states)
+        state.parentWidget().setMaximumHeight(49)
+        group = frame(state, gap=5)
+        pending = j.state in ("启动中", "停止中", "等待连接", "等待重连", "重启中")
+        if pending:
+            group.addWidget(BusyRing(15))
+            label(group, tr(j.state), 12, BLUE, 600)
+        else:
+            pill = badge(
+                group, j.state, 1 if ready else 3 if j.error else 2 if j.recovery else 0
+            )
+            if j.recovery:
+                pill.setStyleSheet(
+                    "color:#925000;background:#FFF1D8;font-size:12px;font-weight:600;border-radius:6px;padding:4px 9px"
+                )
         group.addStretch()
         if ready and j.since:
             self.timers[j] = label(state, "", 12, GRAY)
-        else:
-            label(
-                state,
-                tr("远端运行中")
-                if j.recovery
-                else stamp(b.last_open)[5:]
-                if b.last_open
-                else "—",
-                11,
-                GRAY,
-            )
-        actions = cell(row, self.actions, False, 5)
+        actions = cell(row, self.actions, False, 4)
         actions.addStretch()
 
         def action(name, fn, kind, glyph, c):
@@ -558,21 +684,29 @@ class Instances:
             return btn
 
         if ready:
-            action("打开", lambda: self.open(j), "", "open", BLUE).setAccessibleName(
-                tr("在本地浏览器打开")
+            if b.mode == "launch":
+                action(
+                    "", lambda: self.s.select(n, j), "link", "chart", BLUE
+                ).setAccessibleName(tr("打开内置看板"))
+            action("", lambda: self.open(j), "link", "open", BLUE).setAccessibleName(
+                tr("打开 TensorBoard")
             )
         if self.can_start(n, j):
             action(
-                "恢复连接" if j.recovery else "启动",
-                lambda: self.batch(True, [(n, j)]),
+                "恢复连接" if j.recovery else "重试" if j.error else "启动",
+                lambda: self.run_action(n, j, True),
                 "",
-                "refresh" if j.recovery else "play",
-                TEAL,
+                "refresh" if j.recovery or j.error else "play",
+                BLUE if j.error else TEAL,
             )
-        elif j.state == "停止中":
-            label(actions, tr("停止中"), 12, GRAY)
-        else:
-            action("停止", lambda: self.w.toggle_job(n, j), "stop", "pause", RED)
+        elif j.state != "停止中":
+            action(
+                "停止" if ready else "取消",
+                lambda: self.run_action(n, j, False),
+                "stop",
+                "pause",
+                RED,
+            )
         menu = button(
             actions,
             "",
@@ -581,55 +715,13 @@ class Instances:
             "more",
             tr("管理监视任务"),
         )
-        if j.error:
-            fail = frame(section, pad=(44, 0, 14, 9))
-            label(fail, j.error, 12, RED, 500, 1, True)
-            if not j.worker and not j.recovery and n.active:
-                button(
-                    fail, tr("编辑任务"), lambda: self.w.edit_task(n, j), "link", "edit"
-                )
-        extra = frame(section, vertical=True, pad=(44, 0, 16, 10))
-        full = label(extra, path, 12, GRAY, wrap=True)
-        full.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        detail = frame(extra)
-        mode = (
-            "tmux  ·  " + details["name"]
-            if details.get("name")
-            else tr("仅转发")
-            if cfg.mode == "forward"
-            else "SSH"
-            if ready
-            else tr("上次启动") + "  " + stamp(b.last_success)
-        )
-        info = label(detail, (b.env or "") + "  ·  " + mode, 12, GRAY, stretch=1)
-        info.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        if ready:
-            button(detail, cfg.url, lambda: self.open(j), "link", "open")
-            button(
-                detail,
-                "",
-                lambda: QApplication.clipboard().setText(cfg.url),
-                "icon",
-                "copy",
-                tr("复制本地地址"),
-            )
-        if j.recovery:
-            button(
-                detail, tr("停止"), lambda: self.batch(False, [(n, j)]), "stop", "pause"
-            )
-        if b.mode == "launch":
-            button(detail, tr("内置看板"), lambda: self.s.select(n, j), "link", "chart")
-        extra.parentWidget().setVisible(j in self.expanded)
-
-    def expand(self, j, extra):
-        self.expanded.symmetric_difference_update({j})
-        extra.parentWidget().setVisible(j in self.expanded)
-        if j in self.expanded:
-            self.reveal(j)
+        line(section)
 
     def open(self, j):
+        if not ready(j):
+            return
         j.board.last_open = time.time()
-        self.w.save()
+        self.w.store_profiles()
         show_board(self.w, j)
 
     def history(self):
@@ -660,7 +752,7 @@ class Instances:
         jobs = sorted(
             (
                 (n, j)
-                for n in w.nodes
+                for n in w.visible()
                 for j in n.jobs
                 if j.board.last_open or j.board.last_local
             ),

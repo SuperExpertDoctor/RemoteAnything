@@ -7,7 +7,6 @@ import time
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import PurePosixPath
 
-import paramiko
 
 from monitor import PROCESS_SCRIPT, Sampler, DISCOVER, run_json
 from boards.port_allocator import bind, switch
@@ -47,6 +46,7 @@ class Board:
     good_env: str = ""
     good_conda: str | None = ""
     previous: list = field(default_factory=list)
+    runtime: str = "tmux"
 
     def __post_init__(self):
         if self.mode == "launch" and (self.auto_name or self.name in ("", "默认实验")):
@@ -295,6 +295,8 @@ class Connection:
             self.refresh.wait(self.cfg.interval)
 
     def run(self, secret):
+        import paramiko
+
         client = paramiko.SSHClient()
         try:
             self.cfg.validate()
@@ -342,13 +344,11 @@ class Connection:
                 )
                 self.emit("error", str(exc) or type(exc).__name__)
         finally:
-            expected = self.stop.is_set()
             self.cancel()
             with self.lock:
                 jobs = list(self.tasks)
             for job in jobs:
-                if expected:
-                    job.terminate = True
+                # Only an explicit Stop owns remote teardown. Disconnect detaches tmux.
                 job.stop.set()
             until = time.monotonic() + 6.0
             for job in jobs:
@@ -379,7 +379,7 @@ class Task:
         self.recovery = recovery
         self.managed = None
         self.terminate = False
-        self.compat = False
+        self.direct = False
         self.pid = None
         self.external = None
         self.detail = ""
@@ -411,17 +411,43 @@ class Task:
                 self.pid = self.managed["pid"]
             elif line.startswith("RA_EXTERNAL "):
                 self.external = int(line.split()[1])
-            elif line == "RA_COMPAT":
-                self.compat = True
-                self.emit("log", "未找到 tmux，使用 SSH 会话模式。")
+            elif line == "RA_DIRECT":
+                self.direct = True
+                self.emit("log", "使用 SSH 直连，服务随会话结束。")
             elif line.startswith("RA_CHILD "):
                 self.pid = int(line.split()[1])
             elif line:
-                self.detail = line[:350]
+                if not self.detail or not line.startswith("usage: new-session"):
+                    self.detail = line[:350]
                 self.emit("log", line[:800])
+
+    def launch(self):
+        if self.stop.is_set():
+            return None
+        channel = self.transport.open_session(timeout=10)
+        try:
+            channel.set_combine_stderr(True)
+            channel.settimeout(5)
+            if self.stop.is_set():
+                channel.close()
+                return None
+            channel.exec_command(start_command(self.cfg, self.owner))
+            return channel
+        except Exception:
+            channel.close()
+            raise
+
+    def attach(self, info):
+        # Only inspect_jobs results can be attached. Cached PIDs are hints.
+        self.recovery = None
+        self.managed = info
+        self.pid = info["pid"]
+        self.started = True
+        self.cfg = replace(self.cfg, remote=info["port"], runtime="tmux")
 
     def run(self):
         cfg = self.cfg
+        requested_remote = cfg.remote
         tunnel = process = None
         serving = False
         try:
@@ -442,25 +468,19 @@ class Task:
                 cfg = replace(cfg, remote=target)
             tunnel = bind(Tunnel, self.transport, cfg)
             self.cfg = cfg = replace(cfg, local=tunnel.server_address[1])
-            if self.recovery and cfg.mode == "launch":
+            if self.recovery and cfg.mode == "launch" and cfg.runtime == "tmux":
                 info = inspect_jobs(self.transport, [cfg.logdir], self.owner).get(
                     cfg.logdir
                 )
-                if (
-                    not info
-                    or info["birth"] != self.recovery["birth"]
-                    or info["pid"] != self.recovery["pid"]
-                ):
-                    raise RuntimeError("远端会话已变化，请刷新实例列表。")
-                self.managed = info
-                self.pid = info["pid"]
-                self.started = True
-                self.cfg = cfg = replace(cfg, remote=info["port"])
-            elif cfg.mode == "launch":
-                process = self.transport.open_session(timeout=10)
-                process.set_combine_stderr(True)
-                process.settimeout(5)
-                process.exec_command(start_command(cfg, self.owner))
+                self.recovery = None
+                if info:
+                    self.attach(info)
+                else:
+                    self.emit("log", "原 tmux 会话已结束，正在重新启动。")
+            if cfg.mode == "launch" and not self.started:
+                process = self.launch()
+            last_restart = None
+            check_owner_at = time.monotonic() + 30
             deadline = time.monotonic() + (90 if process else 16)
             heartbeat = probe = 0
             ready = False
@@ -494,14 +514,17 @@ class Task:
                             )
                         process.close()
                         process = None
-                    elif self.compat and now >= heartbeat:
+                    elif self.direct and now >= heartbeat:
                         process.sendall(b".")
                         heartbeat = now + 10
-                if not serving and (self.started or process is None):
+                if self.stop.is_set():
+                    break
+                if self.started or process is None:
                     cfg = self.cfg
                     tunnel.remote = cfg.remote
-                    background(tunnel.serve_forever, 0.1)
-                    serving = True
+                    if not serving:
+                        background(tunnel.serve_forever, 0.1)
+                        serving = True
                 if not ready and now > deadline:
                     raise TimeoutError(
                         "TensorBoard 未就绪，请检查端口、转发权限和远端日志。"
@@ -512,12 +535,58 @@ class Task:
                     candidate, self.rebind = self.rebind, None
                     try:
                         tunnel = switch(self, tunnel, candidate, Tunnel)
+                        requested_remote = candidate.remote
                         cfg = self.cfg
                         self.emit("ready", cfg.url)
                     except Exception as exc:
                         self.emit("rebind_failed", str(exc))
                 if now >= probe and (self.started or not process):
-                    if tunnel.ready():
+                    healthy = tunnel.ready()
+                    if (
+                        ready
+                        and self.managed
+                        and (not healthy or now >= check_owner_at)
+                    ):
+                        check_owner_at = now + 30
+                        # A different TensorBoard can reuse the same port. Verify both
+                        # the canonical directory and the pane, even after HTTP success.
+                        try:
+                            info = inspect_jobs(
+                                self.transport, [cfg.logdir], self.owner
+                            ).get(cfg.logdir)
+                        except Exception:
+                            # A failed SSH probe is not proof that a process died.
+                            info = self.managed
+                        if self.stop.is_set():
+                            break
+                        if info is None or any(
+                            info.get(k) != self.managed.get(k)
+                            for k in ("pid", "birth", "pane", "port", "name")
+                        ):
+                            self.managed = self.pid = self.recovery = None
+                            self.detail = ""
+                            self.started = ready = False
+                            self.pending = b""
+                            misses = probe = 0
+                            tunnel.remote = 0
+                            self.cfg = replace(
+                                cfg, remote=requested_remote, last_remote=cfg.remote
+                            )
+                            if info:
+                                self.attach(info)
+                            else:
+                                if last_restart is not None and now - last_restart < 60:
+                                    raise RuntimeError(
+                                        "tmux 服务反复退出，已暂停自动重启，请检查会话日志。"
+                                    )
+                                last_restart = now
+                                self.emit(
+                                    "restarting", "tmux 会话已结束，正在重新启动。"
+                                )
+                                process = self.launch()
+                            deadline = time.monotonic() + (90 if process else 16)
+                            continue
+                    if healthy:
                         misses = 0
                         if not ready:
                             ready = True

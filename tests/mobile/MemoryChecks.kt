@@ -22,6 +22,15 @@ private fun networkChecks() {
 // JVM smoke tests. Compile with the Android model, org.json and the JSch dependency.
 fun main() {
     networkChecks()
+    val tree = Training("/tree")
+    val tags = listOf("collect/rollout/env_return", "collect/rollout/total_return",
+        "collect/rollout2/env_return", "eval/rollout/env_return")
+    tree.drill("collect/rollout")
+    check(tree.sections(tags).values.single() == tags.take(2))
+    tree.drill("collect/rollout", tags[0])
+    check(tree.sections(tags).values.single() == tags.take(1))
+    tree.drill("")
+    check(tree.sections(tags).keys == setOf("collect", "eval"))
     val training = Training("/logs")
     fun batch(a: String, b: String = "", purge: String = "{}", reset: Boolean = false): Training.Batch {
         val tags = JSONObject().put("loss",JSONArray(a))

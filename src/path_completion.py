@@ -5,7 +5,6 @@ import queue
 import time
 from itertools import islice
 
-from paramiko import SFTPError, SSHException
 from PySide6.QtCore import QEvent, QStringListModel, Qt, QTimer, Signal
 from PySide6.QtWidgets import QCompleter
 
@@ -33,6 +32,8 @@ def directory_names(entries):
 
 
 def read_names(read, parent, results):
+    from paramiko import SFTPError, SSHException
+
     names = None
     try:
         names = read(parent)

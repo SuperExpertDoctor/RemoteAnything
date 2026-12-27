@@ -7,7 +7,6 @@ import threading
 import time
 from pathlib import Path
 
-from paramiko import SSHException
 from PySide6.QtCore import QObject, QTimer
 
 from session import background, read_available
@@ -59,6 +58,8 @@ def query(transport, request, cancel):
 
 
 def execute(transport, request, cancel, results):
+    from paramiko import SSHException
+
     try:
         value = query(transport, request, cancel)
     except (EOFError, OSError, ValueError, SSHException):

@@ -19,7 +19,7 @@ from desktop import autorun
 from titlebar import TitleBar
 from visual import GRAY, INK, button, frame, label, layout, line
 
-VERSION = "1.6.0"
+VERSION = "1.7.0"
 MODES = {
     "ask": "每次询问",
     "tray": "最小化到系统托盘",
@@ -417,7 +417,21 @@ class Preferences(QDialog):
         )
         setting(box, "每行图表数", cols)
         checkbox(box, "train/slow", "省流量模式（至少 60 秒刷新一次）", False)
-        checkbox(box, "train/link", "默认打开实例管理", True)
+        browser = setting(box, "TensorBoard 打开方式", QComboBox())
+        browser.setObjectName("tensorBoardBrowser")
+        for value, name in (
+            ("system", "系统默认浏览器"),
+            ("internal", "软件内浏览器"),
+            ("chrome", "Google Chrome"),
+            ("edge", "Microsoft Edge"),
+        ):
+            browser.addItem(tr(name), value)
+        browser.setCurrentIndex(
+            max(0, browser.findData(prefs.value("train/browser", "system")))
+        )
+        browser.currentIndexChanged.connect(
+            lambda _: self.update_value("train/browser", browser.currentData())
+        )
         checkbox(box, "train/disk", "在此设备缓存指标与读取位置", True)
         button(box, tr("清空指标缓存"), lambda: w.training.clear_cache(self), "stop")
         box.addStretch()

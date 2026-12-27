@@ -72,6 +72,28 @@ jobs:
           xcodebuild -scheme RemoteAnything -project RemoteAnything.xcodeproj -sdk iphonesimulator \
             -destination 'generic/platform=iOS Simulator' -configuration Debug -derivedDataPath build \
             ARCHS="$(uname -m)" ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO build | tee build-output.log
+      - name: Package simulator and unsigned iPhone and iPad build
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/ios" "$RUNNER_TEMP/device/Payload"
+          sim=build/Build/Products/Debug-iphonesimulator/RemoteAnything.app
+          ditto -c -k --keepParent "$sim" "$RUNNER_TEMP/ios/RemoteAnything-iOS-Simulator-$(uname -m).zip"
+          xcodebuild -quiet -scheme RemoteAnything -project RemoteAnything.xcodeproj -sdk iphoneos \
+            -destination 'generic/platform=iOS' -configuration Release -derivedDataPath build \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO build
+          device=build/Build/Products/Release-iphoneos/RemoteAnything.app
+          test -f "$device/probe.py" && test -f "$device/events.py"
+          test -d "$device/PlugIns/Monitor.appex"
+          lipo -verify_arch arm64 "$device/RemoteAnything"
+          ditto "$device" "$RUNNER_TEMP/device/Payload/RemoteAnything.app"
+          ditto -c -k --keepParent "$RUNNER_TEMP/device/Payload" "$RUNNER_TEMP/ios/RemoteAnything-iOS-arm64-unsigned.ipa"
+          unzip -tq "$RUNNER_TEMP/ios/RemoteAnything-iOS-arm64-unsigned.ipa"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apple-binaries
+          path: ${{ runner.temp }}/ios/
+          if-no-files-found: error
+          retention-days: 7
       - name: Launch iPad demo
         timeout-minutes: 15
         run: bash Tests/simulator.sh iPad

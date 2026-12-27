@@ -452,10 +452,11 @@ class BoardEditor(Editor):
         )
         self.mode = choice(
             [
-                (tr("启动并转发 TensorBoard"), "launch"),
+                (tr("tmux 后台常驻"), "tmux"),
+                (tr("SSH 直连"), "direct"),
                 (tr("仅转发现有 TensorBoard"), "forward"),
             ],
-            b.mode,
+            b.runtime if b.mode == "launch" else "forward",
         )
         self.conda = field(
             server.conda if b.conda is None else b.conda,
@@ -511,7 +512,7 @@ class BoardEditor(Editor):
         self.box.addLayout(checks)
 
         def update():
-            self.env.setEnabled(self.mode.currentData() == "launch")
+            self.env.setEnabled(self.mode.currentData() != "forward")
             self.conda.setEnabled(self.env.isEnabled())
             self.path.setEnabled(self.env.isEnabled())
             self.browse_button.setEnabled(self.env.isEnabled())
@@ -610,7 +611,8 @@ class BoardEditor(Editor):
                 or not 1 <= int(field.text()) <= 65535
             ):
                 raise ValueError(tr("请输入 1 至 65535 的端口号，或勾选自动选择。"))
-        mode = self.mode.currentData()
+        runtime = self.mode.currentData()
+        mode = "forward" if runtime == "forward" else "launch"
         path = self.path.text().strip()
         b = Board(
             self.name.text().strip(),
@@ -620,6 +622,7 @@ class BoardEditor(Editor):
             path,
             mode,
             self.conda.text().strip(),
+            runtime=runtime if mode == "launch" else "tmux",
         )
         if self.current and b.logdir == self.current.logdir:
             b.previous = self.current.previous

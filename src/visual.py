@@ -63,11 +63,14 @@ QPushButton:hover {background:#F3F6FC;border-color:#A1B2D8;}
 QPushButton:pressed {background:#E0E7FD;}
 QPushButton#primary {background:#3759DB;border-color:#3759DB;color:white;font-weight:600;}
 QPushButton#primary:hover {background:#2A48C2;}
+QPushButton#primary:pressed {background:#203DAA;border-color:#203DAA;}
 QPushButton#link, QPushButton#icon {background:transparent;border:1px solid transparent;color:#3759DB;padding:0 7px;}
 QPushButton#icon {padding:0 6px;}
 QPushButton#link:hover,QPushButton#icon:hover {background:#EDF2FF;}
 QPushButton#nav,QPushButton#selected,QPushButton#server,QPushButton#picked {text-align:left;min-height:42px;padding:0 13px;border:none;background:transparent;font-size:14px;}
 QPushButton#nav:hover,QPushButton#server:hover {background:#F3F6FB;}
+QPushButton#nav:pressed,QPushButton#link:pressed,QPushButton#icon:pressed,QPushButton#server:pressed {background:rgba(81,115,220,0.20);}
+QPushButton:focus {border-color:#7894F0;}
 QPushButton#selected {background:#E9EFFF;color:#304EC4;font-weight:700;}
 QPushButton#server,QPushButton#picked {min-height:36px;font-size:13px;}
 QPushButton#picked {background:#EDF2FB;font-weight:600;}
@@ -145,6 +148,8 @@ PATHS = {
     "power": "M12 3v9M7 6a8 8 0 1 0 10 0",
     "folder": "M3 5h7l2 2h9v12H3z",
     "bolt": "M13 2L4 14h7l-1 8 10-13h-8z",
+    "chevronRight": "M9 6l6 6-6 6",
+    "chevronDown": "M6 9l6 6 6-6",
     "dot": "M12 8a4 4 0 1 1-.01 0",
     "more": "M5 12h.1M12 12h.1M19 12h.1",
     "copy": "M8 8h12v13H8zM4 16V3h12",
@@ -330,6 +335,26 @@ class Plot(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         f = QFont(self.font())
+        if self.traces == []:
+            self._paths = {}
+            f.setPixelSize(13)
+            p.setFont(f)
+            p.setPen(QColor(tone(GRAY)))
+            x, y = self.width() // 2, self.height() // 2
+            tint = QColor(tone(self.color))
+            tint.setAlpha(18)
+            p.setBrush(tint)
+            p.setPen(Qt.NoPen)
+            p.drawEllipse(QPointF(x, y - 15), 23, 23)
+            icon("chart", self.color, 23).paint(p, x - 11, y - 27, 23, 23)
+            p.setPen(QColor(tone(GRAY)))
+            p.drawText(
+                QRectF(0, y + 14, self.width(), 24),
+                Qt.AlignCenter,
+                getattr(self, "empty_text", tr("暂无监视数据")),
+            )
+            p.end()
+            return
         f.setPixelSize(11)
         p.setFont(f)
         left = 57 if self.scalar else 46 if self.unit.endswith("/s") else 36
@@ -379,9 +404,6 @@ class Plot(QWidget):
             if self.traces is not None
             else [("", self.color, g) for g in self.data]
         )
-        if self.traces == []:
-            p.setPen(QColor(tone(GRAY)))
-            p.drawText(self.rect(), Qt.AlignCenter, tr("暂无监视数据"))
         paths = {}
         for tag, ink, group in groups:
             color = QColor(tone(ink))

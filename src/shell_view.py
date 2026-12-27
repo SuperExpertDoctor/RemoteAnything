@@ -9,12 +9,17 @@ import threading
 from pathlib import Path
 
 from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal, Slot
-from PySide6.QtWidgets import QMenu
-from PySide6.QtWebChannel import QWebChannel
-from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineSettings
-from PySide6.QtWebEngineWidgets import QWebEngineView
-from PySide6.QtWidgets import QApplication, QFrame, QMessageBox, QSplitter
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import (
+    QApplication,
+    QFrame,
+    QMenu,
+    QMessageBox,
+    QSplitter,
+    QStackedLayout,
+)
 
+from feedback import LoadingPanel
 from files import Pane
 from session import background
 from visual import layout
@@ -34,9 +39,7 @@ CMD = "bash -c " + shlex.quote(
 )
 
 
-class TerminalPage(QWebEnginePage):
-    def acceptNavigationRequest(self, url, kind, main):
-        return main and url == QUrl.fromLocalFile(str(TERMINAL))
+PTY_READY = object()
 
 
 class Bridge(QObject):
@@ -96,6 +99,8 @@ class ShellView(QFrame):
         self.running = False
         self.report = lambda text: None
         self.closed = threading.Event()
+        self.pty_lock = threading.Lock()
+        self.pty = None
         self.outgoing = queue.Queue(maxsize=128)
         self.pending = 0
         self.incoming = queue.Queue(maxsize=64)
@@ -104,8 +109,78 @@ class ShellView(QFrame):
         split = QSplitter()
         split.setHandleWidth(12)
         box.addWidget(split, 1)
+        self.bridge = Bridge(self)
+        self.pane = Pane(transport, True)
+        self.pane.setMinimumWidth(214)
+        split.addWidget(self.pane)
+        self.host = QFrame()
+        self.host.setStyleSheet("QFrame#terminalHost{background:#0F192E;}")
+        self.host.setObjectName("terminalHost")
+        self.layers = QStackedLayout(self.host)
+        self.layers.setStackingMode(QStackedLayout.StackAll)
+        self.loading = LoadingPanel(
+            tr("正在初始化终端…"), self.restart_shell, terminal=True
+        )
+        self.layers.addWidget(self.loading)
+        split.addWidget(self.host)
+        split.setSizes([280, 710])
+        self.web = None
+        self.web_ready = self.pty_ready = self.opening = False
+        self.cancel = threading.Event()
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.poll)
+        self.watchdog = QTimer(self)
+        self.watchdog.setSingleShot(True)
+        self.watchdog.timeout.connect(
+            lambda: self.failed(tr("初始化终端超时，请检查 SSH 连接。"))
+        )
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self.web is None and not self.opening and not self.loading.retry.isVisible():
+            self.start()
+
+    def start(self):
+        if self.closed.is_set() or self.opening or self.running:
+            return
+        self.opening = True
+        self.pty_ready = self.web_ready = False
+        self.cwd = ""
+        self.pending = 0
+        self.outgoing = queue.Queue(maxsize=128)
+        self.incoming = queue.Queue(maxsize=64)
+        self.cancel = threading.Event()
+        self.layers.setCurrentWidget(self.loading)
+        self.loading.show_status(tr("正在初始化终端…"))
+        self.timer.start(25)
+        self.watchdog.start(25000)
+        # Start the PTY in parallel with the local renderer. The first real
+        # xterm fit replaces this provisional size before exposing input.
+        background(self.pump, self.cancel, self.incoming, self.outgoing)
+        QTimer.singleShot(20, self, self.load_terminal)
+
+    def load_terminal(self):
+        if self.closed.is_set() or not self.opening:
+            return
+        try:
+            if not self.web:
+                self.make_web()
+            self.web.load(QUrl.fromLocalFile(str(TERMINAL)))
+        except Exception as exc:
+            self.failed(tr("终端组件加载失败") + " · " + str(exc)[:180])
+
+    def make_web(self):
+        from PySide6.QtWebChannel import QWebChannel
+        from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineSettings
+        from PySide6.QtWebEngineWidgets import QWebEngineView
+
+        class TerminalPage(QWebEnginePage):
+            def acceptNavigationRequest(self, url, kind, main):
+                return main and url == QUrl.fromLocalFile(str(TERMINAL))
+
         self.web = QWebEngineView()
         self.web.setPage(TerminalPage(self.web))
+        self.web.page().setBackgroundColor(QColor("#0F192E"))
         self.web.setAcceptDrops(False)
         self.web.setContextMenuPolicy(Qt.CustomContextMenu)
         self.web.customContextMenuRequested.connect(self.menu)
@@ -113,18 +188,47 @@ class ShellView(QFrame):
             QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, False
         )
         self.channel = QWebChannel(self.web.page())
-        self.bridge = Bridge(self)
         self.channel.registerObject("shell", self.bridge)
         self.web.page().setWebChannel(self.channel)
-        self.pane = Pane(transport, True)
-        self.pane.setMinimumWidth(214)
-        split.addWidget(self.pane)
-        split.addWidget(self.web)
-        split.setSizes([280, 710])
-        self.timer = QTimer(self)
-        self.timer.timeout.connect(self.poll)
-        self.timer.start(25)
-        self.web.load(QUrl.fromLocalFile(str(TERMINAL)))
+        self.web.loadFinished.connect(self.loaded)
+        self.web.page().renderProcessTerminated.connect(self.renderer_stopped)
+        self.layers.addWidget(self.web)
+        self.loading.raise_()
+
+    def loaded(self, ok):
+        if not ok and self.opening:
+            self.failed(tr("终端组件加载失败"))
+
+    def renderer_stopped(self, *_):
+        if not self.closed.is_set():
+            self.failed(tr("终端组件已退出"))
+
+    def failed(self, reason):
+        if self.closed.is_set():
+            return
+        self.watchdog.stop()
+        self.timer.stop()
+        self.abort_pty()
+        self.running = self.opening = self.web_ready = self.pty_ready = False
+        self.report(reason)
+        self.layers.setCurrentWidget(self.loading)
+        self.loading.show_status(reason, failed=True)
+
+    def reveal(self):
+        if not self.opening or self.closed.is_set():
+            return
+        if not self.pty_ready or not self.web_ready:
+            if self.web_ready:
+                self.loading.show_status(tr("正在建立 SSH 会话…"))
+            return
+        self.watchdog.stop()
+        self.opening = False
+        self.running = True
+        self.loading.hide()
+        self.layers.setCurrentWidget(self.web)
+        if self.isVisible():
+            self.web.setFocus()
+            self.bridge.focusTerm.emit()
 
     def menu(self, point):
         menu = QMenu(self.web)
@@ -144,17 +248,13 @@ class ShellView(QFrame):
         menu.popup(self.web.mapToGlobal(point))
 
     def restart_shell(self):
-        if not self.running and not self.closed.is_set():
-            self.cwd = ""
-            self.web.reload()
+        self.start()
 
     def begin(self, cols, rows):
-        if self.running or self.closed.is_set():
-            return
-        self.outgoing = queue.Queue(maxsize=128)
-        self.pending = 0
-        self.running = True
-        background(self.pump, max(10, cols), max(3, rows))
+        if self.opening and not self.web_ready and not self.closed.is_set():
+            self.web_ready = True
+            self.outgoing.put_nowait((max(10, cols), max(3, rows)))
+            self.reveal()
 
     def enqueue(self, data):
         if not self.running:
@@ -186,8 +286,8 @@ class ShellView(QFrame):
             if (
                 QMessageBox.question(
                     self,
-                    "确认粘贴",
-                    "剪贴板包含换行或控制字符，粘贴可能立即执行命令。继续？",
+                    tr("确认粘贴"),
+                    tr("剪贴板包含换行或控制字符，粘贴可能立即执行命令。继续？"),
                     QMessageBox.Yes | QMessageBox.No,
                     QMessageBox.No,
                 )
@@ -203,24 +303,41 @@ class ShellView(QFrame):
             self.bridge.input("\x15cd -- " + shlex.quote(path) + "\r")
             self.bridge.focusTerm.emit()
 
-    def pump(self, cols, rows):
+    def abort_pty(self):
+        # get_pty and exec_command may wait for an SSH request acknowledgement.
+        # Closing just this channel wakes those waits and leaves the connection intact.
+        self.cancel.set()
+        with self.pty_lock:
+            channel, self.pty = self.pty, None
+        if channel is not None and not channel.closed:
+            background(channel.close)
+
+    def pump(self, cancel, incoming, outgoing):
         def post(value):
-            while not self.closed.is_set():
+            while not cancel.is_set():
                 try:
-                    self.incoming.put(value, timeout=0.1)
+                    incoming.put(value, timeout=0.1)
                     break
                 except queue.Full:
                     pass
 
         try:
             with self.transport.open_session(timeout=12) as channel:
-                channel.get_pty(term="xterm-256color", width=cols, height=rows)
+                with self.pty_lock:
+                    if cancel.is_set():
+                        return
+                    self.pty = channel
+                channel.settimeout(12)
+                channel.get_pty(term="xterm-256color", width=100, height=28)
+                if cancel.is_set():
+                    return
                 channel.exec_command(CMD)
+                post(PTY_READY)
                 decode = codecs.getincrementaldecoder("utf8")("replace")
-                while not self.closed.is_set():
+                while not cancel.is_set():
                     for _ in range(16):
                         try:
-                            msg = self.outgoing.get_nowait()
+                            msg = outgoing.get_nowait()
                         except queue.Empty:
                             break
                         if isinstance(msg, tuple):
@@ -232,10 +349,13 @@ class ShellView(QFrame):
                     elif channel.exit_status_ready() or channel.closed:
                         break
                     else:
-                        self.closed.wait(0.016)
+                        cancel.wait(0.016)
         except Exception as exc:
-            post("\r\n" + str(exc))
+            post((str(exc) or type(exc).__name__,))
         finally:
+            with self.pty_lock:
+                if self.cancel is cancel:
+                    self.pty = None
             post(None)
 
     def poll(self):
@@ -247,7 +367,7 @@ class ShellView(QFrame):
         )
         if self.timer.interval() != rate:
             self.timer.setInterval(rate)
-        if self.pending >= 3:
+        if self.pending >= 3 or not self.web_ready:
             return
         parts = []
         for _ in range(5):
@@ -255,8 +375,18 @@ class ShellView(QFrame):
                 text = self.incoming.get_nowait()
             except queue.Empty:
                 break
+            if text is PTY_READY:
+                self.pty_ready = True
+                self.reveal()
+                continue
+            if isinstance(text, tuple):
+                if self.opening:
+                    self.failed(tr("无法打开 SSH 终端") + " · " + text[0][:180])
+                    return
+                text = "\r\n" + text[0]
             if text is None:
                 self.running = False
+                self.timer.stop()
                 self.report(tr("终端会话已结束"))
                 parts.append(
                     "\r\n" + tr("终端已退出，右键选择「重开」可重新连接。") + "\r\n"
@@ -269,6 +399,11 @@ class ShellView(QFrame):
 
     def stop(self):
         self.closed.set()
+        self.running = self.opening = False
+        self.abort_pty()
+        self.watchdog.stop()
         self.pane.stop()
         self.timer.stop()
-        self.web.stop()
+        if self.web:
+            self.web.stop()
+            self.web.page().setWebChannel(None)

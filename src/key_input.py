@@ -4,9 +4,10 @@ from dataclasses import dataclass
 from io import StringIO
 from pathlib import Path
 
-import paramiko
-from cryptography.hazmat.primitives import serialization as fmt
-from cryptography.hazmat.primitives.asymmetric import ec, ed25519, rsa
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import paramiko
 
 MAX_INPUT = 128 * 1024
 BAD_FORMAT = "请粘贴一份完整的 SSH 私钥，包含 BEGIN 和 END 行。"
@@ -43,6 +44,10 @@ def normalize(text):
 
 
 def signer(text, passphrase):
+    import paramiko
+    from cryptography.hazmat.primitives import serialization as fmt
+    from cryptography.hazmat.primitives.asymmetric import ec, ed25519, rsa
+
     data = normalize(text)
     password = passphrase.encode("utf-8") if passphrase else None
     try:
@@ -87,7 +92,7 @@ def from_file(filename, passphrase):
 
 @dataclass(repr=False)
 class PastedKey:
-    key: paramiko.PKey
+    key: "paramiko.PKey"
     text: str
     phrase: str
 

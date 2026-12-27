@@ -71,7 +71,7 @@ struct Index {
   @State private port: string = '22'
   @State private user: string = ''
   @State private pwd: string = ''
-  @State private key: string = ''
+  @State private privateKey: string = ''
   @State private useKey: boolean = false
   @State private busy: boolean = false
   @State private hosts: Host[] = []
@@ -87,6 +87,8 @@ struct Index {
   @State @Watch('chartsChanged') private metric: number = 0
   @State private revision: number = 0
   @State private collapsed: string[] = []
+  @State private branch: string = ''
+  @State private leaf: string = ''
   private transcript: Scroller = new Scroller()
   private follow: boolean = true
   @State private status: string = ''
@@ -95,7 +97,7 @@ struct Index {
   @State private link: string = ''
   @State private external: boolean = false
   @State private env: string = ''
-  @State private enabled: boolean = false
+  @State private notificationsEnabled: boolean = false
   @State private info: string = ''
   private tabs: string[] = ['服务器','资源','训练','终端','文件','消息']
   private timer: number = -1
@@ -118,7 +120,7 @@ struct Index {
   aboutToDisappear(): void {
     this.lifetime++
     this.busy = false
-    this.key = ''
+    this.privateKey = ''
     this.pwd = ''
     clearInterval(this.timer)
     this.sessions.forEach((s:Server) => { this.close(s) })
@@ -129,20 +131,20 @@ struct Index {
   }
   private async event(message: string): Promise<void> {
     this.notices = [new Date().toLocaleTimeString() + '    ' + message].concat(this.notices).slice(0,100)
-    if (!this.enabled) return
+    if (!this.notificationsEnabled) return
     try {
       await notificationManager.publish({
         id: Math.floor(Date.now()/1000) % 100000,
-        content: {contentType:notificationManager.ContentType.NOTIFICATION_CONTENT_BASIC_TEXT,
+        content: {notificationContentType:notificationManager.ContentType.NOTIFICATION_CONTENT_BASIC_TEXT,
           normal:{title:'RemoteAnything',text:message}}
       })
-    } catch { this.enabled = false }
+    } catch { this.notificationsEnabled = false }
   }
   private async alerts(): Promise<void> {
-    if (this.enabled) { this.enabled = false; return }
+    if (this.notificationsEnabled) { this.notificationsEnabled = false; return }
     try {
       await notificationManager.requestEnableNotification(this.ctx)
-      this.enabled = await notificationManager.isNotificationEnabled()
+      this.notificationsEnabled = await notificationManager.isNotificationEnabled()
     } catch { this.info = '请在系统设置中开启通知' }
   }
   private async close(s: Server): Promise<void> {
@@ -175,6 +177,7 @@ struct Index {
     this.metrics = s.trace.slice()
     this.metric = 0
     this.collapsed = []
+    this.branch = this.leaf = ''
     this.follow = true
     this.command = ''
     this.link = s.link
@@ -191,13 +194,13 @@ struct Index {
     this.host = h?.host ?? ''
     this.port = h?.port ?? '22'
     this.user = h?.user ?? ''
-    this.key = ''
+    this.privateKey = ''
     this.pwd = ''
     this.page = '连接'
   }
   private async login(): Promise<void> {
     if (!this.host.trim() || !this.user.trim() || !/^\d{1,5}$/.test(this.port) ||
-      Number(this.port) < 1 || Number(this.port) > 65535 || (this.useKey ? !this.key : !this.pwd)) {
+      Number(this.port) < 1 || Number(this.port) > 65535 || (this.useKey ? !this.privateKey : !this.pwd)) {
       this.info = '请检查地址、端口和登录凭据'
       return
     }
@@ -224,7 +227,7 @@ struct Index {
         if (choice.index !== 1 || lifetime !== this.lifetime) return
         this.prefs.putSync('pin:'+endpoint,pin)
       }
-      await call(sessionId,'login',[address,addressPort,pin,user,this.pwd,this.useKey ? this.key.trim()+'\n' : ''])
+      await call(sessionId,'login',[address,addressPort,pin,user,this.pwd,this.useKey ? this.privateKey.trim()+'\n' : ''])
       if (lifetime !== this.lifetime || this.sessions.has(h.id)) {
         await call(sessionId,'close',[])
         return
@@ -241,7 +244,7 @@ struct Index {
     } catch (err) {
       if (lifetime === this.lifetime) this.info = (err as Error).message
     } finally {
-      if (lifetime === this.lifetime) { this.pwd = ''; this.key = ''; this.busy = false }
+      if (lifetime === this.lifetime) { this.pwd = ''; this.privateKey = ''; this.busy = false }
     }
   }
 
@@ -286,6 +289,10 @@ struct Index {
           const previous = this.metrics[this.metric]
           this.metrics = s.trace.slice()
           this.metric = Math.max(0,this.metrics.findIndex((t: Trace) => t.name === previous?.name && t.run === previous?.run))
+          if (this.branch && !this.metrics.some((t: Trace) => t.name.startsWith(this.branch + '/'))) {
+            this.branch = ''
+          }
+          if (this.leaf && !this.metrics.some((t: Trace) => t.name === this.leaf)) this.leaf = ''
           const active = this.sections()
           this.collapsed = this.collapsed.filter((section: string) => active.includes(section))
           this.status = s.status
@@ -354,7 +361,7 @@ struct Index {
           if (size <= 0 || size > 262144) throw new Error('私钥大小无效')
           const bytes = new ArrayBuffer(size)
           if (fs.readSync(file.fd,bytes) !== size) throw new Error('文件读取不完整')
-          this.key = util.TextDecoder.create('utf-8').decodeToString(new Uint8Array(bytes))
+          this.privateKey = util.TextDecoder.create('utf-8').decodeToString(new Uint8Array(bytes))
           this.useKey = true
         } else if (s) {
           await call(s.sessionId,op,[path,String(file.fd)])
@@ -375,11 +382,32 @@ struct Index {
     drawSeries(c, points || [])
   }
 
+  private children(folders: boolean): string[] {
+    const prefix = this.branch ? this.branch + '/' : ''
+    const values: Set<string> = new Set<string>()
+    this.metrics.forEach((t: Trace) => {
+      if (!t.name.startsWith(prefix)) return
+      const name = t.name.substring(prefix.length)
+      const slash = name.indexOf('/')
+      if (folders && slash > 0) values.add(name.substring(0, slash))
+      if (!folders && slash < 0 && name) values.add(name)
+    })
+    return Array.from(values).sort()
+  }
+  private chooseBranch(path: string, tag: string = ''): void {
+    this.branch = path
+    this.leaf = tag
+    this.collapsed = []
+  }
   private sections(): string[] {
+    if (this.branch || this.leaf) return [this.branch]
     return Array.from(new Set<string>(this.metrics.map((t: Trace) => metricSection(t.name))))
   }
   private tagsFor(section: string): string[] {
-    const tags = this.metrics.filter((t: Trace) => metricSection(t.name) === section).map((t: Trace) => t.name)
+    if (this.leaf) return [this.leaf]
+    const tags = this.metrics.filter((t: Trace) =>
+      this.branch ? t.name.startsWith(this.branch + '/') : metricSection(t.name) === section
+    ).map((t: Trace) => t.name)
     return Array.from(new Set<string>(tags))
   }
   private traceFor(tag: string): Trace {
@@ -409,8 +437,8 @@ struct Index {
         Button('粘贴密钥').onClick(() => this.useKey=true)
       }
       if (this.useKey) {
-        TextArea({placeholder:'粘贴 PEM 或 OpenSSH 私钥',text:this.key}).height(92)
-          .onChange((v: string) => this.key=v)
+        TextArea({placeholder:'粘贴 PEM 或 OpenSSH 私钥',text:this.privateKey}).height(92)
+          .onChange((v: string) => this.privateKey=v)
       }
       TextInput({placeholder:this.useKey ? '私钥口令（如有）' : '密码',text:this.pwd})
         .type(InputType.Password).onChange((v: string) => this.pwd=v)
@@ -510,6 +538,7 @@ struct Index {
             this.metrics=[]
             this.metric=0
             this.collapsed=[]
+            this.branch = this.leaf = ''
             this.status='同步中'
           }
         })
@@ -542,6 +571,31 @@ struct Index {
         }.panel()
       } else {
         Text(this.status || '输入目录后轻触内置看板开始同步').fontColor(dim).fontSize(12)
+        if (this.branch) {
+          Row({space:10}) {
+            Button('上一级').fontSize(14).backgroundColor('#E8EEFF').fontColor(blue)
+              .onClick(() => this.chooseBranch(this.branch.substring(0,Math.max(0,this.branch.lastIndexOf('/')))))
+            Text(this.branch).fontWeight(600).fontSize(14).fontColor(navy).layoutWeight(1)
+              .maxLines(1).textOverflow({overflow:TextOverflow.Ellipsis})
+          }.width('100%')
+        }
+        if (this.metrics.length > 1 || this.branch) {
+          Scroll() {
+            Row({space:8}) {
+              Button(this.branch ? '全部子项' : '全部指标').fontSize(14)
+                .backgroundColor(this.leaf ? '#E8EEFF' : blue).fontColor(this.leaf ? blue : Color.White)
+                .onClick(() => this.chooseBranch(this.branch))
+              ForEach(this.children(true), (folder: string) => {
+                Button(folder + '  ›').fontSize(14).fontColor(blue).backgroundColor('#E8EEFF')
+                  .onClick(() => this.chooseBranch((this.branch ? this.branch + '/' : '') + folder))
+              }, (folder: string) => 'path/' + this.branch + '/' + folder)
+              ForEach(this.children(false), (name: string) => {
+                Button(name).fontSize(14).backgroundColor('#E8EEFF').fontColor(blue)
+                  .onClick(() => this.chooseBranch(this.branch,(this.branch ? this.branch + '/' : '') + name))
+              }, (name: string) => 'leaf/' + this.branch + '/' + name)
+            }
+          }.scrollable(ScrollDirection.Horizontal).width('100%')
+        }
         ForEach(this.sections(), (section: string) => {
           Row({space:10}) {
             Text(section || '未分组').fontColor(navy).fontWeight(700).fontSize(18).layoutWeight(1)
@@ -649,7 +703,7 @@ struct Index {
             if (this.page==='服务器') { this.home() }
             else if (this.page==='连接') { this.loginForm() }
             else if (this.page==='消息') {
-              Button(this.enabled?'关闭系统通知':'开启系统通知').onClick(() => this.alerts())
+              Button(this.notificationsEnabled?'关闭系统通知':'开启系统通知').onClick(() => this.alerts())
               ForEach(this.notices,(n: string) => { Text(n).fontColor(navy).panel() })
             } else if (this.page==='资源') { this.resourcesView() }
             else if (this.page==='训练') { this.trainingView() }
@@ -670,7 +724,7 @@ struct Index {
               .fontColor(this.page===tab?blue:dim).onClick(() => {
                 this.page = tab==='服务器' || tab==='消息' || this.selected ? tab : '服务器'
                 this.info = ''
-                this.key = ''
+                this.privateKey = ''
                 this.pwd = ''
               })
           })

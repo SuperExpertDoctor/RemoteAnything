@@ -2,14 +2,23 @@
 
 from pathlib import Path
 
-from PySide6.QtCore import QSignalBlocker, Qt, QTimer
-from PySide6.QtGui import QColor
-from PySide6.QtWidgets import QFrame, QLineEdit, QTreeWidget, QTreeWidgetItem
+from PySide6.QtCore import QRect, QSignalBlocker, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QPainter
+from PySide6.QtWidgets import (
+    QFrame,
+    QLineEdit,
+    QTreeWidget,
+    QTreeWidgetItem,
+    QStyle,
+    QStyledItemDelegate,
+    QStyleOptionViewItem,
+)
 
 from i18n import tr
-from visual import BLUE, GRAY, INK, TEAL, frame, icon, label, layout, line, tone
+from visual import BLUE, GRAY, INK, TEAL, button, frame, icon, label, layout, line, tone
 
 from . import controls
+from .notebook import native
 
 
 def check_style(kind):
@@ -21,8 +30,84 @@ def check_style(kind):
     """
 
 
-def tree(title):
-    widget = QTreeWidget()
+BRANCH = Qt.UserRole + 1
+COUNT = Qt.UserRole + 2
+MORE = Qt.UserRole + 3
+LEAF_BATCH = 128
+
+
+class BranchDelegate(QStyledItemDelegate):
+    """Paint one compact count per branch, leaving the full row for leaf names."""
+
+    def paint(self, painter, option, index):
+        count = index.data(COUNT)
+        if count is None:
+            super().paint(painter, option, index)
+            return
+        value = str(count)
+        width = max(23, option.fontMetrics.horizontalAdvance(value) + 10)
+        rect = option.rect
+        copy = QStyleOptionViewItem(option)
+        if rect.width() < 80:
+            super().paint(painter, option, index)
+            return
+        copy.rect = rect.adjusted(0, 0, -width - 4, 0)
+        super().paint(painter, copy, index)
+        painter.save()
+        pill = QRect(rect.right() - width - 2, rect.center().y() - 9, width, 19)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(118, 144, 188, 30))
+        painter.drawRoundedRect(pill, 6, 6)
+        painter.setPen(QColor(tone(GRAY)))
+        font = option.font
+        font.setBold(False)
+        font.setPixelSize(11)
+        painter.setFont(font)
+        painter.drawText(pill, Qt.AlignCenter, value)
+        painter.restore()
+
+
+class MetricTree(QTreeWidget):
+    """Separate tree navigation, checkbox toggles and metric selection."""
+
+    requested = Signal(object)
+
+    def mousePressEvent(self, event):
+        self._pressed = None
+        if event.button() == Qt.LeftButton:
+            point = event.position().toPoint()
+            item = self.itemAt(point)
+            if item and self.visualItemRect(item).contains(point):
+                option = QStyleOptionViewItem()
+                self.initViewItemOption(option)
+                idx = self.indexFromItem(item)
+                self.itemDelegate().initStyleOption(option, idx)
+                option.rect = self.visualRect(idx)
+                check = self.style().subElementRect(
+                    QStyle.SE_ItemViewItemCheckIndicator, option, self
+                )
+                if item.data(0, BRANCH) is not None or not check.contains(point):
+                    self._pressed = item
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        item = getattr(self, "_pressed", None)
+        self._pressed = None
+        super().mouseReleaseEvent(event)
+        if item is not None and self.itemAt(event.position().toPoint()) is item:
+            self.requested.emit(item)
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key_Enter, Qt.Key_Return) and self.currentItem():
+            self.requested.emit(self.currentItem())
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+
+def tree(title, cls=QTreeWidget):
+    widget = cls()
     widget.setAccessibleName(tr(title))
     widget.setHeaderHidden(True)
     widget.setUniformRowHeights(True)
@@ -31,7 +116,7 @@ def tree(title):
     widget.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
     widget.setStyleSheet(
         f"""
-        QTreeWidget {{ border: none; background: transparent; }}
+        QTreeWidget {{ border: none; background: transparent; selection-background-color: transparent; show-decoration-selected: 0; }}
         QTreeWidget::item {{ height: 30px; padding: 0 3px; border-radius: 5px; }}
         QTreeWidget::item:hover, QTreeWidget::item:selected {{
             background: rgba(82,115,222,0.10); color: {tone(INK)};
@@ -67,18 +152,21 @@ class Filters(QFrame):
     def __init__(self, studio, src):
         super().__init__()
         self.setObjectName("card")
-        self.setFixedWidth(190 if studio.compact else 224)
-        side = layout(self, True, (13, 13, 13, 12), 8)
+        self.setFixedWidth(studio.filter_width())
+        side = layout(self, True, (12, 11, 12, 10), 6)
+        self.sections = {}
+        self.section_state = src.filters.get("sections", {}).copy()
+        self.studio = studio
         from .instances import key
 
         manager = studio.manager
-        dirs = [(n, j) for n, j in manager.jobs if j.board.mode == "launch"]
+        dirs = [(n, j) for n, j in manager.jobs if native(j)]
         if len(dirs) > 1:
-            count = heading(side, "日志目录", "folder")
+            count = self.section_header(side, "日志目录", "folders")
             count.setText(f"{len(studio.sources)} / {len(dirs)}")
             self.folders = tree("日志目录")
             self.folders.setRootIsDecorated(False)
-            self.folders.setFixedHeight(30 * min(4, len(dirs)) + 2)
+            self.folders.setFixedHeight(30 * min(3, len(dirs)) + 2)
             for n, j in dirs:
                 item = QTreeWidgetItem(
                     self.folders,
@@ -100,11 +188,11 @@ class Filters(QFrame):
             )
             side.addWidget(self.folders)
             line(side)
-        self.run_count = heading(side, "实验", "all")
+        self.run_count = self.section_header(side, "实验", "runs")
         self.runs = tree("实验")
         self.runs.setRootIsDecorated(False)
         runs = src.runs
-        self.runs.setFixedHeight(30 * min(4, len(runs)) + 2)
+        self.runs.setFixedHeight(30 * min(3 if len(dirs) > 1 else 4, len(runs)) + 2)
         self.run_items = {}
         for i, run in enumerate(runs):
             name = src.job.board.name if run == "." else run
@@ -124,25 +212,10 @@ class Filters(QFrame):
         self.search.setClearButtonEnabled(True)
         self.search.addAction(icon("search", GRAY), QLineEdit.LeadingPosition)
         side.addWidget(self.search)
-        self.tags = tree("显示指标")
-        self.tags.setMinimumHeight(92)
-        self.groups = {}
-        self.tag_items = {}
-        for tag in studio.all_tags(src):
-            key = tag.partition("/")[0] if "/" in tag else ""
-            group = self.groups.get(key)
-            if group is None:
-                group = QTreeWidgetItem(self.tags, [key or tr("其他")])
-                self.groups[key] = group
-                font = group.font(0)
-                font.setBold(True)
-                group.setFont(0, font)
-            caption = studio.caption(src, tag)
-            if caption == tag and key:
-                caption = tag.partition("/")[2] or tag
-            item = QTreeWidgetItem(group, [caption])
-            item.setData(0, Qt.UserRole, tag)
-            self.tag_items[tag] = item
+        self.tags = tree("显示指标", MetricTree)
+        self.tags.setMinimumHeight(112)
+        self.fit_sections()
+        self.build_index(studio, src)
         self.empty = label(side, tr("没有匹配的指标"), 13, GRAY)
         side.addWidget(self.tags, 1)
         self.sync(studio, src)
@@ -150,16 +223,10 @@ class Filters(QFrame):
         self.runs.itemDoubleClicked.connect(
             lambda it, _: controls.edit_run(studio, it.data(0, Qt.UserRole))
         )
-        self.tags.itemChanged.connect(
-            lambda it, _: studio.toggle_tag(
-                it.data(0, Qt.UserRole), it.checkState(0) == Qt.Checked
-            )
-        )
         state = src.filters
-        self.folded = set(state.get("folded", ()))
         self.query = state.get("query", "")
         self.search.setText(self.query)
-        self.search.textChanged.connect(self.match)
+        self.search.textChanged.connect(self.search_changed)
         self.match(self.search.text())
         if self.query:
             for key in state.get("search_folded", ()):
@@ -171,10 +238,52 @@ class Filters(QFrame):
             (self.tags, self.tag_items, "tag"),
         ):
             current = items.get(state.get(key))
+            if view is self.tags and state.get("branch") is not None:
+                current = self.groups.get(state["branch"])
             if current and not current.isHidden():
                 view.setCurrentItem(current)
             if offset := state.get(key + "_offset", 0):
                 self.pending_offsets[view] = offset
+
+    def section_header(self, side, title, name):
+        row = frame(side, gap=6)
+        toggle = button(
+            row,
+            tr(title),
+            lambda: self.toggle_section(name),
+            "link",
+            "chevronDown",
+            tr(title),
+        )
+        toggle.setStyleSheet(
+            "QPushButton#link{min-height:24px;padding:0;text-align:left;font-size:14px;font-weight:600;color:"
+            + tone(INK)
+            + ";}"
+        )
+        toggle.setCheckable(True)
+        row.setStretch(0, 1)
+        self.sections[name] = toggle
+        return chip(row, "")
+
+    def toggle_section(self, name):
+        self.section_state[name] = self.sections[name].isChecked()
+        self.fit_sections()
+
+    def fit_sections(self):
+        # Allocate the space to the tag tree first. The active folder can
+        # also be changed through the toolbar on a compact display.
+        budget = self.studio.w.scroll.viewport().height() - 145 - 292
+        for name in ("runs", "folders"):
+            if name not in self.sections:
+                continue
+            view = getattr(self, name)
+            btn = self.sections[name]
+            visible = self.section_state.get(name, budget >= view.height())
+            if visible:
+                budget -= view.height() + 6
+            view.setVisible(visible)
+            btn.setChecked(visible)
+            btn.setIcon(icon("chevronDown" if visible else "chevronRight", BLUE))
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -192,7 +301,9 @@ class Filters(QFrame):
             self.folded = self.collapsed()
         src.filters = {
             "query": self.search.text(),
+            "sections": self.section_state.copy(),
             "folded": self.folded,
+            "known": set(self.groups),
             "search_folded": self.collapsed() if self.query else set(),
         }
         for view, key in ((self.runs, "run"), (self.tags, "tag")):
@@ -201,33 +312,235 @@ class Filters(QFrame):
             )
             if view.currentItem():
                 src.filters[key] = view.currentItem().data(0, Qt.UserRole)
+                if key == "tag":
+                    src.filters["branch"] = view.currentItem().data(0, BRANCH)
 
     def collapsed(self):
         return {key for key, group in self.groups.items() if not group.isExpanded()}
+
+    def build_index(self, studio, src):
+        # Index full tag keys once. Child items in folded branches of a large
+        # run are only materialised when that branch is first expanded.
+        self.groups = {}
+        self.tag_items = {}
+        self.leaves = {}
+        self.search_keys = {}
+        self.captions = {}
+        self.parents = {}
+        self.counts = {}
+        self.picked_tags = set(studio.visible_tags(src))
+        self.shown = None
+        self.more = {}
+        self.materialized = {}
+        self.tags.setIndentation(14)
+        self.tags.setTextElideMode(Qt.ElideMiddle)
+        self.tags.setExpandsOnDoubleClick(False)
+        self.tags.setItemDelegate(BranchDelegate(self.tags))
+        self.tags.itemExpanded.connect(self.expand_group)
+        self.tags.requested.connect(self.open_node)
+        self.descendants = {}
+        bold = self.tags.font()
+        bold.setBold(True)
+        for tag in studio.all_tags(src):
+            # Bound nesting for malformed event data. A very long suffix is
+            # kept as one leaf, with the original tag still used for identity.
+            parts = tag.strip("/").split("/", 32)
+            title = studio.caption(src, tag)
+            if title == tag:
+                title = parts[-1] or tag
+            self.captions[tag] = title
+            self.search_keys[tag] = (tag + " " + title).casefold()
+            parent = None
+            for text in parts[:-1] or [""]:
+                path = text if parent is None else parent + "/" + text
+                if path not in self.groups:
+                    item = QTreeWidgetItem(
+                        self.tags if parent is None else self.groups[parent],
+                        [text or tr("其他")],
+                    )
+                    item.setFont(0, bold)
+                    item.setData(0, BRANCH, path)
+                    item.setData(0, Qt.AccessibleDescriptionRole, path)
+                    self.groups[path] = item
+                    self.parents[path] = parent
+                    self.counts[path] = 0
+                self.descendants.setdefault(path, []).append(tag)
+                self.counts[path] += 1
+                parent = path
+            self.leaves.setdefault(parent, []).append(tag)
+        for path, item in self.groups.items():
+            item.setData(0, COUNT, self.counts[path])
+            item.setChildIndicatorPolicy(QTreeWidgetItem.ShowIndicator)
+        self.folded = set(src.filters.get("folded", ()))
+        if len(self.captions) > 80:
+            active = set()
+            for path, tags in self.leaves.items():
+                if not self.picked_tags.isdisjoint(tags):
+                    while path is not None:
+                        active.add(path)
+                        path = self.parents[path]
+            self.folded.intersection_update(self.groups)
+            self.folded.update(
+                self.groups.keys() - active - src.filters.get("known", set())
+            )
+        self.tags.itemChanged.connect(self.change_tag)
+        self.delay = QTimer(self)
+        self.delay.setSingleShot(True)
+        self.delay.setInterval(90)
+        self.delay.timeout.connect(lambda: self.match(self.search.text()))
+
+    def expand_group(self, branch, more=False):
+        path = branch.data(0, BRANCH)
+        if path is None or path not in self.leaves:
+            return
+        with QSignalBlocker(self.tags):
+            all_tags = self.leaves[path]
+            matching = (
+                all_tags
+                if self.shown is None
+                else [t for t in all_tags if t in self.shown]
+            )
+            limit = self.materialized.get(path, LEAF_BATCH) + (
+                LEAF_BATCH if more else 0
+            )
+            self.materialized[path] = limit
+            extra = self.more.get(path)
+            if extra:
+                branch.takeChild(branch.indexOfChild(extra))
+            remaining = 0
+            for pos, tag in enumerate(matching):
+                if tag in self.tag_items:
+                    continue
+                if pos >= limit and tag not in self.picked_tags:
+                    remaining += 1
+                    continue
+                item = QTreeWidgetItem(branch, [self.captions[tag]])
+                item.setData(0, Qt.UserRole, tag)
+                item.setData(0, Qt.AccessibleDescriptionRole, tag)
+                self.tag_items[tag] = item
+                self.mark(item, tag in self.picked_tags)
+            if remaining:
+                if extra is None:
+                    self.more[path] = extra = QTreeWidgetItem()
+                    extra.setData(0, MORE, path)
+                    extra.setForeground(0, QColor(tone(BLUE)))
+                extra.setText(0, tr("再显示 {0} 项").format(min(remaining, LEAF_BATCH)))
+                branch.addChild(extra)
+            elif extra:
+                self.more.pop(path)
+
+    def open_node(self, item):
+        if self.studio.filters is not self:
+            return
+        more = item.data(0, MORE)
+        if more is not None:
+            self.expand_group(self.groups[more], more=True)
+            return
+        path = item.data(0, BRANCH)
+        if path is None:
+            self.studio.open_metrics([item.data(0, Qt.UserRole)])
+            return
+        tags = self.descendants[path]
+        if self.shown is not None:
+            tags = [tag for tag in tags if tag in self.shown]
+        item.setExpanded(True)
+        self.studio.open_metrics(tags, path)
+
+    def change_tag(self, item, _):
+        tag = item.data(0, Qt.UserRole)
+        if tag is None or self.studio.filters is not self:
+            return
+        selected = item.checkState(0) == Qt.Checked
+        if selected:
+            self.picked_tags.add(tag)
+        else:
+            self.picked_tags.discard(tag)
+        with QSignalBlocker(self.tags):
+            self.mark(item, selected)
+        self.studio.toggle_tag(tag, selected)
+
+    def search_changed(self, text):
+        if text and len(self.captions) > 256:
+            self.delay.start()
+        else:
+            self.delay.stop()
+            self.match(text)
 
     def match(self, query):
         if query and not self.query:
             self.folded = self.collapsed()
         self.query = query
         needle = query.casefold().strip()
+        shown = (
+            {tag for tag, text in self.search_keys.items() if needle in text}
+            if needle
+            else None
+        )
+        changed = (
+            self.tag_items.keys()
+            if self.shown is None or shown is None
+            else self.shown ^ shown
+        )
+        self.shown = shown
+        counts = {}
+        # Expand a bounded preview for a broad query. A narrow query can
+        # still reach a late leaf directly, even in a single huge namespace.
+        preview = None
+        if shown is not None and len(shown) > LEAF_BATCH:
+            preview = set()
+            remaining = LEAF_BATCH
+            for path, tags in self.leaves.items():
+                count = sum(tag in shown for tag in tags)
+                if count:
+                    remaining -= count
+                    while path is not None:
+                        preview.add(path)
+                        path = self.parents[path]
+                if remaining <= 0:
+                    break
         with QSignalBlocker(self.tags):
-            for tag, item in self.tag_items.items():
-                item.setHidden(needle not in (item.text(0) + " " + tag).casefold())
-            for key, group in self.groups.items():
-                group.setHidden(
-                    all(group.child(i).isHidden() for i in range(group.childCount()))
+            for tag in changed:
+                item = self.tag_items.get(tag)
+                if item is not None:
+                    item.setHidden(shown is not None and tag not in shown)
+            # Accumulate from children, so parent visibility is independent of
+            # the previous filter and sibling order.
+            for path, group in reversed(self.groups.items()):
+                if shown is None:
+                    total = self.counts[path]
+                else:
+                    total = counts.get(path, 0) + sum(
+                        tag in shown for tag in self.leaves.get(path, ())
+                    )
+                    parent = self.parents[path]
+                    counts[parent] = counts.get(parent, 0) + total
+                group.setHidden(not total)
+                group.setData(0, COUNT, total)
+                expanded = bool(total) and (
+                    (preview is None or path in preview)
+                    if needle
+                    else path not in self.folded
                 )
-                group.setExpanded(bool(query) or key not in self.folded)
-        self.empty.setVisible(all(g.isHidden() for g in self.groups.values()))
+                if expanded:
+                    self.expand_group(group)
+                group.setExpanded(expanded)
+        self.empty.setVisible(not (self.captions if shown is None else shown))
+
+    @staticmethod
+    def mark(item, selected):
+        item.setCheckState(0, Qt.Checked if selected else Qt.Unchecked)
+        item.setForeground(0, QColor(tone(BLUE if selected else INK)))
 
     def sync(self, studio, src):
-        for view, items, picked, count in (
-            (self.runs, self.run_items, set(studio.chosen(src)), self.run_count),
-            (self.tags, self.tag_items, set(studio.visible_tags(src)), self.tag_count),
-        ):
-            count.setText(f"{len(picked)} / {len(items)}")
-            with QSignalBlocker(view):
-                for key, item in items.items():
-                    selected = key in picked
-                    item.setCheckState(0, Qt.Checked if selected else Qt.Unchecked)
-                    item.setForeground(0, QColor(tone(BLUE if selected else INK)))
+        runs = set(studio.chosen(src))
+        self.run_count.setText(f"{len(runs)} / {len(self.run_items)}")
+        with QSignalBlocker(self.runs):
+            for run, item in self.run_items.items():
+                self.mark(item, run in runs)
+        picked = set(studio.visible_tags(src))
+        self.tag_count.setText(f"{len(picked)} / {len(self.captions)}")
+        with QSignalBlocker(self.tags):
+            for tag in self.picked_tags ^ picked:
+                if tag in self.tag_items:
+                    self.mark(self.tag_items[tag], tag in picked)
+        self.picked_tags = picked

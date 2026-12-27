@@ -12,14 +12,14 @@ from types import SimpleNamespace
 
 sys.path.insert(0, "src")
 from remote import start_command
-from boards.worker import inspect_all, stop_owned
+from boards.worker import inspect_all, stop_owned, tmux
 
 if __name__ == "__main__":
     if not shutil.which("tmux"):
         raise SystemExit("Requires tmux")
     owner = uuid.uuid4().hex
 
-    def launch(path, env=os.environ["RA_TB_TEST_ENV"]):
+    def launch(path, env=os.environ["RA_TB_TEST_ENV"], runtime="tmux"):
         cfg = SimpleNamespace(
             env=env,
             conda=os.environ["CONDA_EXE"],
@@ -27,6 +27,7 @@ if __name__ == "__main__":
             remote=0,
             last_remote=0,
             reserved_remote=[],
+            runtime=runtime,
         )
         return subprocess.Popen(
             start_command(cfg, owner),
@@ -65,10 +66,77 @@ if __name__ == "__main__":
                 == details[paths[0]]["pid"]
             )
             assert not stop_owned(paths[0], owner, dict(details[paths[0]], birth="0"))
-            assert stop_owned(paths[0], owner, details[paths[0]])
+            # Simulate a user ending TensorBoard with remain-on-exit enabled.
+            # Only interact with the private pane just launched by this test.
+            pane = details[paths[0]]["pane"]
+            assert not tmux(
+                "set-option", "-w", "-t", pane, "remain-on-exit", "on"
+            ).returncode
+            assert not tmux("send-keys", "-t", pane, "C-c").returncode
+            for _ in range(80):
+                if (
+                    tmux(
+                        "display-message", "-p", "-t", pane, "#{pane_dead}"
+                    ).stdout.strip()
+                    == "1"
+                ):
+                    break
+                time.sleep(0.125)
+            else:
+                raise AssertionError("The ephemeral test pane did not stop")
+            assert set(inspect_all(paths, owner)) == {paths[1]}
+            recovered = launch(paths[0]).communicate(timeout=98)[0]
+            assert "RA_STARTED" in recovered, recovered
+            after = inspect_all(paths, owner)
+            assert after[paths[0]]["pid"] != details[paths[0]]["pid"]
+            for key in ("pid", "birth", "name", "pane", "port"):
+                assert after[paths[1]][key] == details[paths[1]][key]
+            print("DEAD PANE REPLACED")
+            assert stop_owned(paths[0], owner, after[paths[0]])
             time.sleep(0.5)
             assert set(inspect_all(paths, owner)) == {paths[1]}
             print("TMUX INTEGRATION PASSED")
+            # Run a channel-bound service with tmux installed and another session live.
+            direct = launch(paths[0], runtime="direct")
+            try:
+                import select
+
+                output = b""
+                until = time.monotonic() + 60
+                while b"RA_STARTED " not in output and time.monotonic() < until:
+                    if select.select([direct.stdout], [], [], 1)[0]:
+                        chunk = os.read(direct.stdout.fileno(), 8192)
+                        if not chunk:
+                            break
+                        output += chunk
+                assert b"RA_DIRECT" in output and b"RA_STARTED " in output, output
+                pid = int(output.split(b"RA_CHILD ")[1].split()[0])
+                port = int(output.split(b"RA_STARTED ")[1].split()[0])
+                assert port != details[paths[1]]["port"]
+                direct.stdin.write(".")
+                direct.stdin.flush()
+                for _ in range(90):
+                    try:
+                        with urllib.request.urlopen(
+                            f"http://127.0.0.1:{port}/", timeout=2
+                        ) as res:
+                            assert b"tensorboard" in res.read().lower()
+                        break
+                    except OSError:
+                        time.sleep(0.2)
+                else:
+                    raise AssertionError("Direct TensorBoard did not become ready")
+                assert set(inspect_all(paths, owner)) == {paths[1]}
+                existing = launch(paths[0]).communicate(timeout=20)[0]
+                assert (
+                    f"RA_EXTERNAL {port}" in existing and "RA_STARTED " not in existing
+                )
+            finally:
+                direct.stdin.close()
+                direct.wait(timeout=12)
+            assert not os.path.exists(f"/proc/{pid}")
+            assert set(inspect_all(paths, owner)) == {paths[1]}
+            print("SSH DIRECT INTEGRATION PASSED")
         finally:
             for path, info in inspect_all(paths, owner).items():
                 print("cleanup", info["name"], stop_owned(path, owner, info))

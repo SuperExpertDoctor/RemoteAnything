@@ -21,34 +21,13 @@ if not isinstance(task,socket.socket):
         print("RA_MANAGED "+json.dumps(task),flush=True)
         print("RA_STARTED "+str(task["port"]),flush=True)
     sys.exit(0)
-print("RA_COMPAT", flush=True)
+print("RA_DIRECT", flush=True)
 
-import importlib.util, os, select, signal, socket, subprocess, sys, time
+import select, signal
 
 folder, port,last,reserved = sys.argv[1:5]
-if not os.path.isdir(folder) or not os.access(folder, os.R_OK | os.X_OK):
-    sys.exit("无法读取日志目录，请检查远端路径和权限。")
-if importlib.util.find_spec("tensorboard") is None:
-    sys.exit("该环境缺少 TensorBoard，请在此环境执行 python -m pip install tensorboard")
-manual=int(port)
-blocked={int(n) for n in reserved.split(',') if n}
-candidates=[manual] if manual else ([int(last)] if int(last) else [])+list(range(6006,6134))+[0]
-# Serialize automatic launch selection across concurrent sessions on this host.
-for candidate in dict.fromkeys(candidates):
-    if not manual and candidate in blocked:continue
-    lock=socket.socket(socket.AF_UNIX)
-    try:
-        with socket.socket() as check:
-            check.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
-            check.bind(("127.0.0.1",candidate))
-            check.listen()
-            port=str(check.getsockname()[1])
-            lock.bind("\0RemoteAnything.tensorboard."+port)
-            break
-    except OSError as e:
-        lock.close()
-        if manual:sys.exit("无法监听远端端口 "+port+"，请更换端口或选择仅转发。"+str(e))
-else:sys.exit("远端没有可用端口")
+number,lock = reserve_port(port,last,reserved)
+port = str(number)
 
 def stop(*args):
     raise SystemExit(0)
@@ -62,6 +41,9 @@ child = subprocess.Popen(
      "--port", port, "--logdir", folder],
     start_new_session=True, stdin=subprocess.DEVNULL)
 try:
+    # Popen has completed exec. Future launches can now identify this child in
+    # /proc and offer forwarding without taking ownership of this SSH session.
+    task.close()
     print("RA_CHILD "+str(child.pid),flush=True)
     print("RA_STARTED " + port, flush=True)
     deadline = time.monotonic() + 60
@@ -121,7 +103,7 @@ if [ ! -x "$CONDA_PREFIX/bin/python" ]; then
     exit 1
 fi
 cd "$HOME"
-exec "$CONDA_PREFIX/bin/python" -u -c "$program" "$folder" "$port" "$6" "$7" "$8"
+exec "$CONDA_PREFIX/bin/python" -u -c "$program" "$folder" "$port" "$6" "$7" "$8" "$9"
 """
 
 
@@ -141,5 +123,6 @@ def start_command(config, owner=""):
             str(config.last_remote),
             ",".join(map(str, config.reserved_remote)),
             owner,
+            getattr(config, "runtime", "tmux"),
         ]
     )

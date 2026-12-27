@@ -43,6 +43,7 @@ from .filters import Filters, check_style, chip
 from .model import stats
 from .service import Service
 from .instances import Instances
+from .notebook import native
 
 COLORS = [
     "#3862EA",
@@ -69,10 +70,14 @@ TAGS = {
 }
 
 
+PAGE_SIZE = 16
+
+
 class Studio(Service):
     def __init__(self, w):
         super().__init__(w)
         self.manager = Instances(self)
+        self.website = None
         self.sources = []
         self.charts = []
         self.watch = None
@@ -81,16 +86,45 @@ class Studio(Service):
         self.last_width = 0
         self.compact = self.narrow = False
         self.viewing = False
+        self.fill_page = False
         self.mode_key = None
         self.links = False
         self.limit = 2000
         self.active_key = None
         self.status_label = None
+        self.pager = self.previous_metrics = self.next_metrics = self.metric_range = (
+            None
+        )
         self.filters = self.pane = self.grid = None
         self.filters_hidden = self.prefs.value("split/filtersHidden", False, type=bool)
         self.page_source = None
 
+    def release(self, node):
+        if self.website and self.website.job in node.jobs:
+            self.website.dispose()
+            self.website = None
+        self.selected.pop(node, None)
+        if hasattr(node, "notebook"):
+            del node.notebook
+        super().release(node)
+
+    def clear(self):
+        if self.website:
+            self.website.dispose()
+            self.website = None
+        self.reset_page()
+        super().clear()
+
+    def release_website(self):
+        if self.website and self.website.isHidden():
+            self.website.dispose()
+            self.website = None
+
     def reset_page(self):
+        if self.website:
+            self.website.hide()
+            self.website.setParent(self.w)
+            QTimer.singleShot(0, self.w, self.release_website)
         self.manager.reset()
         self.sources = []
         self.comparing.clear()
@@ -99,11 +133,15 @@ class Studio(Service):
             self.filters.remember(self.page_source)
             if self.pane and isValid(self.pane):
                 self.page_source.grid_offset = self.pane.verticalScrollBar().value()
+        self.pager = self.previous_metrics = self.next_metrics = self.metric_range = (
+            None
+        )
         self.filters = self.pane = self.grid = self.page_source = None
         self.filter_button = None
         self.viewing = False
+        self.fill_page = False
         self.charts = []
-        self.status_label = self.table = self.watch = None
+        self.status_label = self.table = self.watch = self.summary = self.amount = None
 
     def density(self):
         width = self.w.scroll.width()
@@ -116,6 +154,11 @@ class Studio(Service):
 
     def tick(self):
         super().tick()
+        if self.filters and isValid(self.filters) and self.filters.isVisible():
+            height = self.w.scroll.viewport().height()
+            if getattr(self.filters, "last_height", 0) != height:
+                self.filters.last_height = height
+                self.filters.fit_sections()
         if (
             self.w.page == 1
             and self.w.screens.currentWidget() is self.w.root
@@ -157,7 +200,7 @@ class Studio(Service):
     def all_tags(self, src):
         return (
             sorted({t for x in self.sources for t in x.tags})
-            if self.sources
+            if len(self.sources) > 1
             else src.tags
         )
 
@@ -197,8 +240,11 @@ class Studio(Service):
         self.store(self.current)
         self.w.render()
 
-    def set_opt(self, key, value):
+    def set_opt(self, key, value, *, paging=False):
         s = self.current
+        if key == "tags" and not paging:
+            s.metric_pages = None
+            self.update_pager(s)
         s.config[key] = value
         if key == "elapsed":
             s.cursor = s.zoom = None
@@ -223,40 +269,75 @@ class Studio(Service):
             self.refresh_charts()
 
     def select(self, n, j):
+        if not native(j):
+            return
         self.selected[self.w.filter] = j
         self.manager.open_board([(n, j)])
 
     def switch(self, use_link):
-        self.prefs.setValue(self.mode_key + "list", use_link)
-        self.w.render(False)
+        if use_link:
+            self.manager.show_tab(None)
+        else:
+            book = self.manager.book
+            if book:
+                token = next(
+                    (t for t in reversed(book.entries) if t[0] == "chart"), None
+                )
+                if token:
+                    self.manager.show_tab(token)
+                    return
+            chosen = [(n, j) for n, j in self.manager.selected() if native(j)]
+            if chosen:
+                self.manager.open_board(chosen[:8])
 
-    def primary(self, src):
-        self.selected[self.w.filter] = src.job
-        self.w.render(False)
+    def primary(self, n, j):
+        """Keep other comparison directories and let the user return to the old tab."""
+        if (
+            not self.current
+            or j is self.current.job
+            or not native(j)
+            or (n, j) not in self.manager.jobs
+        ):
+            return
+        chosen = self.manager.selected()
+        if (n, j) not in chosen:
+            chosen = [
+                (n, j) if job is self.current.job else (node, job)
+                for node, job in chosen
+            ]
+        self.selected[self.w.filter] = j
+        self.manager.open_board(chosen)
 
-    def show(self, nodes):
+    def prepare(self, nodes):
+        """Prune invalid tabs before rendering page-specific actions."""
+        jobs = [(n, j) for n in nodes for j in n.jobs]
+        self.mode_key = self.manager.bind(jobs)
+        return self.manager.book.current is None
+
+    def show(self):
         w = self.w
         self.compact, self.narrow = self.density()
-        jobs = [(n, j) for n in nodes for j in n.jobs]
         self.current = None
         self.comparing.clear()
         self.sources = []
+        m = self.manager
+        jobs = m.jobs
         if not jobs:
             return False
-        m = self.manager
-        self.mode_key = m.bind(jobs)
-        self.links = self.prefs.value(
-            self.mode_key + "list",
-            self.prefs.value("train/link", True, type=bool),
-            type=bool,
-        )
-        chosen = [(n, j) for n, j in m.selected() if j.board.mode == "launch"]
-        if not chosen or len(chosen) > 8:
-            self.links = True
-        row = m.tabs(self.links)
+        tab = m.book.current
+        self.links = tab is None
+        self.fill_page = True
+        m.tabs()
         if self.links:
             m.display()
             return True
+        if tab[0] == "web":
+            from .browser import show_website
+
+            show_website(self, m.lookup[tab[1][0]][1], tab)
+            return True
+        chosen = m.selected()
+        self.selected[w.filter] = m.lookup[m.book.primary.get(tab, tab[1][0])][1]
         for node, job in chosen:
             if src := self.get(node, job):
                 self.sources.append(src)
@@ -273,33 +354,47 @@ class Studio(Service):
         b = j.board
         self.limit = w.preferences.value("train/limit", 2000, type=int)
         self.viewing = True
-        if not self.compact:
-            self.watch = chip(row, "")
-            self.watch.setAccessibleName(tr("最新 Step"))
         source = frame(w.stack, "card", pad=(12, 6, 12, 6), gap=7)
         combo = QComboBox()
         combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         combo.setMinimumContentsLength(4)
-        for x in self.sources:
-            name = (
-                x.node.server.name + " / " if not w.filter else ""
-            ) + x.job.board.name
-            combo.addItem(
-                icon("folder", self.source_color(x)),
-                name + ("  ·  " + tr("读取失败") if x.failure else ""),
-            )
-        combo.setCurrentIndex(self.sources.index(s))
-        combo.activated.connect(lambda i: self.primary(self.sources[i]))
+        combo.setObjectName("logDirectory")
+        combo.setAccessibleName(tr("切换日志目录"))
+        # List all running launch tasks on this server, not just the current comparison.
+        failures = {x.job for x in self.sources if x.failure}
+        folders = []
+        from collections import Counter
+
+        names = Counter(
+            job.board.name for node, job in jobs if job.board.mode == "launch"
+        )
+        for pos, (node, job) in enumerate(jobs):
+            if not native(job):
+                continue
+            name = (node.server.name + " / " if not w.filter else "") + job.board.name
+            if names[job.board.name] > 1:
+                name += "  ·  " + job.board.logdir
+            if job in failures:
+                name += "  ·  " + tr("读取失败")
+            combo.addItem(icon("folder", self.palette(pos)), name)
+            folders.append((node, job))
+        combo.setCurrentIndex(folders.index((n, j)))
+        combo.activated.connect(
+            lambda i: self.primary(*folders[i]) if 0 <= i < len(folders) else None
+        )
         source.addWidget(combo, 1)
         if not self.compact:
             path = QLineEdit(b.logdir)
             path.setReadOnly(True)
-            path.setCursorPosition(0)
+            path.setCursorPosition(len(b.logdir))
             path.setMinimumWidth(20)
             path.setStyleSheet(
                 f"QLineEdit{{border:none;background:transparent;color:{tone(GRAY)};}}"
             )
             source.addWidget(path, 1)
+        if not self.compact:
+            self.watch = chip(source, "")
+            self.watch.setAccessibleName(tr("最新 Step"))
         self.status_label = label(source, self.status_text(s), 12, GRAY, 500, 1)
         button(source, "", self.rescan, "icon", "refresh", tr("刷新"))
         button(
@@ -312,7 +407,10 @@ class Studio(Service):
                 button(bar, tr("改用本机解析"), self.allow_fallback, "link")
         if not self.all_tags(s):
             empty = frame(w.stack, "card", True, 32, 12)
-            label(empty, b.logdir, 15, BLUE, 600, wrap=True)
+            empty.addStretch()
+            label(empty, b.logdir, 15, BLUE, 600, wrap=True).setAlignment(
+                Qt.AlignCenter
+            )
             msg = (
                 "正在扫描事件文件…"
                 if not s.timestamp and not s.failure
@@ -327,7 +425,8 @@ class Studio(Service):
             )
             if n.active and not j.worker and not j.recovery:
                 button(empty, tr("编辑任务"), lambda: w.edit_task(n, j), "link", "edit")
-            w.hint.setText(tr("内置看板通过 SSH 读取标量，无需启动 TensorBoard。"))
+            empty.addStretch()
+            w.hint.setText(tr("内置看板通过 SSH 读取标量，切换标签不影响远端服务。"))
             return True
         if s.focus not in self.visible_tags(s):
             s.focus = None
@@ -382,6 +481,17 @@ class Studio(Service):
             self.charts = [chart]
             body.addWidget(host, 1)
         else:
+            self.pager = pager = QFrame()
+            bar = layout(pager, False, (0, 0, 0, 0), 6)
+            self.metric_range = label(bar, "", 13, GRAY, 500, 1)
+            self.previous_metrics = button(
+                bar, "", lambda: self.turn_page(-1), "icon", "left", tr("上一页")
+            )
+            self.next_metrics = button(
+                bar, "", lambda: self.turn_page(1), "icon", "right", tr("下一页")
+            )
+            body.addWidget(pager)
+            self.update_pager(s)
             self.pane = pane = QScrollArea()
             pane.setFrameShape(QFrame.NoFrame)
             pane.setWidgetResizable(True)
@@ -500,7 +610,7 @@ class Studio(Service):
         box = layout(host, True, (14, 10, 12, 10), 4)
         title = frame(box, gap=8)
         name = self.caption(s, tag)
-        group, sep, leaf = tag.partition("/")
+        group, sep, leaf = tag.rpartition("/")
         if name == tag and sep:
             name = leaf or tag
         caption = label(title, name, 15, INK, 650, 1)
@@ -544,9 +654,12 @@ class Studio(Service):
         )
         b.setFixedWidth(24)
 
+    def filter_width(self):
+        return 214 if self.compact else 258
+
     def columns(self):
         opt = self.current.config
-        reserved = 0 if self.filters_hidden else (202 if self.compact else 236)
+        reserved = 0 if self.filters_hidden else self.filter_width() + 12
         fit = max(1, min(4, (self.w.scroll.width() - reserved) // 340))
         default = self.prefs.value("train/columns", 0, type=int)
         return min(fit, opt.get("columns", default) or fit)
@@ -554,7 +667,7 @@ class Studio(Service):
     def visible_tags(self, s):
         selected = s.config.get("tags", [])
         available = self.all_tags(s)
-        return ([t for t in selected if t in available] or available[:4])[:16]
+        return ([t for t in selected if t in available] or available[:4])[:PAGE_SIZE]
 
     def curve_controls(self, bar, s):
         opt = s.config
@@ -644,12 +757,65 @@ class Studio(Service):
             runs.remove(run)
         self.set_opt("runs", runs)
 
+    def open_metrics(self, tags, path=None, start=0):
+        source = self.current
+        if not source or not tags:
+            return
+        available = set(self.all_tags(source))
+        tags = [t for t in tags if t in available]
+        if not tags:
+            self.w.dirty = True
+            return
+        start = min(max(0, start), ((len(tags) - 1) // PAGE_SIZE) * PAGE_SIZE)
+        source.metric_pages = (
+            (path, tuple(tags), start) if len(tags) > PAGE_SIZE else None
+        )
+        selected = tags[start : start + PAGE_SIZE]
+        source.grid_offset = 0
+        source.cursor = None
+        if source.focus and path is not None:
+            source.config["tags"] = selected
+            source.focus = None
+            self.store(source)
+            self.w.render(False)
+            return
+        if self.pane:
+            self.pane.verticalScrollBar().setValue(0)
+        self.update_pager(source)
+        if (
+            self.visible_tags(source) != selected
+            or source.config.get("tags") != selected
+        ):
+            self.set_opt("tags", selected, paging=True)
+        self.link()
+
+    def turn_page(self, direction):
+        if self.current and self.current.metric_pages:
+            path, tags, start = self.current.metric_pages
+            self.open_metrics(tags, path, start + direction * PAGE_SIZE)
+
+    def update_pager(self, source):
+        if not self.pager:
+            return
+        pages = source.metric_pages
+        self.pager.setVisible(bool(pages))
+        if not pages:
+            return
+        path, tags, start = pages
+        last = min(len(tags), start + PAGE_SIZE)
+        name = self.metric_range.fontMetrics().elidedText(
+            path or tr("其他"), Qt.ElideMiddle, 128
+        )
+        self.metric_range.setText(f"{name}   ·   {start + 1}–{last} / {len(tags)}")
+        self.previous_metrics.setEnabled(start > 0)
+        self.next_metrics.setEnabled(last < len(tags))
+
     def toggle_tag(self, t, on):
         if t is None or not self.current or not self.all_tags(self.current):
             return
         tags = self.visible_tags(self.current)
         if on and t not in tags:
-            if len(tags) >= 16:
+            if len(tags) >= PAGE_SIZE:
                 QMessageBox.information(
                     self.w, tr("显示指标"), tr("同时最多显示 16 项指标。")
                 )

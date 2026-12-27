@@ -101,7 +101,8 @@ fun MainActivity.training(body: LinearLayout,s: Server) = with(body) {
     }
     val runs=tr.lines.keys.map { it.run }.distinct()
     val visible=runs.filterNot { it in tr.hidden }
-    val sections=tr.sections()
+    val allTags=tr.tags()
+    val sections=tr.sections(allTags)
     val byTag=tr.lines.entries.filter { it.key.run !in tr.hidden }.groupBy { it.key.tag }
     if(tr.selected !in byTag && byTag.isNotEmpty()) tr.selected=byTag.keys.first()
     val step=byTag[tr.selected]?.take(5)?.maxOfOrNull { it.value.lastKey() }
@@ -150,6 +151,34 @@ fun MainActivity.training(body: LinearLayout,s: Server) = with(body) {
         return@with
     }
     if(visible.size>5) label("每个指标最多对比前 5 个有数据的实验。",12,SUB)
+    // A horizontal level at a time keeps the whole chart width on narrow screens.
+    val parent = tr.branch.takeIf { it.isNotEmpty() }?.plus("/").orEmpty()
+    val children=allTags.filter { it.startsWith(parent) }.map { it.removePrefix(parent) }
+    val folders=children.filter { '/' in it }.map { it.substringBefore('/') }.distinct().filter { it.isNotEmpty() }
+    val leafNames=children.filter { it.isNotEmpty() && '/' !in it }
+    if (folders.isNotEmpty() || parent.isNotEmpty() || leafNames.size>1) {
+        if(parent.isNotEmpty()) row {
+            button("上一级") { tr.drill(tr.branch.substringBeforeLast('/',"")); render() }
+            label(tr.branch,14,INK,true,1f).apply {
+                maxLines=1
+                ellipsize=android.text.TextUtils.TruncateAt.MIDDLE
+            }
+        }
+        strip {
+            button(if(parent.isEmpty()) "全部指标" else "全部子项",tr.leaf.isEmpty()) {
+                tr.drill(tr.branch); render()
+            }
+            folders.forEach { folder ->
+                val size=children.count { it.startsWith("$folder/") }
+                button("$folder  $size  ›") { tr.drill(parent+folder); render() }
+            }
+            leafNames.forEach { name ->
+                button(name,tr.leaf==parent+name) {
+                    tr.drill(tr.branch,parent+name); render()
+                }.apply { maxWidth=dp(210); maxLines=1; ellipsize=android.text.TextUtils.TruncateAt.MIDDLE }
+            }
+        }
+    }
     sections.entries.forEachIndexed { index,(section,tags) ->
         val limit=tr.sectionLimits[section] ?: if(index<3 || tr.selected in tags) 3 else 0
         val title=section.ifBlank { "未分组" }
@@ -180,7 +209,7 @@ fun MainActivity.training(body: LinearLayout,s: Server) = with(body) {
                 }.toIntArray()
                 card {
                     row {
-                        val name=if(section.isBlank()) tag else tag.substringAfter('/')
+                        val name=if(section.isBlank()) tag else tag.removePrefix("$section/")
                         label(name.ifBlank { tag },17,INK,true,1f).contentDescription=tag
                         val active=tr.selected==tag
                         button(if(active) "小窗指标" else "设为小窗") { tr.selected=tag; render() }.apply {

@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QCompleter,
     QHeaderView,
     QLabel,
+    QLineEdit,
     QMenu,
     QMessageBox,
     QTreeWidget,
@@ -167,7 +168,8 @@ def theme(mode, prefs=None):
     app.setPalette(palette)
     arrow = Path(__file__).with_name("arrow.svg").as_posix()
     app.setStyleSheet(
-        css + f'QComboBox::down-arrow,QDateTimeEdit#researchTime::down-arrow {{image:url("{arrow}"); width:16px;height:16px;}}'
+        css
+        + f'QComboBox::down-arrow,QDateTimeEdit#researchTime::down-arrow {{image:url("{arrow}"); width:16px;height:16px;}}'
     )
     for w in app.allWidgets():
         if (
@@ -427,17 +429,43 @@ def refresh_pair(w, target):
 
 
 class ProcessTable(QTreeWidget):
-    """Keep the current selection and scroll offset across memory-only updates."""
+    """Update individual PID rows without replacing the form or losing the selection."""
 
-    def __init__(self, box):
+    def __init__(self, box, w, node):
         super().__init__()
-        row = frame(box)
-        label(row, tr("GPU 进程"), 15, INK, 650)
-        row.addStretch()
-        self.when = label(row, "", 12, GRAY, 500)
+        self.node = node
+        self.items = {}
+        self.processes = {}
+        self.setAccessibleName(tr("GPU 进程"))
+        row = frame(box, gap=8)
+        label(row, tr("GPU 进程"), 16, INK, 650)
+        self.total = label(row, "")
+        self.total.setStyleSheet(
+            "color:"
+            + visual.tone(BLUE)
+            + ";background:rgba(67,110,245,0.10);padding:3px 9px;border-radius:6px;font-weight:600;"
+        )
+        self.when = label(row, "", 12, GRAY, 500, 1)
+        self.query = QLineEdit(getattr(node.history, "query", ""))
+        self.query.setMaximumWidth(215)
+        self.query.setMinimumWidth(80)
+        self.query.setPlaceholderText(tr("搜索 PID 或进程名"))
+        self.query.setAccessibleName(self.query.placeholderText())
+        self.query.addAction(visual.icon("search", GRAY), QLineEdit.LeadingPosition)
+        self.query.setClearButtonEnabled(True)
+        row.addWidget(self.query)
+        self.watch = visual.button(
+            row, tr("监视进程"), lambda: self.follow(w), "", "add", color=BLUE
+        )
+        self.watch.setEnabled(False)
+        self.query.textChanged.connect(self.filter_rows)
+        self.itemSelectionChanged.connect(self.update_button)
+        self.itemDoubleClicked.connect(lambda item, _: self.follow(w, item))
         self.setRootIsDecorated(False)
         self.setUniformRowHeights(True)
-        self.setAlternatingRowColors(False)
+        self.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
+        self.setAlternatingRowColors(True)
         self.setHeaderLabels(
             [
                 "PID",
@@ -448,17 +476,72 @@ class ProcessTable(QTreeWidget):
             ]
         )
         self.setTextElideMode(Qt.ElideMiddle)
-        self.setSelectionMode(QAbstractItemView.ExtendedSelection)
-        self.header().setStretchLastSection(False)
-        self.header().setMinimumSectionSize(85)
+        header = self.header()
+        header.setStretchLastSection(False)
+        header.setMinimumSectionSize(76)
         for col in (0, 2, 3, 4):
-            self.header().setSectionResizeMode(col, QHeaderView.ResizeToContents)
-        self.header().setSectionResizeMode(1, QHeaderView.Stretch)
-        self.setStyleSheet("QTreeWidget::item{min-height:36px; padding:0 8px;}")
-        for c in (3, 4):
-            self.headerItem().setTextAlignment(c, Qt.AlignRight | Qt.AlignVCenter)
-        self.items = {}
+            header.setSectionResizeMode(col, QHeaderView.ResizeToContents)
+        header.setSectionResizeMode(1, QHeaderView.Stretch)
+        self.setStyleSheet(
+            "QTreeWidget{border:none;alternate-background-color:rgba(125,148,196,0.055);background:transparent;}"
+            "QTreeWidget::item{height:36px;padding:0 8px;border:none;}"
+            "QTreeWidget::item:selected {background:rgba(72,113,241,0.13);color:"
+            + visual.tone(BLUE)
+            + ";}"
+            "QHeaderView::section{border:0;background:rgba(128,152,199,0.10);color:"
+            + visual.tone(GRAY)
+            + ";padding:8px;font-weight:500;}"
+        )
+        self.headerItem().setTextAlignment(2, Qt.AlignCenter)
+        for col in (3, 4):
+            self.headerItem().setTextAlignment(col, Qt.AlignRight | Qt.AlignVCenter)
         box.addWidget(self)
+        self.empty = label(box, "", 13, GRAY, wrap=True)
+        self.empty.setAlignment(Qt.AlignCenter)
+        self.empty.setMinimumHeight(42)
+
+    def follow(self, w, item=None):
+        if item is None:
+            item = next(iter(self.selectedItems()), None)
+        if (
+            item is not None
+            and not item.isHidden()
+            and int(item.text(0)) in self.processes
+        ):
+            add_rule(w, self.node, "pid", item.text(0))
+
+    def update_button(self):
+        self.watch.setEnabled(any(not row.isHidden() for row in self.selectedItems()))
+
+    def filter_rows(self):
+        text = self.query.text().strip().casefold()
+        self.node.history.query = self.query.text()
+        count = 0
+        for pid, proc in self.processes.items():
+            visible = not text or text in str(pid) or text in proc.name.casefold()
+            item = self.items[pid]
+            if item.isHidden() == visible:
+                item.setHidden(not visible)
+            count += int(visible)
+        self.total.setText(str(count) if not text else f"{count} / {len(self.items)}")
+        self.update_button()
+        self.setVisible(bool(count))
+        self.empty.setVisible(not count)
+        if count:
+            row = max(36, self.sizeHintForRow(0))
+            self.setFixedHeight(
+                self.header().sizeHint().height() + min(count, 9) * row + 2
+            )
+        elif self.node.proc_error:
+            self.empty.setText(self.node.proc_error)
+        else:
+            self.empty.setText(
+                tr("没有匹配的进程")
+                if self.items
+                else tr("暂无 GPU 进程。")
+                if self.node.cpu.samples
+                else tr("正在采集进程…")
+            )
 
     def refresh(self, processes, stamp):
         self.when.setText(
@@ -466,27 +549,38 @@ class ProcessTable(QTreeWidget):
             if stamp
             else ""
         )
-        if self.items.keys() != processes.keys():
-            self.clear()
-            self.items = {pid: QTreeWidgetItem(self) for pid in sorted(processes)}
-            self.setFixedHeight(54 + min(len(processes), 14) * self.sizeHintForRow(0))
-        for pid, proc in processes.items():
-            item = self.items[pid]
-            for col, text in enumerate(proc.cells()):
-                if col in (3, 4):
-                    text = text.replace(" MiB", "").replace("/", " / ")
-                    item.setTextAlignment(col, Qt.AlignRight | Qt.AlignVCenter)
-                elif col == 2:
-                    item.setForeground(col, QColor(visual.tone(BLUE)))
-                    item.setTextAlignment(col, Qt.AlignCenter)
-                    item.setBackground(
-                        col, QColor("#1B314F" if visual.DARK else "#EFF4FF")
-                    )
-                if item.text(col) != text:
-                    item.setText(col, text)
-                    item.setData(col, Qt.AccessibleDescriptionRole, text)
-            if item.data(1, Qt.AccessibleDescriptionRole) != proc.name:
-                item.setData(1, Qt.AccessibleDescriptionRole, proc.name)
+        self.processes = processes
+        self.setUpdatesEnabled(False)
+        try:
+            for pid in self.items.keys() - processes.keys():
+                item = self.items.pop(pid)
+                self.takeTopLevelItem(self.indexOfTopLevelItem(item))
+            for pos, pid in enumerate(sorted(processes)):
+                proc = processes[pid]
+                item = self.items.get(pid)
+                if item is None:
+                    item = QTreeWidgetItem()
+                    self.items[pid] = item
+                    self.insertTopLevelItem(pos, item)
+                    for col in (3, 4):
+                        item.setTextAlignment(col, Qt.AlignRight | Qt.AlignVCenter)
+                    item.setTextAlignment(2, Qt.AlignCenter)
+                    item.setForeground(2, QColor(visual.tone(BLUE)))
+                for col, text in enumerate(proc.cells()):
+                    if col in (3, 4):
+                        text = text.replace(" MiB", "").replace("/", " / ")
+                    if col == 1 and text == "—":
+                        text = tr("名称不可用")
+                    if item.text(col) != text:
+                        item.setText(col, text)
+                        item.setData(
+                            col,
+                            Qt.AccessibleDescriptionRole,
+                            proc.name if col == 1 else text,
+                        )
+            self.filter_rows()
+        finally:
+            self.setUpdatesEnabled(True)
 
 
 def monitoring(w, n, card):
@@ -502,23 +596,14 @@ def monitoring(w, n, card):
         elif n.proc_error:
             label(card, n.proc_error, 13, GRAY, wrap=True)
         return
-    if not n.active:
-        label(card, tr("连接后显示 GPU 进程及其内存曲线。"), 13, GRAY)
-    elif n.proc_error:
-        label(card, n.proc_error, 13, GRAY, wrap=True)
-    elif not n.processes:
-        label(
-            card,
-            tr("暂无 GPU 进程。") if n.cpu.samples else tr("正在采集进程…"),
-            13,
-            GRAY,
-        )
-    else:
-        line(card)
-        table = ProcessTable(card)
+    if n.active:
+        table = ProcessTable(card, w, n)
         w.process_tables[n] = table
         table.refresh(n.processes, n.process_time)
-        table.itemDoubleClicked.connect(
-            lambda item, _: add_rule(w, n, "pid", item.text(0))
-        )
+    else:
+        label(card, tr("连接后显示 GPU 进程及其内存曲线。"), 13, GRAY)
+    if w.filter:
+        card = frame(w.stack, "card", True, (20, 16, 20, 16), 12, 1)
+    else:
+        line(card)
     w.watch_fields[n] = WatchPanel(w, n, card)

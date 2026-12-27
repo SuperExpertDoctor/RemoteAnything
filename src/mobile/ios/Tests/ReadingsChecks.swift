@@ -78,6 +78,11 @@ enum ReadingsChecks {
         precondition(ResourceSample.limit(gpuCount: 256) * 256 <= 24000)
         precondition(series.group == "train" && SeriesID(run: ".", tag: "acc").group.isEmpty)
         precondition(SeriesID(run: ".", tag: "val/scene/acc").group == "val")
+        let paths: Set<String> = ["collect/rollout/env", "collect/rollout/total", "collect/rollout", "eval/rollout/env"]
+        let collect = TagLevel(tags: paths, path: "collect")
+        precondition(collect.branches == ["rollout": 2] && collect.leaves == ["rollout"])
+        let rollout = TagLevel(tags: paths, path: "collect/rollout")
+        precondition(rollout.parent == "collect" && rollout.leaves == ["env", "total"])
 
         var store = TrainingCache()
         store = try await store.applying(batch("[1,0,0.7],[2,0,0.6],[3,0,0.5]"))

@@ -7,6 +7,17 @@ from i18n import tr
 
 
 class EditMenu(QObject):
+    def watch(self, old, current):
+        # Only intercept menus on text fields. Filtering every event in Qt
+        # also routed every geometry change and chart paint through Python.
+        if not isinstance(current, (QLineEdit, QPlainTextEdit, QTextEdit)):
+            return
+        if not self.parent().isAncestorOf(current):
+            return
+        current.installEventFilter(self)
+        if isinstance(current, (QPlainTextEdit, QTextEdit)):
+            current.viewport().installEventFilter(self)
+
     def eventFilter(self, target, event):
         if event.type() != QEvent.ContextMenu:
             return False

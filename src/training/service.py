@@ -8,7 +8,7 @@ from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
 
-from paramiko import SSHException
+from typing import TYPE_CHECKING
 from PySide6.QtWidgets import QMessageBox
 
 from i18n import tr
@@ -17,12 +17,14 @@ from session import background
 
 from . import cache
 from .model import Detector, append_points
-from .reader import Reader, RemoteUnavailable
+
+if TYPE_CHECKING:
+    from .reader import Reader
 
 
 @dataclass
 class Snapshot:
-    reader: Reader
+    reader: "Reader"
     points: dict
     timestamp: float
     delta: dict | None = None  # None denotes a local restore, never an alert sample.
@@ -53,6 +55,7 @@ class Source:
         self.zoom = None
         self.focus = None
         self.grid_offset = 0
+        self.metric_pages = None
         self.filters = {}
         self.fallback = False
         self.generation = node.generation
@@ -66,12 +69,31 @@ class Source:
             background(pending.close)
 
     @property
+    def points(self):
+        return self._points
+
+    @points.setter
+    def points(self, value):
+        self._points = value
+        self._index_size = -1
+
+    def _index(self):
+        # Poll results replace the dictionary atomically. Avoid re-sorting
+        # every metric for each tile or series during the same revision.
+        if self._index_size != len(self._points):
+            self._tags = sorted({tag for run, tag in self._points})
+            self._runs = sorted({run for run, tag in self._points})
+            self._index_size = len(self._points)
+
+    @property
     def tags(self):
-        return sorted({tag for run, tag in self.points})
+        self._index()
+        return self._tags
 
     @property
     def runs(self):
-        return sorted({run for run, tag in self.points})
+        self._index()
+        return self._runs
 
     def view_state(self):
         """Changes that require rebuilding controls instead of refreshing chart lines."""
@@ -98,6 +120,8 @@ class Source:
         return bool(self.config.get("rules") or self.output)
 
     def poll(self, transport, token, reply):
+        from .reader import Reader, RemoteUnavailable
+
         """One completion per worker. Neither the cursor nor cached rows are advanced here."""
         result = err = None
         blocked = False
@@ -148,6 +172,8 @@ class Source:
 
     @staticmethod
     def tail(transport, output, previous):
+        from paramiko import SSHException
+
         """Inspect bounded new output, including markers split across appends."""
         from monitor import run_json
 

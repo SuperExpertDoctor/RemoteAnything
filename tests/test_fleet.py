@@ -109,6 +109,48 @@ class Fleet(unittest.TestCase):
             save_profiles(new, self.servers)
             self.assertEqual(load_profiles(new, old), self.servers)
 
+    def test_stale_tmux_metadata_is_never_used_to_forward(self):
+        from unittest.mock import Mock
+
+        old = {"pid": 23, "birth": "75", "port": 6006}
+        live = {"pid": 43, "birth": "99", "port": 6008}
+        for result in ({}, {"/run": live}):
+            with (
+                self.subTest(result=result),
+                patch("fleet.bind") as bind,
+                patch("fleet.inspect_jobs", return_value=result) as probe,
+                patch("fleet.background"),
+            ):
+                cfg = Server("demo", "test", "demo").config(
+                    Board("run", 0, 0, logdir="/run", runtime="tmux")
+                )
+                t = bind.return_value
+                t.server_address = ("127.0.0.1", 16006)
+                t.denied.is_set.return_value = False
+                t.ready.return_value = True
+
+                def emit(kind, value):
+                    if kind == "ready":
+                        task.stop.set()
+
+                transport = Mock()
+                task = Task(transport, cfg, emit, "owner", old)
+
+                def fresh():
+                    task.stop.set()
+
+                with patch.object(task, "launch", side_effect=fresh) as launch:
+                    task.run()
+                    probe.assert_called_once_with(transport, ["/run"], "owner")
+                    self.assertIsNone(task.recovery)
+                    if result:
+                        launch.assert_not_called()
+                        self.assertEqual(task.managed, live)
+                        self.assertEqual(task.cfg.remote, 6008)
+                    else:
+                        launch.assert_called_once()
+                        self.assertIsNone(task.managed)
+
     def test_ready_only_checks_tunnel_health(self):
         signals = []
 

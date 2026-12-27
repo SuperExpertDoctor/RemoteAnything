@@ -3,8 +3,12 @@
 from i18n import tr
 
 import shlex
+import os
+import shutil
+import sys
+from pathlib import Path
 
-from PySide6.QtCore import QUrl
+from PySide6.QtCore import QUrl, QProcess
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QPlainTextEdit
 
@@ -24,7 +28,7 @@ def guide(cfg):
         f"{cfg.user}@{cfg.host}",
     ]
     text = tr(
-        "1. 当前连接\n\n远端主机    {0}@{1}    SSH {2}\n端口转发    本地 {3} → 远端 {4}\n本地地址    {5}\n\n本次隧道已经建立。点击「在本地浏览器打开」或复制上面的地址。\n保持 RemoteAnything 的服务器连接和监视任务开启。"
+        "1. 当前连接\n\n远端主机    {0}@{1}    SSH {2}\n端口转发    本地 {3} → 远端 {4}\n本地地址    {5}\n\n隧道已就绪。点击「打开 TensorBoard」使用已选浏览器，或复制地址在本地浏览器打开。\n保持 RemoteAnything 的服务器连接和监视任务开启。"
     ).format(cfg.user, cfg.host, cfg.ssh, cfg.local, cfg.remote, cfg.url)
     if cfg.mode == "launch":
         text += tr(
@@ -56,10 +60,65 @@ def guide(cfg):
     return text + tr("\n浏览器访问 {0} 。结束时在转发窗口按 Ctrl+C。").format(cfg.url)
 
 
+def browser_executable(browser):
+    """Resolve a fixed browser name without shell commands or user-provided flags."""
+    if browser not in ("chrome", "edge"):
+        return None
+    chrome = browser == "chrome"
+    if sys.platform == "win32":
+        exe = "chrome.exe" if chrome else "msedge.exe"
+        from winreg import HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, OpenKey, QueryValueEx
+
+        for root in (HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE):
+            try:
+                with OpenKey(
+                    root,
+                    r"Software\Microsoft\Windows\CurrentVersion\App Paths" + "\\" + exe,
+                ) as app:
+                    path = Path(QueryValueEx(app, None)[0].strip('"'))
+                    if (
+                        path.is_absolute()
+                        and path.is_file()
+                        and path.name.lower() == exe
+                    ):
+                        return str(path)
+            except OSError:
+                continue
+        suffix = (
+            Path(
+                "Google/Chrome/Application" if chrome else "Microsoft/Edge/Application"
+            )
+            / exe
+        )
+        for base in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
+            if os.environ.get(base):
+                path = Path(os.environ[base]) / suffix
+                if path.is_file():
+                    return str(path)
+        return shutil.which(exe)
+    candidates = (
+        ("google-chrome", "google-chrome-stable")
+        if chrome
+        else ("microsoft-edge", "microsoft-edge-stable")
+    )
+    return next((exe for name in candidates if (exe := shutil.which(name))), None)
+
+
 def show_board(parent, j):
     if not j.worker or j.state != "运行中":
         return
     url = j.worker.cfg.url
+    choice = parent.preferences.value("train/browser", "system")
+    if choice == "internal":
+        parent.training.manager.open_web(j)
+        return
+    if choice in ("edge", "chrome"):
+        executable = browser_executable(choice)
+        if executable and QProcess.startDetached(executable, [url])[0]:
+            return
+        name = "Microsoft Edge" if choice == "edge" else "Google Chrome"
+        if not parent.ask(tr("无法启动 {0}，要改用系统默认浏览器吗？").format(name)):
+            return
     if not QDesktopServices.openUrl(QUrl(url)):
         QMessageBox.warning(
             parent, tr("无法打开浏览器"), tr("请在本地浏览器访问 {0}").format(url)
@@ -85,9 +144,9 @@ def show_guide(parent, j):
         "copy",
     )
     row.addStretch()
-    button(
-        row, tr("在本地浏览器打开"), lambda: show_board(parent, j), "primary", "open"
-    )
+    button(row, tr("打开 TensorBoard"), d.accept, "primary", "open")
     button(row, tr("关闭"), d.reject)
-    d.exec()
+    accepted = d.exec()
     d.deleteLater()
+    if accepted:
+        show_board(parent, j)

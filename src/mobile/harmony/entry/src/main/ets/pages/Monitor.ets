@@ -26,7 +26,7 @@ interface Batch {
 export class Request {
   path: string = ''
   recursive: boolean = true
-  state: Object = {}
+  state: Object = new Object()
 }
 
 export class GPU {

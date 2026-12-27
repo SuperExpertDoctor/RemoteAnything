@@ -797,6 +797,29 @@ class WorkspaceTests(unittest.TestCase):
         graphs = [p for p in w.findChildren(Plot) if p.isVisible()]
         self.assertEqual(len(graphs), 2)
         self.assertTrue(all(p.traces == [] for p in graphs))
+        table.query.setText("train")
+        w.watch_fields[a].value.setText("train.py")
+        w.node_event(
+            a,
+            "processes",
+            (
+                t + 3,
+                (
+                    [300, 130, 8, 5, 16],
+                    [[3, 19, "/env/python", 77, 600, 39]],
+                    "",
+                    [None, [], [], [], [], True],
+                ),
+            ),
+        )
+        self.app.processEvents()
+        self.assertIs(w.process_tables[a], table)
+        self.assertEqual(table.query.text(), "train")
+        self.assertEqual(w.watch_fields[a].value.text(), "train.py")
+        self.assertEqual(set(table.items), {19})
+        self.assertTrue(table.items[19].isHidden())
+        table.query.clear()
+        self.assertFalse(table.items[19].isHidden())
 
     def test_browser_and_no_record_or_disconnect_controls(self):
         from PySide6.QtWidgets import QLabel, QPushButton

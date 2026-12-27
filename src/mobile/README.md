@@ -12,7 +12,7 @@ Android 使用 Kotlin 和原生 View。HarmonyOS 使用 ArkTS、ArkUI 和 N-API�
 
 1. 添加 SSH 主机。支持密码、选择私钥文件或粘贴 OpenSSH / PEM 文本。私钥有口令时一并填写。首次连接先通过独立渠道向管理员核对 SHA256 主机指纹。指纹不符会拒绝连接。仅保存连接资料与指纹，Android 还会保存日志路径和提醒偏好。密码和私钥不写入应用持久化存储。粘贴操作受手机剪贴板和输入法自身策略影响。
 2. 资源页每约 5 秒读取远程 Linux 的 CPU、内存、网络、常用挂载点及 NVIDIA GPU 指标。网络区在上传速率上方标明 SSH 连接和采样状态。首个差分样本显示破折号，采样失败或 15 秒未收到新数据时隐藏旧速率，零流量仍可正常在线。服务器需能在非交互 SSH 环境执行 Python 3，GPU 另需可用的 nvidia-smi。连续两次满足条件才发送空闲提醒。系统通知默认关闭，需主动开启。
-3. 训练页输入服务器上的日志目录或单个事件文件。内置看板以约 10 秒为周期读取新增标量，不启动 TensorBoard。已被替换、截断或重启的记录按读取器返回的游标重新合并。图表仅保留内存中的有限历史，关闭应用会清空缓存。Android 每台服务器最多 128 条序列、8 万个指标点和 720 份资源快照。多台服务器同时监视时，每次成功同步会按在线数据源分配额度，训练指标合计按 16 万点、资源快照合计按 2160 份计算。断开 SSH 后释放采样数据，保留目录，重连后重新同步。HarmonyOS 最多 40 条序列，每条最多 2000 点。
+3. 训练页输入服务器上的日志目录或单个事件文件。指标区按 `/` 分层。点 `collect` 再点 `rollout` 查看其子指标，点叶子名称只看一项。使用上一级返回父分支。内置看板以约 10 秒为周期读取新增标量，不启动 TensorBoard。已被替换、截断或重启的记录按读取器返回的游标重新合并。图表仅保留内存中的有限历史，关闭应用会清空缓存。Android 每台服务器最多 128 条序列、8 万个指标点和 720 份资源快照。多台服务器同时监视时，每次成功同步会按在线数据源分配额度，训练指标合计按 16 万点、资源快照合计按 2160 份计算。断开 SSH 后释放采样数据，保留目录，重连后重新同步。HarmonyOS 最多 40 条序列，每条最多 2000 点。
    - 看板按 Tag 的第一个斜杠分组。例如 `train/loss` 和 `train/lr` 在 `train` 组，`val/accuracy` 在 `val` 组。没有分隔符的指标归入“未分组”。轻触组名可展开或折叠。
    - Android 可在指标卡片中展开“原始记录”查看极值，或点“设为小窗”选择画中画指标。长列表按每次 3 个指标展开。
 4. 查看完整 TensorBoard 时切换到链接页，启动远程服务并等待服务就绪。SSH 将服务器回环端口转发到手机的 127.0.0.1。浏览器和本机其他应用都可能访问此端口，使用后请停止服务。服务器需要可执行的 tensorboard 或可执行的 conda 及已安装 TensorBoard 的环境。链接模式请指定目录。端口冲突时先检查远端监听进程。
@@ -46,6 +46,18 @@ gradle -p src/mobile/android :app:assembleDebug
 2. 在 DevEco Studio 打开 `src/mobile/harmony`，同步工程并安装目标 SDK 26.0.0、对应 Native SDK。兼容版本声明为 6.1.0 API 23。使用自己的开发者证书和真机配置签名，再构建 entry。
 3. 上游原生库只提供 arm64-v8a，原模块标注 2in1。手机工程直接链接其原生库，手机上的系统加密组件和运行兼容性仍需实测。
 
+### Linux 命令行构建未签名 HAP
+
+发行包使用 HarmonyOS 5.1.0 命令行工具、API 18 和 ARM64 Native SDK。使用以下命令单独生成发行文件。脚本在临时副本里切换构建目标，不更改 DevEco Studio 工程签名配置。
+
+```sh
+export DEVECO_SDK_HOME=/opt/command-line-tools/sdk
+export RA_HAP_OUT="$HOME/RemoteAnything-hap"
+bash src/mobile/harmony/build-api18.sh
+```
+
+主机需有 Bash、Git、Python 3、Perl、curl、tar、make 和命令行工具所需的 JDK。脚本会验证 libssh2、OpenSSL 源码下载的 SHA-256，交叉编译静态库，打包许可证并检查资源。产物位于 `$RA_HAP_OUT/RemoteAnything-HarmonyOS-arm64-unsigned.hap`。真机安装前请使用自己的开发者证书和设备配置签名。
+
 ## 验证范围
 
 ```sh
@@ -64,4 +76,4 @@ kotlinc -cp "$MODEL_CP" "$model/Model.kt" "$model/Remote.kt" "$model/TerminalBuf
 kotlin -cp "/tmp/ra-checks.jar:$MODEL_CP" io.remoteanything.mobile.MemoryChecksKt
 ```
 
-共享核心已在 MSVC 和 Linux g++ 运行测试，主机探针已在 Linux 运行。Android Kotlin 代码已通过本地 JVM 编译检查，JSch 已对本机临时 SSH 服务验证拒绝错误指纹、密码认证和命令收发。鸿蒙桥接层已通过 Linux Node N-API 与系统 libssh2 的本地 SSH 回环测试，包括同一服务器新旧会话独立关闭、主机信任、命令、PTY、SFTP 收发与同名保护、SSH 端口转发。在已运行 prepare.py 的 Linux 环境中安装 g++、Node 开发头文件、libssh2.so.1 与 Paramiko 5 后，可在 src/mobile 运行 `python3 harmony/tests/loopback.py` 复测。未在鸿蒙 SDK 编译 ArkTS 或生成签名 HAP，未完成两端真机界面、权限、后台策略和不同私钥格式的兼容测试。
+共享核心已在 MSVC 和 Linux g++ 运行测试，主机探针已在 Linux 运行。Android Kotlin 代码已通过本地 JVM 编译检查，JSch 已对本机临时 SSH 服务验证拒绝错误指纹、密码认证和命令收发。鸿蒙桥接层已通过 Linux Node N-API 与系统 libssh2 的本地 SSH 回环测试，包括同一服务器新旧会话独立关闭、主机信任、命令、PTY、SFTP 收发与同名保护、SSH 端口转发。在已运行 prepare.py 的 Linux 环境中安装 g++、Node 开发头文件、libssh2.so.1 与 Paramiko 5 后，可在 src/mobile 运行 `python3 harmony/tests/loopback.py` 复测。已用 5.1.0 SDK 编译 ArkTS 和 ARM64 原生模块，生成未签名 HAP。真机界面、签名、权限、后台策略和不同私钥格式仍需在设备上验证。

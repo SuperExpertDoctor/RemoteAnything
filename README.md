@@ -29,8 +29,10 @@
 | **Windows x64** | [便携版 ZIP][win-zip] · [安装程序][win-setup] · [单文件 EXE][win-exe] |
 | **Linux x86_64** | [便携版 tar.gz][linux-tar] · [DEB][linux-deb] · [AppImage][linux-appimage] · [单文件程序][linux-bin] |
 | **Android 9+** | [调试版 APK][android-apk] · [校验值][android-sha] · [安装说明](https://superexpertdoctor.github.io/RemoteAnything.github.io/mobile.html#install) |
-| **iPhone / iPad** | [SwiftUI 工程](src/mobile/ios) · iOS 17 / iPadOS 17 起，需在 Mac 上[从源码构建](https://superexpertdoctor.github.io/RemoteAnything.github.io/apple.html#build) |
-| **HarmonyOS** | [ArkTS 与 C++ 工程](src/mobile/harmony) · 使用 DevEco Studio [构建和签名](src/mobile/README.md#构建-harmonyos) |
+| **iPhone / iPad** | [ARM64 未签名 IPA][ios-ipa] · [Xcode 构建与签名](src/mobile/ios/README.md) · iOS 17 / iPadOS 17 起 |
+| **HarmonyOS** | [ARM64 未签名 HAP][harmony-hap] · [构建与签名](src/mobile/README.md#构建-harmonyos) · 发行包面向 API 18 |
+
+IPA 和 HAP 供开发者签名与测试，无法直接在真机安装。Android 使用调试签名。[移动端校验值][mobile-check]
 
 [全部下载](https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest) · [校验值][desktop-sha] · [安装与升级](https://superexpertdoctor.github.io/RemoteAnything.github.io/install.html)
 
@@ -84,7 +86,7 @@ Windows 安装包检测当前用户的正式安装记录。旧版本可更新，
 1. **启动桌面客户端。** 解压便携版，Windows 双击 `RemoteAnything.exe`，Linux 在解压目录运行 `./RemoteAnything`。缺少执行权限时，先运行 `chmod +x RemoteAnything`。
 2. **连接服务器。** 分别填写地址、用户名、端口，例如 `192.0.2.10`、`train`、`22`。选择密码、密钥文件或粘贴密钥，点击 **连接服务器**，按提示选择是否存档。首次登录请先向管理员核对 SSH 主机指纹。
 3. **查看实时负载。** 点已连接的地址或顶部标签进入 **资源监视**，查看网络、CPU、显存和磁盘空间。要找空闲显卡，打开 **GPU 资源雷达**。
-4. **打开训练曲线。** 在 **TensorBoard → 添加日志目录** 中选择远端路径，例如 `/data/GeoOPSD/tf-logs`。点击 **扫描并预览**，保存后进入 **内置看板**。
+4. **打开训练曲线。** 在 **TensorBoard → 添加日志目录** 中选择远端路径，例如 `/data/GeoOPSD/tf-logs`。点 **扫描并预览**，保存任务并点 **启动**。等服务显示 **运行中**，点 **打开内置看板**。
 
 > **切换服务器时点击地址或标签。** 点击已开启的绿色开关会断开 SSH。关闭工作区标签只收起页面，正在运行的任务和连接会保留。
 
@@ -111,7 +113,7 @@ Windows 安装包检测当前用户的正式安装记录。旧版本可更新，
 
 - 勾选 IP 或用户可以选中其下的所有端口。也可以直接在树或下方明细表里逐个勾选端口。点击 **连接所选**，按提示提供各自的凭据。取消某个凭据提示只跳过该连接。
 - 每个 SSH 连接对应一个标签页。拖动标签可以排序。切换标签保留各自的面板、曲线时间范围、终端和传输任务。在服务器管理中查看完整的账号、主机和端口。点击标签上的 **×** 仅收起工作区，SSH、任务和终端继续运行。双击服务器管理页中的 IP 可再次打开工作区。**连接明细 → 操作** 每行只有一个开关按钮，离线时点击 **连接**，成功后原位变为 **断开**。连接失败或断开后自动恢复为 **连接**。
-- 点击 **全部监视** 可以汇总查看多台服务器的资源、TensorBoard、进程和 GPU 资源雷达。
+- 点击 **全部监视** 可以汇总查看多台服务器的资源、进程和 GPU 资源雷达。每台服务器分别管理自己的 TensorBoard 实例。
 
 </details>
 
@@ -169,15 +171,21 @@ SSH 意外断线时自动重连。SSH 会话每 15 秒保活，程序每 0.25 �
 
 ## 训练看板与实验对比
 
-在 **实例管理** 里同时查看多个目录的 TensorBoard 运行状态。切换到 **内置看板** 时，已有服务和端口转发继续运行。
+在当前服务器的 **TensorBoard** 页面添加日志目录，例如 `/data/GeoOPSD/tf-logs`。选择 Conda 环境和启动方式，保存任务并点击 **启动**。也可在保存前勾选 **保存后启动 TensorBoard 并建立端口映射**。
 
-| 视图 | 适用场景 |
+![两个运行中的 TensorBoard 实例与启动方式](src/screenshots/board.png)
+
+服务就绪后，可在详情中选择两个入口。
+
+| 操作 | 效果 |
 | --- | --- |
-| **内置看板** | 直接读取事件文件，按 Step 或相对时间比较曲线并导出统计结果。无需先启动 TensorBoard。 |
-| **实例管理** | 按状态、名称、端口或目录查找任务，批量启动或停止，点击 **打开** 访问原版 TensorBoard。 |
+| **打开内置看板** | 按 Step 或相对时间比较多个实验。看板直接读取事件文件，支持导出原始标量和统计结果。 |
+| **打开 TensorBoard** | 通过 SSH 隧道打开原版 TensorBoard。在 **设置 → 训练可视化 → TensorBoard 打开方式** 中选软件内浏览器、系统默认浏览器、Google Chrome 或 Microsoft Edge。 |
 
-1. 连接服务器后打开 **TensorBoard → 添加日志目录**，浏览远端路径，点 **扫描并预览** 检查首批指标。保存时默认不启动远程服务。
-2. 勾选多个目录，点击 **对比选中实验**。跨机器时先点 **全部服务器**。左侧可随时调整目录、实验与指标，按 Step 或相对时间对齐。顶部下拉框选择要配置的目录。
+左侧标签用于切换已打开的看板，最右侧的 **实例管理** 可随时返回任务列表。关闭标签会保留远端服务和转发。要结束服务，请在实例管理中点 **停止**。仅转发已有服务的任务只提供原版 TensorBoard 入口。
+
+1. 勾选同一服务器上的多个运行中目录，点击 **对比选中实验**。顶部下拉框用于切换已就绪的日志目录。切换到另一台服务器后，它有自己的一组标签。
+2. 在左侧 **显示指标** 中点击 `collect → rollout`，即可并排查看 `env_return`、`total_return` 等子指标。点箭头只展开或收起，点叶子名称只看一项，点复选框自由组合。大分支每页最多显示 16 张图。
 3. 点击单图右上角打开对比，拖动读取最近的实测值，Shift 框选，双击还原。右键调整样式、导出图像（PNG、SVG、PDF）、原始标量（CSV、XLSX）或 LaTeX 统计表。
 
 <details>
@@ -203,12 +211,10 @@ SSH 意外断线时自动重连。SSH 会话每 15 秒保活，程序每 0.25 �
 <details>
 <summary><b>启动与转发</b>　Conda 路径、端口检测及转发现有服务</summary>
 
-![TensorBoard 任务信息示例](src/screenshots/board.png)
-
 点击实验名称可展开完整路径、托管会话和本地链接。**最近使用** 从已存任务中查找上次打开的目录。移除任务不会删除服务器上的事件文件。
 
-- **后台托管** 在远端 Linux 可用时使用 tmux，每个目录单独启动。停止任务或正常退出会尝试关闭正在管理的对应服务。意外中断后，重新连接 SSH 时会检查原会话。点击 **待恢复 → 恢复连接** 可复用已有进程。
-- **兼容模式** 未安装 tmux 时使用 SSH 会话。连接丢失后可能需要重新启动。外部实例仅在确认后转发，停止转发不会关闭该进程。
+- **tmux 后台常驻** 为每个目录建立独立会话。断开 SSH 或退出客户端会保留后台服务。下次连接时检查实际目录、进程和监听端口，选择 **恢复连接** 可复用服务。运行中若确认原会话已消失，客户端会尝试重新启动，限制短时间内反复重启。
+- **SSH 直连** 适合没有 tmux 的服务器。TensorBoard 随 SSH 会话结束。已有的外部实例经确认后仅做转发，停止转发保留原进程。
 
 手动命名的任务保留原名，旧版“默认实验”会自动采用日志目录的父目录名。实例列表会显示环境名或环境路径。只有在线时才能添加任务。每个任务可单独填写 Conda 程序路径，例如 `~/miniconda3/bin/conda`，留空时自动查找。
 
@@ -253,7 +259,7 @@ SSH 意外断线时自动重连。SSH 会话每 15 秒保活，程序每 0.25 �
 
 每台服务器按 PID 展示 NVIDIA 驱动报告的进程。GPU 编号列显示卡号，例如 `1/2` 对应显存 `444 / 462`，单位为 MiB。内存使用列为进程的常驻内存（RSS），多卡进程只显示一次。无法获取的值用「—」标识。
 
-- **进程监视** 显示最近采样时间，表格在每次采样后刷新。GPU 编号和显存用量不代表 GPU 利用率。点击 **添加监视**，按当前 SSH 用户的 PID、进程名、脚本名片段或工作目录及子目录匹配，后者以进程当前工作目录为准。活动判断结合 Linux 进程状态、CPU 时间和读写计数变化，低活动不代表程序异常。
+- **进程监视** 支持按 PID 或进程名筛选，双击某行即可监视该 PID。刷新时保留搜索和正在输入的监视条件。GPU 编号和显存用量不代表 GPU 利用率。点击 **添加监视**，按当前 SSH 用户的 PID、进程名、脚本名片段或工作目录及子目录匹配，后者以进程当前工作目录为准。活动判断结合 Linux 进程状态、CPU 时间和读写计数变化，低活动不代表程序异常。
 - 双击 GPU 进程表的一行可按 PID 添加监视。下方的 GPU 显存与 CPU 内存（RSS）曲线默认留空。选择监视对象后可切换时间范围和显示的进程。多卡进程的显存按进程汇总。每台服务器最多保留 64 条进程历史序列，采样总数有上限。
 - 规则在首次匹配到进程后生效，通过 PID 和启动时间跟踪。连续两次完整采样确认原进程退出后写入服务器日志。终端断线、采集不完整和进程离开匹配目录都不会单独判定进程退出。重新连接后从新样本开始监视，断线期间的退出可能无法检测。每台最多 16 条规则，匹配超过 256 项时请缩小范围。
 
@@ -341,8 +347,8 @@ SSH 意外断线时自动重连。SSH 会话每 15 秒保活，程序每 0.25 �
 </p>
 
 - **Android** 支持多实验曲线对比、SSH 终端、SFTP 和画中画。发行页提供调试签名 APK，尚未完成真机验证。不同构建的调试签名可能不同，升级前请保留连接资料。
-- **HarmonyOS** 提供 ArkTS 与 C++ 源码，需在 DevEco Studio 配置 SDK、编译和签名。真机兼容性仍待验证，暂未发布签名 HAP。
-- **iPhone 与 iPad** 支持 SSH、GPU 资源雷达、内置看板、TensorBoard 端口转发、终端和 SFTP。可将指标固定到锁屏实时活动。在支持的机型上可查看灵动岛读数，iPad 可用 Apple Pencil 标注并分享曲线。当前提供源码，暂无签名 IPA。
+- **HarmonyOS** 提供 ArkTS 与 C++ 源码及 ARM64 未签名 HAP。请使用自己的开发者证书和设备配置签名。
+- **iPhone 与 iPad** 支持 SSH、GPU 资源雷达、内置看板、TensorBoard 端口转发、终端和 SFTP。可将指标固定到锁屏实时活动。在支持的机型上可查看灵动岛读数，iPad 可用 Apple Pencil 标注并分享曲线。发行页提供模拟器构建和未签名 IPA。真机需签名主应用和实时活动扩展。
 
 移动系统可能暂停后台采样、提醒和转发，查看锁屏或小窗时请核对最近采样时间。
 
@@ -477,6 +483,9 @@ python src/build.py --installers
 [linux-deb]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-amd64.deb
 [linux-appimage]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-x86_64.AppImage
 [linux-bin]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-linux-x86_64
+[ios-ipa]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-iOS-arm64-unsigned.ipa
+[harmony-hap]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-HarmonyOS-arm64-unsigned.hap
+[mobile-check]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/SHA256SUMS-mobile.txt
 [android-apk]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-Android-debug.apk
 [android-sha]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-Android-debug.apk.sha256
 [desktop-sha]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/SHA256SUMS.txt

@@ -24,7 +24,7 @@ class Snapshot(data: JSONObject, val rates: DoubleArray, val latency: Long, val 
 }
 
 data class Series(val run: String, val tag: String)
-// Keep the full tag for lookups. Only the first path segment defines a dashboard section.
+// The overview groups by namespace. The drill-down keeps complete tags as identities.
 fun metricSection(tag: String): String = tag.substringBefore('/', "")
 
 // Immutable arrays are shared between the UI and the polling worker. Only
@@ -81,7 +81,19 @@ class Training(val path: String) {
     val hidden = mutableSetOf<String>()
     val sectionLimits = mutableMapOf<String,Int>()
     val details = mutableSetOf<String>()
-    fun sections() = lines.keys.map { it.tag }.distinct().groupBy(::metricSection)
+    var branch = ""
+    var leaf = ""
+    fun tags() = lines.keys.map { it.tag }.distinct().sorted()
+    fun drill(path: String, tag: String = "") {
+        branch=path
+        leaf=tag
+        sectionLimits.clear()
+    }
+    fun sections(tags: List<String> = this.tags()): Map<String,List<String>> = when {
+        leaf.isNotEmpty() -> mapOf(branch to listOf(leaf))
+        branch.isEmpty() -> tags.groupBy(::metricSection)
+        else -> mapOf(branch to tags.filter { it.startsWith("$branch/") })
+    }
     var time = 0L
     var status = "准备同步"
     var busy = false
@@ -124,7 +136,9 @@ class Training(val path: String) {
         hidden.retainAll(lines.keys.mapTo(mutableSetOf()) { it.run })
         val tags = lines.keys.mapTo(mutableSetOf()) { it.tag }
         details.retainAll(tags)
-        sectionLimits.keys.retainAll(tags.map(::metricSection).toSet())
+        if(branch.isNotEmpty() && tags.none { it.startsWith("$branch/") }) drill("")
+        if(leaf !in tags) leaf=""
+        sectionLimits.keys.retainAll(tags.map(::metricSection).toSet()+branch)
         if (lines.keys.none { it.tag==selected }) selected = lines.keys.firstOrNull()?.tag.orEmpty()
         cursor = batch.state
         time = System.currentTimeMillis()
@@ -194,6 +208,8 @@ class Server(val address: Address) {
         training = training?.let { old -> Training(old.path).apply {
             selected = old.selected
             hidden.addAll(old.hidden)
+            branch=old.branch
+            leaf=old.leaf
             sectionLimits.putAll(old.sectionLimits)
             details.addAll(old.details)
         } }

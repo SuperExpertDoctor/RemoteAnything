@@ -2,7 +2,14 @@
 
 from i18n import tr
 
-from PySide6.QtCore import QPointF, QRectF, QSignalBlocker, Qt
+from PySide6.QtCore import (
+    QEasingCurve,
+    QPointF,
+    QRectF,
+    QSignalBlocker,
+    Qt,
+    QVariantAnimation,
+)
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QAbstractButton,
@@ -20,6 +27,7 @@ from PySide6.QtWidgets import (
 
 import visual
 from dashboard import EntryForm, identity, switch_theme
+from feedback import BusyRing
 from preferences import settings, split_layout
 from visual import BLUE, GRAY, INK, RED, TEAL, button, frame, icon, label, layout, line
 
@@ -177,6 +185,18 @@ class ConnectionSwitch(QAbstractButton):
         self.setFixedSize(110, 40)
         self.setFocusPolicy(Qt.StrongFocus)
         self.clicked.connect(self.request)
+        self.position = float(node.active)
+        self.slide = QVariantAnimation(self)
+        self.slide.setDuration(165)
+        self.slide.setEasingCurve(QEasingCurve.OutCubic)
+        self.slide.valueChanged.connect(self.move_knob)
+        self.pending_ring = BusyRing(14, "#ffffff", self)
+        self.pending_ring.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.pending_ring.hide()
+
+    def move_knob(self, value):
+        self.position = value
+        self.update()
 
     def nextCheckState(self):
         # Never optimistically report a successful login.
@@ -236,6 +256,18 @@ class ConnectionSwitch(QAbstractButton):
         self.setFixedWidth(
             max(110, self.fontMetrics().horizontalAdvance(self.text()) + 64)
         )
+        pending = bool(n.conn or n.retry_at) and not n.active
+        goal = 1.0 if n.active else 0.0
+        if goal != self.slide.endValue():
+            self.slide.stop()
+            self.slide.setStartValue(self.position)
+            self.slide.setEndValue(goal)
+            if self.isVisible():
+                self.slide.start()
+            else:
+                self.position = goal
+        self.pending_ring.move(self.width() - 25, 13)
+        self.pending_ring.setVisible(pending)
         self.setAccessibleName(action + " " + n.server.display)
         self.setAccessibleDescription(
             tr("{0} · 点击{1}").format(n.server.display, action)
@@ -258,10 +290,14 @@ class ConnectionSwitch(QAbstractButton):
             if pending
             else ("#596C88" if visual.DARK else "#BCC8DB")
         )
-        p.setBrush(QColor(color).lighter(108 if self.underMouse() else 100))
+        p.setBrush(
+            QColor(color).lighter(
+                90 if self.isDown() else 108 if self.underMouse() else 100
+            )
+        )
         p.drawRoundedRect(QRectF(x, y, 40, 22), 11, 11)
         p.setBrush(QColor("white"))
-        p.drawEllipse(QRectF(x + (21 if on else 3), y + 3, 16, 16))
+        p.drawEllipse(QRectF(x + 3 + 18 * self.position, y + 3, 16, 16))
         if self.hasFocus():
             p.setBrush(Qt.NoBrush)
             p.setPen(QPen(QColor(visual.tone(BLUE)), 1))

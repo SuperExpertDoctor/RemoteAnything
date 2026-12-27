@@ -212,7 +212,7 @@ class Window(QMainWindow):
         self.tb_owner = self.preferences.value("boards/owner", "") or uuid.uuid4().hex
         self.preferences.setValue("boards/owner", self.tb_owner)
         self.edits = EditMenu(self)
-        QApplication.instance().installEventFilter(self.edits)
+        QApplication.instance().focusChanged.connect(self.edits.watch)
         self.log_settings = data / "log_limits.json"
         self.log_lock = QLockFile(str(folder / "session.lock"))
         self.log_error = ""
@@ -260,7 +260,7 @@ class Window(QMainWindow):
         self.render(False)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.events)
-        self.timer.start(120)
+        self.timer.start(60)
         self.clock = QTimer(self)
         self.clock.timeout.connect(self.tick)
         self.clock.timeout.connect(lambda: self.flush_logs(defer=True))
@@ -398,6 +398,11 @@ class Window(QMainWindow):
         self.render()
 
     def activate(self, key, page=None):
+        if key in ("fleet", "records") and page == 1:
+            key = next((n for n in self.nodes if n.active), None)
+            if key is None:
+                self.manage()
+                return
         if key is None:
             self.home()
             return
@@ -459,6 +464,24 @@ class Window(QMainWindow):
             tool.deleteLater()
         n.tools.clear()
 
+    def warm_renderer(self):
+        # Qt owns its renderer profile on the GUI thread. Only pay the one-off
+        # setup cost after login for people who already use web-based tools.
+        if self.closing or not any(n.active for n in self.nodes):
+            return
+        if (
+            QApplication.activeModalWidget()
+            or QApplication.mouseButtons() != Qt.NoButton
+        ):
+            QTimer.singleShot(1500, self, self.warm_renderer)
+            return
+        try:
+            from PySide6.QtWebEngineCore import QWebEngineProfile
+
+            QWebEngineProfile.defaultProfile()
+        except (RuntimeError, ImportError):
+            pass
+
     def show_tool(self, nodes):
         if self.filter is None and len(nodes) > 1:
             active = [n for n in nodes if n.active]
@@ -492,6 +515,7 @@ class Window(QMainWindow):
             self.workspaces.show()
             if self.page not in n.tools:
                 if self.page == 3:
+                    self.preferences.setValue("terminal/used", True)
                     from shell_view import ShellView
 
                     tool = ShellView(n.conn.transport)
@@ -531,6 +555,8 @@ class Window(QMainWindow):
             elif self.page == 10:
                 n.tools[10].refresh_jobs()
         else:
+            self.workspaces.hide()
+            self.scroll.show()
             card = frame(self.stack, "card", True, 28, 12)
             label(card, n.error or tr("请先连接服务器"), 16, INK, 600, wrap=True)
             button(card, tr("服务器管理"), self.manage, "primary", "server")
@@ -559,11 +585,15 @@ class Window(QMainWindow):
         return scroll, body
 
     def save(self):
+        self.store_profiles()
+        self.refresh_profiles()
+
+    def store_profiles(self):
+        """Persist board-only changes without rebuilding unrelated screens."""
         try:
             save_profiles(self.file, [n.server for n in self.nodes if n.archived])
         except OSError as exc:
             QMessageBox.warning(self, tr("无法保存配置"), str(exc))
-        self.refresh_profiles()
 
     def refresh_profiles(self):
         self.form.refresh_hint()
@@ -607,8 +637,16 @@ class Window(QMainWindow):
             self.activate("records")
             return
         target = self.filter or "fleet"
-        if not self.filter and (self.tabs.active != "fleet" or page in (3, 4, 9, 10)):
+        if not self.filter and (
+            self.tabs.active != "fleet" or page in (1, 3, 4, 9, 10)
+        ):
             target = next((n for n in self.nodes if n.active), "fleet")
+        if (
+            self.tabs.active == target
+            and self.page == page
+            and self.screens.currentWidget() is self.root
+        ):
+            return
         self.activate(target, page)
 
     def visible(self):
@@ -704,16 +742,20 @@ class Window(QMainWindow):
         self.process_tables = {}
         self.host_fields = {}
         self.watch_fields = {}
-        self.scroll.show()
+        keep_tool = self.page in (3, 4, 8, 9, 10) and self.workspaces.isVisible()
+        if not keep_tool:
+            self.scroll.show()
         self.footer.parentWidget().setVisible(self.page not in (3, 6, 8, 9, 10))
-        if self.page not in (5, 8):
+        if self.page not in (3, 4, 8, 9, 10):
             self.workspaces.hide()
         scroll = self.scroll.verticalScrollBar()
         y = scroll.value() if keep else self.scrolls.get(self.page, 0)
         self.views = {}
         self.stack.setSpacing(12 if self.page == 1 else 15)
         self.stack.setAlignment(Qt.AlignTop)
-        self.top.parentWidget().setFixedHeight(66 if self.page in (9, 10) else 80)
+        self.top.parentWidget().setFixedHeight(
+            66 if self.page in (1, 2, 3, 4, 9, 10) else 80
+        )
         self.overview.parentWidget().setVisible(
             self.page not in (1, 9, 10) and (not self.filter or self.page in (3, 4))
         )
@@ -769,7 +811,9 @@ class Window(QMainWindow):
         if self.page == 5:
             record_list(self)
             return
-        self.workspaces.hide()
+        if self.page == 8 or not nodes:
+            self.workspaces.hide()
+            self.scroll.show()
         if self.page == 8:
             self.empty()
             return
@@ -783,7 +827,8 @@ class Window(QMainWindow):
                 self.empty()
             return
         if self.page == 1:
-            if any(n.jobs for n in nodes):
+            managing = self.training.prepare(nodes)
+            if managing and any(n.jobs for n in nodes):
                 button(
                     self.top,
                     "" if self.scroll.width() < 850 else tr("最近使用"),
@@ -792,7 +837,7 @@ class Window(QMainWindow):
                     "archive",
                     tr("最近使用"),
                 )
-            if any(n.active for n in nodes):
+            if managing and any(n.active for n in nodes):
                 button(
                     self.top,
                     "" if self.scroll.width() < 850 else tr("端口检测"),
@@ -802,9 +847,7 @@ class Window(QMainWindow):
                     tr("端口检测"),
                 )
                 button(self.top, tr("添加日志目录"), self.add_task, "primary", "add")
-            self.hint.setText(
-                tr("任务就绪后，点击「在本地浏览器打开」查看 TensorBoard。")
-            )
+            self.hint.setText(tr("启动成功后可打开 TensorBoard 或内置看板。"))
         elif self.page == 7:
             self.hint.setText(
                 tr("释放端口可能会结束对应进程。请先核对服务器、PID 和工作目录。")
@@ -875,16 +918,19 @@ class Window(QMainWindow):
             label(self.overview, tr("{0} 张 GPU").format(count), 13, GRAY)
         if not nodes:
             self.empty()
-        if self.page != 1 or not self.training.show(nodes):
+        if self.page != 1 or not self.training.show():
             for n in nodes:
                 self.group(n)
         # Give charts the remaining viewport height. Compact pages retain their natural height.
-        if self.training.charts or (self.page == 2 and len(nodes) == 1):
+        if (self.page == 1 and self.training.fill_page) or (
+            self.page == 2 and len(nodes) == 1
+        ):
             self.stack.setAlignment(Qt.AlignmentFlag(0))
-            self.stack.setStretch(self.stack.count() - 1, 1)
+            if not self.training.manager.rows:
+                self.stack.setStretch(self.stack.count() - 1, 1)
         else:
             self.stack.addStretch()
-        self.tick()
+        self.refresh_visible()
 
         key, page = self.tabs.active, self.page
 
@@ -1047,6 +1093,9 @@ class Window(QMainWindow):
                 )
             if n.retry_at and time.monotonic() >= n.retry_at and not n.conn:
                 self.connect_node(n)
+        self.refresh_visible()
+
+    def refresh_visible(self):
         if (
             self.screens.currentWidget() is not self.root
             or self.isMinimized()
@@ -1072,7 +1121,7 @@ class Window(QMainWindow):
 
     def window_change(self, seconds):
         self.seconds = seconds
-        self.tick()
+        self.refresh_visible()
 
     def refresh(self):
         for n in self.visible():
@@ -1587,7 +1636,10 @@ class Window(QMainWindow):
             self.render()
 
     def events(self):
+        deadline = time.monotonic() + 0.009
         for _ in range(250):
+            if time.monotonic() >= deadline:
+                break
             try:
                 node, gen, j, kind, value = self.q.get_nowait()
             except queue.Empty:
@@ -1704,6 +1756,12 @@ class Window(QMainWindow):
             return
         elif kind == "connected":
             n.state = "在线"
+            if not getattr(self, "web_warmed", False) and (
+                self.preferences.value("terminal/used", False, type=bool)
+                or self.preferences.value("train/browser") == "internal"
+            ):
+                self.web_warmed = True
+                QTimer.singleShot(1250, self, self.warm_renderer)
             first_login = not n.recover
             if first_login:
                 alert(self, name, [tr("SSH 已连接")], n, status=SSHStatus.CONNECTED)
@@ -1803,10 +1861,12 @@ class Window(QMainWindow):
             n.process_time = t
             refresh_watch(self, n)
             if self.page == 2 and n in self.visible():
-                if current.keys() != n.processes.keys():
-                    changed = True
-                elif n in self.process_tables:
+                if n in self.process_tables:
                     self.process_tables[n].refresh(current, t)
+                    if self.filter:
+                        changed = False
+                elif current.keys() != n.processes.keys():
+                    changed = True
             n.processes = current
             if not changed:
                 return
@@ -1823,6 +1883,10 @@ class Window(QMainWindow):
             n.host.disks = []
             n.proc_error = v or tr("无法读取 CPU 和进程数据。")
             self.log(tr("进程监视"), n.proc_error, n)
+            if self.page == 2 and self.filter is n and n in self.process_tables:
+                self.process_tables[n].refresh({}, None)
+                refresh_watch(self, n)
+                return
         elif kind == "gpu_error":
             if not n.issue:
                 self.log(name, v, n)
@@ -1862,6 +1926,17 @@ class Window(QMainWindow):
             )
             if not changed:
                 return
+        if kind in ("gpu", "gpu_error", "proc_error", "processes"):
+            if (
+                self.page not in (0, 2, 6, 7)
+                or n not in self.visible()
+                or self.screens.currentWidget() is not self.root
+            ):
+                return
+        if kind in ("instances", "remote_stopped") and (
+            self.page != 1 or n not in self.visible()
+        ):
+            return
         self.dirty = True
 
     def port_problem(self, n, j):
@@ -1940,6 +2015,11 @@ class Window(QMainWindow):
             self.log(name, v, n)
         elif j.worker.stop.is_set():
             return
+        elif kind == "restarting":
+            j.recovery = None
+            j.error = j.instructions = ""
+            j.state = "重启中"
+            self.log(name, tr(v), n)
         elif kind == "ready":
             if j.changing:
                 n.server.boards[n.jobs.index(j)] = j.board = j.changing
@@ -1956,10 +2036,18 @@ class Window(QMainWindow):
                 j.board.good_env = j.board.env
                 j.board.good_conda = j.board.conda
             if n.archived:
-                self.save()
+                self.store_profiles()
             j.instructions = guide(j.worker.cfg)
             self.log(name, tr("已就绪  ") + v, n)
-        self.dirty = True
+        if kind == "done" and self.training.website and self.training.website.job is j:
+            self.training.website.dispose()
+            self.training.website = None
+        if (
+            self.page == 1
+            and n in self.visible()
+            and self.screens.currentWidget() is self.root
+        ):
+            self.dirty = True
 
     def restore_window(self):
         if self.closing:
@@ -2021,7 +2109,9 @@ class Window(QMainWindow):
             from native_icon import free_icons
 
             free_icons(self)
-            QApplication.instance().removeEventFilter(self.edits)
+            if not self.closing:
+                self.closing = True
+            QApplication.instance().focusChanged.disconnect(self.edits.watch)
             self.training.clear()
             self.watches.clear()
             self.previews.shutdown()

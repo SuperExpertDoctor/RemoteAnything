@@ -215,6 +215,35 @@ struct SeriesID: Hashable {
     var displayRun: String { run == "." ? "根目录" : run }
 }
 
+/// One tap target per immediate child. Duplicate leaf names under other paths
+/// stay distinct, even when a tag is also the name of a branch.
+struct TagLevel {
+    let path: String
+    let prefix: String
+    let parent: String
+    let branches: [String: Int]
+    let leaves: [String]
+
+    init(tags: Set<String>, path: String) {
+        self.path = path
+        let root = path.isEmpty ? "" : path + "/"
+        prefix = root
+        parent = path.lastIndex(of: "/").map { String(path[..<$0]) } ?? ""
+        var counts: [String: Int] = [:]
+        var direct: [String] = []
+        for tag in tags where tag.hasPrefix(root) {
+            let suffix = tag.dropFirst(root.count)
+            if let slash = suffix.firstIndex(of: "/"), slash != suffix.startIndex {
+                counts[String(suffix[..<slash]), default: 0] += 1
+            } else if !suffix.isEmpty {
+                direct.append(String(suffix))
+            }
+        }
+        branches = counts
+        leaves = direct.sorted()
+    }
+}
+
 struct MetricPoint: Identifiable, Equatable {
     let step: Int64
     let value: Double
