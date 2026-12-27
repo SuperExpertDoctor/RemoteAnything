@@ -4,7 +4,7 @@
 
 <p align="center">
   <strong>多台训练服务器，一个 SSH 工作区</strong><br>
-  在电脑和手机上监视 GPU、对比训练曲线，用终端和 SFTP 管理远端实验。
+  从 Linux 服务器启动训练，跟踪 GPU 和进程，在电脑或手机上回看同一步的曲线、画面和参数。
 </p>
 
 <p align="center">
@@ -24,15 +24,17 @@
 
 ## 下载与安装
 
+**v1.8.0**　[内置综合看板](#训练看板与实验对比) · [进程管理](#进程管理) · [Git 工作区](#git-graph) · [生成示例日志](src/examples/training_log.py)
+
 | 平台 | 下载与使用 |
 | --- | --- |
 | **Windows x64** | [便携版 ZIP][win-zip] · [安装程序][win-setup] · [单文件 EXE][win-exe] |
 | **Linux x86_64** | [便携版 tar.gz][linux-tar] · [DEB][linux-deb] · [AppImage][linux-appimage] · [单文件程序][linux-bin] |
 | **Android 9+** | [调试版 APK][android-apk] · [校验值][android-sha] · [安装说明](https://superexpertdoctor.github.io/RemoteAnything.github.io/mobile.html#install) |
-| **iPhone / iPad** | [ARM64 未签名 IPA][ios-ipa] · [Xcode 构建与签名](src/mobile/ios/README.md) · iOS 17 / iPadOS 17 起 |
-| **HarmonyOS** | [ARM64 未签名 HAP][harmony-hap] · [构建与签名](src/mobile/README.md#构建-harmonyos) · 发行包面向 API 18 |
+| **iPhone / iPad** | [ARM64 未签名 IPA][ios-ipa] · [通用模拟器 ZIP][ios-sim] · [Xcode 签名说明](src/mobile/ios/README.md) · iOS 17 / iPadOS 17 起 |
+| **HarmonyOS** | [可签名工程和双包][harmony-project] · [未签名 APP][harmony-app] · [未签名 HAP][harmony-hap] · [ARM64 / API 18 构建说明](src/mobile/README.md#构建-harmonyos) |
 
-IPA 和 HAP 供开发者签名与测试，无法直接在真机安装。Android 使用调试签名。[移动端校验值][mobile-check]
+IPA、APP 和 HAP 需要先配置对应平台的签名。Android 提供调试签名包。[移动端校验值][mobile-check]
 
 [全部下载](https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest) · [校验值][desktop-sha] · [安装与升级](https://superexpertdoctor.github.io/RemoteAnything.github.io/install.html)
 
@@ -62,7 +64,7 @@ Windows 安装包检测当前用户的正式安装记录。旧版本可更新，
     </td>
     <td width="50%" valign="top">
       <a href="#训练看板与实验对比"><strong>训练看板</strong></a> · 实验对比<br>
-      <a href="src/screenshots/studio.png"><img src="src/screenshots/studio.png" width="100%" alt="内置训练看板中的多实验指标曲线"></a>
+      <a href="src/screenshots/studio.png"><img src="src/screenshots/studio.png" width="100%" alt="同一 Step 下的实验回报、回放、梯度分布和热图"></a>
     </td>
   </tr>
   <tr>
@@ -71,7 +73,7 @@ Windows 安装包检测当前用户的正式安装记录。旧版本可更新，
       <a href="src/screenshots/research.png"><img src="src/screenshots/research.png" width="100%" alt="科研工具中的实验参数、训练指标和快照"></a>
     </td>
     <td width="50%" valign="top">
-      <a href="#git-graph"><strong>Git Graph</strong></a> · 版本追溯<br>
+      <a href="#git-graph"><strong>Git Graph</strong></a> · 提交图与工作区<br>
       <a href="src/screenshots/git-graph.png"><img src="src/screenshots/git-graph.png" width="100%" alt="Git Graph 的提交历史、分支和文件差异"></a>
     </td>
   </tr>
@@ -132,18 +134,17 @@ SSH 意外断线时自动重连。SSH 会话每 15 秒保活，程序每 0.25 �
 
 ## 工作区
 
-每台服务器使用一个标签页。需要同时查看多台机器时，进入 **服务器管理 → 全部监视**。
+每台服务器使用一个标签页。需要同时查看多台机器时，进入 **服务器管理 → 全部监视**。 点击页面标题旁的 **?** 或按 **F1**，可直达当前功能的[操作文档](https://superexpertdoctor.github.io/RemoteAnything.github.io/)。
 
 | 桌面侧栏 | 常用操作 |
 | --- | --- |
 | [资源监视](#网络状态与网速) | 查看 SSH 连接状态、收发速率、CPU、内存、GPU 和各挂载盘空间 |
 | [TensorBoard](#训练看板与实验对比) | 用内置看板比较实验，或通过 SSH 转发在浏览器中打开原版 TensorBoard |
 | [科研工具](#科研工具) | 对比实验快照、导出 Conda 环境、管理权重和训练队列 |
-| [进程监视](#监视规则与告警) | 按 PID 查看每张卡上的显存占用、进程内存和存活情况 |
-| [任务管理](https://superexpertdoctor.github.io/RemoteAnything.github.io/processes.html) | 查询端口占用，确认后释放端口或结束指定进程 |
+| [进程管理](#进程管理) | 监视进程和显存，启动或停止脚本，核对并释放端口 |
 | [终端](#远端文件与开发工具) | 在交互式 Bash 旁浏览当前目录，选择 VS Code 或 PyCharm 访问远端项目 |
 | [文件传输助手](#远端文件与开发工具) | 双向传输文件和目录，支持进度、暂停与继续 |
-| [Git Graph](#git-graph) | 查看分支、提交和文件差异，监视提交与推送事件 |
+| [Git Graph](#git-graph) | 默认只读。授权后暂存、提交、管理分支和标签、同步远端或打开仓库终端 |
 | [GPU 资源雷达](https://superexpertdoctor.github.io/RemoteAnything.github.io/resources.html#radar) | 按型号、可用显存和空闲条件筛选显卡 |
 | [Prompt Template](#prompt-template) | 用连接和实验参数生成 SSH 与 TensorBoard 操作提示词 |
 
@@ -179,7 +180,7 @@ SSH 意外断线时自动重连。SSH 会话每 15 秒保活，程序每 0.25 �
 
 | 操作 | 效果 |
 | --- | --- |
-| **打开内置看板** | 按 Step 或相对时间比较多个实验。看板直接读取事件文件，支持导出原始标量和统计结果。 |
+| **打开内置看板** | 按 Step 对齐不同类型的记录。单独选择标量时也可以按相对时间对比。 |
 | **打开 TensorBoard** | 通过 SSH 隧道打开原版 TensorBoard。在 **设置 → 训练可视化 → TensorBoard 打开方式** 中选软件内浏览器、系统默认浏览器、Google Chrome 或 Microsoft Edge。 |
 
 左侧标签用于切换已打开的看板，最右侧的 **实例管理** 可随时返回任务列表。关闭标签会保留远端服务和转发。要结束服务，请在实例管理中点 **停止**。仅转发已有服务的任务只提供原版 TensorBoard 入口。
@@ -187,6 +188,25 @@ SSH 意外断线时自动重连。SSH 会话每 15 秒保活，程序每 0.25 �
 1. 勾选同一服务器上的多个运行中目录，点击 **对比选中实验**。顶部下拉框用于切换已就绪的日志目录。切换到另一台服务器后，它有自己的一组标签。
 2. 在左侧 **显示指标** 中点击 `collect → rollout`，即可并排查看 `env_return`、`total_return` 等子指标。点箭头只展开或收起，点叶子名称只看一项，点复选框自由组合。大分支每页最多显示 16 张图。
 3. 点击单图右上角打开对比，拖动读取最近的实测值，Shift 框选，双击还原。右键调整样式、导出图像（PNG、SVG、PDF）、原始标量（CSV、XLSX）或 LaTeX 统计表。
+
+<details>
+<summary><b>从代码到图表</b>　生成一组可以在两个界面中打开的实验</summary>
+
+在已安装 PyTorch、TensorBoard、NumPy 和 Pillow 的环境中，从仓库根目录执行以下命令。脚本会写入三个演示实验，检测到同名目录时退出。
+
+```sh
+python src/examples/training_log.py ./demo/tf-logs
+```
+
+在 **添加日志目录** 中填入脚本输出的完整路径。选中两个实验后，将底部 Step 拖到 `14850`。内置看板按各自的记录频率取值，曲线显示 `14800`，回放与图像显示 `12000`。点 **同步对比** 可同时播放两组轨迹，点 **超参数 → 对比** 可更换对照指标并导出 CSV。
+
+| 同步回放 | 超参数与对照指标 |
+| --- | --- |
+| [![双实验回放与回报曲线](src/screenshots/replay.png)](src/screenshots/replay.png) | [![超参数表与平行坐标](src/screenshots/hparams.png)](src/screenshots/hparams.png) |
+
+原版 TensorBoard 在 Images 显示动图，在 HParams 显示实验参数。可查看[各类写入示例和两种界面的实测截图](https://superexpertdoctor.github.io/RemoteAnything.github.io/tensorboard.html#logging)。当前回放支持写入事件文件的 GIF，音频预览支持 WAV。
+
+</details>
 
 <details>
 <summary><b>对比与导出</b>　筛选实验、统计范围、缓存和指标提醒</summary>
@@ -205,6 +225,8 @@ SSH 意外断线时自动重连。SSH 会话每 15 秒保活，程序每 0.25 �
 ### TensorBoard 连接
 
 在远端为实验准备好已安装 TensorBoard 的 Conda 环境，并确认服务器允许 SSH TCP 转发。远端和本地端口都可留给程序自动分配，也可独立指定。
+
+**切换模式**　在 **实例管理 → 启动方式** 下拉框里选择 **tmux 后台常驻** 或 **SSH 直连**。小窗口可点击实验名，在详情中选模式。停止的任务直接保存配置。运行中的托管服务会请求确认，确认旧进程停止后才按新模式启动。仅转发的外部服务保留原进程。
 
 例如，日志目录 `/projects/GeoOPSD/tf-logs` 的默认任务名是 **GeoOPSD**。假设远端 `6006` 转发到本地 `16006`，启动成功后就能在本地浏览器打开 `http://127.0.0.1:16006/`。自动分配时，以任务卡片显示的实际地址为准。
 
@@ -253,7 +275,7 @@ SSH 意外断线时自动重连。SSH 会话每 15 秒保活，程序每 0.25 �
 </details>
 
 <details>
-<summary><b>进程监视与任务管理</b>　GPU 编号、显存、进程内存和存活规则</summary>
+<summary><b>进程监视</b>　GPU 编号、显存、内存与存活规则</summary>
 
 ![进程监视面板演示数据](src/screenshots/process.png)
 
@@ -263,12 +285,12 @@ SSH 意外断线时自动重连。SSH 会话每 15 秒保活，程序每 0.25 �
 - 双击 GPU 进程表的一行可按 PID 添加监视。下方的 GPU 显存与 CPU 内存（RSS）曲线默认留空。选择监视对象后可切换时间范围和显示的进程。多卡进程的显存按进程汇总。每台服务器最多保留 64 条进程历史序列，采样总数有上限。
 - 规则在首次匹配到进程后生效，通过 PID 和启动时间跟踪。连续两次完整采样确认原进程退出后写入服务器日志。终端断线、采集不完整和进程离开匹配目录都不会单独判定进程退出。重新连接后从新样本开始监视，断线期间的退出可能无法检测。每台最多 16 条规则，匹配超过 256 项时请缩小范围。
 
-在 **任务管理 → 端口管理** 中检测或释放本地和远端 TCP 端口。在 **进程管理** 中按名称、PID 或目录筛选当前远端用户的进程，选中后加入监视或确认结束。
+进程列表与端口管理位于同一工作区。服务器离线时无法发送启动、结束或释放端口请求。
 
 </details>
 
 <details>
-<summary><b>通知中心</b>　SSH 异常、恢复提醒、已读与清理</summary>
+<summary><b>通知中心</b>　连接状态、操作失败、Git 活动、已读与清理</summary>
 
 - 在 **设置 → 偏好设置 → SSH 连接管理** 配置中断告警（默认 30 秒）、恢复通知和最大重连次数（1 至 100）。每台服务器从检测到意外断开时独立计时，每次中断只提醒一次。提前恢复不触发超时告警。若重试提前耗尽，立即提示失败。主动断开不告警。
 - 点击左下角 **设置** 旁的铃铛打开 **通知中心**。开启 Git 监视后会显示提交、推送提醒和待确认的网络请求。SSH 通知包括连接成功、连接失败、异常断开和重连成功。每张 SSH 卡片列出服务器名称、用户名@IP、连接状态及事件发生时的本机时间。点击卡片可消除该条未读红点，点 **×** 关闭窗口，或选择 **全部标记已读**。小扫帚经确认可清空全部已读和未读通知，保留会话日志。前台不弹出计时提示。最小化到托盘后，提醒通过系统通知发送，点击系统通知可返回通知中心。当前会话仅保留最近 100 条，退出后清空。文件覆盖、显示凭据和停止进程等操作仍需手动确认。
@@ -276,6 +298,17 @@ SSH 意外断线时自动重连。SSH 会话每 15 秒保活，程序每 0.25 �
 ![通知中心与清扫按钮](src/screenshots/notifications.png)
 
 </details>
+
+## 进程管理
+
+1. **启动脚本** 会向当前服务器查询 tmux、nohup、Bash、Python 解释器和包管理器。为 `.py` 选择解释器或输入绝对路径，为 `.sh` 使用 Bash。工作目录留空时使用脚本所在目录。含空格的参数用引号包裹。
+2. 选择可用的后台方式，按需勾选 **启动成功后自动监视此 PID**。在 **启动记录** 查看状态和 tmux 会话名。选择 nohup 时标准输出和错误输出将被丢弃，需要日志时让脚本自行写入文件。
+3. 在 **进程列表** 核对 PID、用户和工作目录，优先使用 **结束进程**。**强制结束** 可能丢失中间结果。释放端口也会结束监听进程，确认前请核对目标。遇到受支持的提权操作时，可提供一次性 sudo 授权或取消。
+4. 面板显示操作结果。失败消息可在通知中心查看，缩至托盘时按通知设置发送系统消息。[完整操作指南](https://superexpertdoctor.github.io/RemoteAnything.github.io/processes.html#launch)
+
+| 选择脚本与运行环境 | 可复制、可滚动的详情 |
+| --- | --- |
+| ![远端脚本启动配置](src/screenshots/launcher.png) | ![进程身份与自动换行的工作目录](src/screenshots/process-detail.png) |
 
 ## 远端文件与开发工具
 
@@ -306,6 +339,12 @@ SSH 意外断线时自动重连。SSH 会话每 15 秒保活，程序每 0.25 �
 ### Git Graph
 
 通过当前 SSH 连接读取远端仓库。选择 **浏览** 或手动输入路径，点 **打开仓库** 查看历史。日常刷新只读服务器上已有的 Git 数据，不会自动拉取或推送。
+
+![Git Graph 底部工作区显示已暂存和未暂存的文件以及行级差异](src/screenshots/git-stage.png)
+
+- **只读** 默认开启。确认仓库可信后关闭开关，下方可切到工作区、分支与标签或终端。授权限定当前仓库和连接，重新锁定时关闭专用终端。SSH 用户的 shell 本身可以访问其有权限的其他目录。
+- **工作区** 可按文件暂存、取消暂存、提交、储藏和恢复。**分支与标签** 可切分支、合并、管理标签、抓取、快进拉取和推送。写入前会校验仓库状态，若有新变化，刷新后重新确认。
+- **终端** 从当前仓库根目录打开独立 Bash。输入 `git statu` 或部分路径后按 Tab 补全。高级操作可以在此执行。[只读范围与冲突处理](https://superexpertdoctor.github.io/RemoteAnything.github.io/git-graph.html#write)
 
 <details>
 <summary><b>浏览与比较</b>　仓库定位、跨页搜索、分支历史和文件差异</summary>
@@ -347,8 +386,12 @@ SSH 意外断线时自动重连。SSH 会话每 15 秒保活，程序每 0.25 �
 </p>
 
 - **Android** 支持多实验曲线对比、SSH 终端、SFTP 和画中画。发行页提供调试签名 APK，尚未完成真机验证。不同构建的调试签名可能不同，升级前请保留连接资料。
-- **HarmonyOS** 提供 ArkTS 与 C++ 源码及 ARM64 未签名 HAP。请使用自己的开发者证书和设备配置签名。
+- **HarmonyOS** 提供 [DevEco 工程、APP 和 HAP][harmony-project]。解压后打开 `DevEcoProject`，按照包内说明核对应用标识并配置自己的发布签名。
 - **iPhone 与 iPad** 支持 SSH、GPU 资源雷达、内置看板、TensorBoard 端口转发、终端和 SFTP。可将指标固定到锁屏实时活动。在支持的机型上可查看灵动岛读数，iPad 可用 Apple Pencil 标注并分享曲线。发行页提供模拟器构建和未签名 IPA。真机需签名主应用和实时活动扩展。
+
+三个移动端都可通过 **训练 → 综合看板** 对齐多种指标。**更多** 中可启动脚本、监视进程和检查 Git 变动。原版 TensorBoard 链接支持 SSH 直连和 tmux，停止当前服务后再切换。
+
+![移动端综合看板、同步回放和超参数对比，使用演示日志和模拟触屏](src/screenshots/mobile-training.png)
 
 移动系统可能暂停后台采样、提醒和转发，查看锁屏或小窗时请核对最近采样时间。
 
@@ -393,7 +436,7 @@ SSH 意外断线时自动重连。SSH 会话每 15 秒保活，程序每 0.25 �
 
 - 在 **设置 → 偏好设置 → 关闭主窗口时** 选择每次询问、最小化到系统托盘或直接退出。默认点击窗口右上角的 × 时只提供「最小化到系统托盘」和「直接退出」两个操作。可勾选「记住我的选择」。按 Esc 或关闭弹窗会取消操作。要最小化到任务栏，请使用标题栏的减号。选择托盘后，SSH、监视、端口转发和文件传输在后台继续。单击托盘图标恢复窗口，右键可打开主界面、查看在线数量、打开设置或退出程序。Windows 可能把图标放入通知区域的折叠菜单。系统托盘不可用时回退到任务栏。
 - 打包版本支持 **开机自动启动并最小化到系统托盘**，默认关闭。启用后随当前用户登录启动。移动便携版前请先关闭此选项，在新位置重新启用。
-- **视图** 菜单可切换面板、主题和恢复默认布局。拖动登录页左右两栏、工作区侧栏或服务器管理页上下两区之间的分隔线调整布局。资源图、终端和文件传输的左右面板也可拖动。**帮助** 菜单提供操作说明和版本信息。
+- 在 **视图 → 悬浮小窗** 或按 **Ctrl+Shift+M**，查看当前服务器的 CPU、内存、GPU 或已选训练标量。小窗复用当前连接，点击 **主窗口** 恢复原窗口大小。
 
 </details>
 
@@ -405,6 +448,8 @@ SSH 意外断线时自动重连。SSH 会话每 15 秒保活，程序每 0.25 �
 资源历史保留约 1 小时，每条曲线最多 3900 个采样点。进程表仅保存本次采样，每台服务器最多处理 1024 条 GPU 进程数据。终端保留 4000 行滚动历史，输入、输出和界面事件采用有界队列。
 
 进程存活监视每台最多保留 12 万个采样点，多台服务器按合计 24 万点分配。历史超出预算时优先保留近期数据。自动重连期间保留进程和实验历史。主动断开、取消重连或重试结束后释放该会话的内存缓存。保存的监视规则、实验配置和服务器上的日志不受影响。如果开启了本地指标缓存，打开离线看板时可以重新读取已保存的数据。
+
+多媒体预览按需加载。桌面版每次最多并行读取两项，预览缓存上限 52 MiB。看板不可见时暂停读取，闲置时释放缓存。此容量仅指预览数据，进程总内存还包括 Qt、浏览器、标量和解码期间的临时数据。
 
 单个目录列表最多 2 万项，每次传输最多 5 万项。单个手动快照的未压缩内容最多 32 MiB，快照保留至手动移除。大量服务器、网页和手动快照仍会占用内存或磁盘。
 
@@ -484,6 +529,9 @@ python src/build.py --installers
 [linux-appimage]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-x86_64.AppImage
 [linux-bin]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-linux-x86_64
 [ios-ipa]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-iOS-arm64-unsigned.ipa
+[ios-sim]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-iOS-Simulator-universal.zip
+[harmony-app]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-HarmonyOS-arm64-unsigned.app
+[harmony-project]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/Harmony-RemoteAything.zip
 [harmony-hap]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-HarmonyOS-arm64-unsigned.hap
 [mobile-check]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/SHA256SUMS-mobile.txt
 [android-apk]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-Android-debug.apk
