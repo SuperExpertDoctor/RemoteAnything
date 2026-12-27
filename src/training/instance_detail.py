@@ -54,12 +54,23 @@ def mode_hint(mode):
 
 
 def summary(error):
-    first = error.strip().splitlines()[0] if error.strip() else ""
+    last = error.strip().splitlines()[-1] if error.strip() else ""
+    if any(
+        reason in error
+        for reason in (
+            "EnvironmentNameNotFound:",
+            "EnvironmentLocationNotFound:",
+            "DirectoryNotACondaEnvironmentError:",
+            "Could not find conda environment:",
+            "Not a conda environment:",
+        )
+    ):
+        return tr("找不到指定的 Conda 环境，请检查环境名称或路径。")
     if "usage: new-session" in error or "unknown option -- e" in error:
         return tr("远端 tmux 不支持此启动参数，可重试或改用 SSH 直连。")
-    if "tmux 启动失败" in first:
+    if "tmux 启动失败" in error:
         return tr("tmux 启动失败，请检查远端环境或改用 SSH 直连。")
-    return tr(first)[:140]
+    return tr(last)[:140]
 
 
 def error_dialog(w, name, error):

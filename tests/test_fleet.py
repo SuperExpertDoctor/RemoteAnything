@@ -52,6 +52,19 @@ class Fleet(unittest.TestCase):
         self.s2 = Server("二", "server-b", "bob", boards=[Board("新组", 16008, 6006)])
         self.servers = [self.s1, self.s2]
 
+    def test_launch_output_keeps_root_cause_and_bounds_diagnostics(self):
+        task = Task(None, self.s1.config(self.s1.boards[0]), lambda *_: None)
+        with patch("fleet.read_available") as output:
+            output.return_value = (b"x" * 900 + b"\n") * 400 + b"EnvironmentName"
+            task.output(None)
+            output.return_value = b"NotFound: missing env\n\nSee conda info --envs."
+            task.output(None, final=True)
+        messages = task.detail.splitlines()
+        self.assertEqual(len(messages), 8)
+        self.assertLessEqual(max(map(len, messages)), 350)
+        self.assertEqual(messages[-2], "EnvironmentNameNotFound: missing env")
+        self.assertEqual(messages[-1], "See conda info --envs.")
+
     def test_first_probe_timeout_reports_retry_then_recovers(self):
         from unittest.mock import MagicMock, Mock, call
 
@@ -129,17 +142,15 @@ class Fleet(unittest.TestCase):
                 t.denied.is_set.return_value = False
                 t.ready.return_value = True
 
-                def emit(kind, value):
-                    if kind == "ready":
-                        task.stop.set()
-
                 transport = Mock()
-                task = Task(transport, cfg, emit, "owner", old)
+                task = Task(transport, cfg, Mock(), "owner", old)
 
-                def fresh():
-                    task.stop.set()
+                def emit(kind, value, stop=task.stop):
+                    if kind == "ready":
+                        stop.set()
 
-                with patch.object(task, "launch", side_effect=fresh) as launch:
+                task.emit.side_effect = emit
+                with patch.object(task, "launch", side_effect=task.stop.set) as launch:
                     task.run()
                     probe.assert_called_once_with(transport, ["/run"], "owner")
                     self.assertIsNone(task.recovery)

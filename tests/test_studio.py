@@ -178,8 +178,9 @@ class StudioTests(unittest.TestCase):
         w.render(False)
 
     def test_tabs_ready_and_server_scope(self):
-        from app import Job
         from PySide6.QtWidgets import QPushButton
+
+        from app import Job
 
         w, s, n = self.w, self.s, self.n
         m = s.manager
@@ -267,9 +268,10 @@ class StudioTests(unittest.TestCase):
         self.assertIs(self.w.screens.currentWidget(), self.w.manager)
 
     def test_browser_preference_and_url_isolation(self):
+        from PySide6.QtCore import QUrl
+
         from board_view import show_board
         from training.browser import local_url
-        from PySide6.QtCore import QUrl
 
         w, j = self.w, self.n.jobs[0]
         with (
@@ -308,8 +310,25 @@ class StudioTests(unittest.TestCase):
         ):
             self.assertFalse(local_url(QUrl(address), 16333))
 
+    def test_failure_summary_distinguishes_cause_from_usage_hint(self):
+        from training.instance_detail import summary
+
+        detail = (
+            "EnvironmentNameNotFound: Could not find conda environment: missing\n"
+            "You can list all discoverable environments with `conda info --envs`."
+        )
+        self.assertIn("找不到指定的 Conda 环境", summary(detail))
+        self.assertIn(
+            "找不到指定的 Conda 环境", summary("EnvironmentLocationNotFound: /missing")
+        )
+        self.assertIn(
+            "tmux", summary("tmux: unknown option -- e\nusage: new-session\n[cmd]")
+        )
+        self.assertEqual(summary("warning\nPermission denied"), "Permission denied")
+
     def test_web_types_are_reused_without_sharing_tunnel_authority(self):
         from PySide6.QtCore import QObject, QUrl
+
         from shell_view import _terminal_page_type
         from training.browser import _tunnel_type
 

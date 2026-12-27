@@ -1420,6 +1420,7 @@ MESSAGES.update(
         "使用 SSH 直连，服务随会话结束。": "Direct SSH is active. The service stops with the session.",
         "原 tmux 会话已结束，正在重新启动。": "The earlier tmux session has ended. Starting a new one.",
         "未能确认远端停止。": "Could not confirm remote shutdown.",
+        "找不到指定的 Conda 环境，请检查环境名称或路径。": "Conda environment not found. Check the environment name or path.",
         "TensorBoard 打开方式": "Open TensorBoard in",
         "系统默认浏览器": "System default browser",
         "软件内浏览器": "In-app browser",

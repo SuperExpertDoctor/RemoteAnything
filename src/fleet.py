@@ -4,13 +4,13 @@ import json
 import posixpath
 import threading
 import time
+from collections import deque
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import PurePosixPath
 
-
-from monitor import PROCESS_SCRIPT, Sampler, DISCOVER, run_json
 from boards.port_allocator import bind, switch
-from remote import start_command, MANAGER
+from monitor import DISCOVER, PROCESS_SCRIPT, Sampler, run_json
+from remote import MANAGER, start_command
 from session import (
     Config,
     LoginRejected,
@@ -382,12 +382,18 @@ class Task:
         self.direct = False
         self.pid = None
         self.external = None
-        self.detail = ""
+        # Conda often prints a hint after the real error. Keep a small tail
+        # for the details dialog without retaining the whole process log.
+        self._diagnostics = deque(maxlen=8)
         self.transport, self.cfg, self.emit = transport, cfg, emit
         self.stop, self.done = threading.Event(), threading.Event()
         self.started = False
         self.rebind = None
         self.pending = b""
+
+    @property
+    def detail(self):
+        return "\n".join(self._diagnostics)
 
     def output(self, ch, final=False):
         self.pending += read_available(ch)
@@ -417,8 +423,7 @@ class Task:
             elif line.startswith("RA_CHILD "):
                 self.pid = int(line.split()[1])
             elif line:
-                if not self.detail or not line.startswith("usage: new-session"):
-                    self.detail = line[:350]
+                self._diagnostics.append(line[:350])
                 self.emit("log", line[:800])
 
     def launch(self):
@@ -564,7 +569,7 @@ class Task:
                             for k in ("pid", "birth", "pane", "port", "name")
                         ):
                             self.managed = self.pid = self.recovery = None
-                            self.detail = ""
+                            self._diagnostics.clear()
                             self.started = ready = False
                             self.pending = b""
                             misses = probe = 0
