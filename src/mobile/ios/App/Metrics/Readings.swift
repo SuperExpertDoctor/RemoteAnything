@@ -159,6 +159,25 @@ struct ProbeReading: Decodable {
     }
 }
 
+// A fresh probe is evidence that SSH responded. Missing counters or zero
+// traffic say nothing about reachability. A lost transport closes the workspace.
+enum NetworkSampleStatus: String {
+    case waiting = "等待采样"
+    case online = "SSH 在线"
+    case delayed = "采样延迟"
+    case failed = "采样异常"
+
+    static let timeout: TimeInterval = 15
+
+    static func resolve(last: Date?, now: Date, failed: Bool, demo: Bool) -> Self {
+        if failed { return .failed }
+        guard let last else { return .waiting }
+        return !demo && now.timeIntervalSince(last) >= timeout ? .delayed : .online
+    }
+
+    func currentRate(_ rate: Double?) -> Double? { self == .online ? rate : nil }
+}
+
 // Retain only numeric samples, never the repeated GPU model names and disk paths.
 struct ResourceSample {
     let date: Date

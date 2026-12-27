@@ -75,6 +75,7 @@ private struct Sparkline: View {
 struct ResourceView: View {
     @ObservedObject var model: MetricsModel
     let remote: RemoteClient
+    let samplingFailed: Bool
     @State private var showIdle = false
     @Environment(\.dynamicTypeSize) private var textSize
 
@@ -104,24 +105,17 @@ struct ResourceView: View {
                                 value: "\(decimal(latest.memory)) / \(decimal(machine.memory[1] / 1_048_576)) GiB",
                                 points: recent.map(\.memory), color: .purple)
                     }
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Label("网络速度", systemImage: "arrow.up.arrow.down").font(.headline)
-                            Spacer()
-                            Text("采样 \(model.delayMS) ms").font(.caption).foregroundStyle(.secondary)
-                        }
-                        adaptivePair {
-                            networkRate("接收", icon: "arrow.down", speed: latest.rx, points: recent.map(\.rx), color: .metricGreen)
-                            networkRate("发送", icon: "arrow.up", speed: latest.tx, points: recent.map(\.tx), color: .blue)
-                        }
-                    }.metricsCard()
+                    networkCard(latest, recent: recent)
                     if !machine.disks.isEmpty { storage(machine.disks) }
                 }
                 .padding(.horizontal, 16).padding(.bottom)
                 .frame(maxWidth: 1050)
                 .monospacedDigit()
             } else {
-                ProgressView("正在读取服务器资源").padding(.top, 90)
+                VStack(spacing: 24) {
+                    networkCard(nil, recent: [])
+                    ProgressView("正在读取服务器资源")
+                }.padding(.horizontal, 16).padding(.top, 12)
             }
         }
         .background(Color(uiColor: .systemGroupedBackground))
@@ -265,11 +259,60 @@ struct ResourceView: View {
         .metricsCard()
     }
 
+    private func networkCard(_ latest: ResourceSample?, recent: [ResourceSample]) -> some View {
+        // A single deadline per snapshot, without a polling timer or another SSH request.
+        let time = latest?.date ?? .distantPast
+        let schedule = [time, time.addingTimeInterval(NetworkSampleStatus.timeout)]
+        return TimelineView(.explicit(schedule)) { tick in
+            let state = NetworkSampleStatus.resolve(last: latest?.date, now: max(tick.date, Date()),
+                                                    failed: samplingFailed, demo: remote.demo)
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 6) {
+                    Image(systemName: "network").foregroundStyle(.blue)
+                    Text("网络").font(.headline)
+                    if state == .online && !textSize.isAccessibilitySize {
+                        Text("采样 \(model.delayMS) ms").font(.caption).foregroundStyle(.secondary)
+                            .lineLimit(1).minimumScaleFactor(0.8)
+                    }
+                    Spacer(minLength: 2)
+                    networkBadge(state)
+                }
+                adaptivePair {
+                    networkRate("下载", icon: "arrow.down", speed: state.currentRate(latest?.rx),
+                                points: recent.map(\.rx), color: .metricGreen)
+                    networkRate("上传", icon: "arrow.up", speed: state.currentRate(latest?.tx),
+                                points: recent.map(\.tx), color: .blue)
+                }
+                .opacity(state == .online ? 1 : 0.65)
+            }
+            .metricsCard()
+        }
+    }
+
+    private func networkBadge(_ state: NetworkSampleStatus) -> some View {
+        let tint: Color = state == .online ? .metricGreen : state == .waiting ? .secondary : .orange
+        return HStack(spacing: 5) {
+            if state == .failed || state == .delayed {
+                Image(systemName: state == .failed ? "exclamationmark.triangle.fill" : "clock")
+            } else {
+                Circle().frame(width: 7, height: 7)
+            }
+            Text(state.rawValue)
+        }
+        .font(.caption.weight(.semibold))
+        .foregroundStyle(tint)
+        .padding(.horizontal, 9).padding(.vertical, 5)
+        .background(tint.opacity(0.11), in: Capsule())
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("网络状态，\(state.rawValue)")
+        .accessibilityIdentifier("metrics.network.status")
+    }
+
     private func networkRate(_ label: String, icon: String, speed: Double?, points: [Double?],
                              color: Color) -> some View {
         let speedText = speed.map { bytes($0) + "/s" } ?? "—"
         return VStack(alignment: .leading, spacing: 5) {
-            Label(label, systemImage: icon).font(.caption).foregroundStyle(color)
+            Label(label, systemImage: icon).font(.subheadline.weight(.medium)).foregroundStyle(color)
             Text(speedText).font(.headline).minimumScaleFactor(0.75).lineLimit(2)
             Sparkline(samples: points, color: color).frame(height: 31)
         }.frame(maxWidth: .infinity, alignment: .leading)

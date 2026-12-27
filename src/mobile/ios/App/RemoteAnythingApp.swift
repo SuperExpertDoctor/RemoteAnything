@@ -133,7 +133,7 @@ struct ServerView: View {
     }
     @ViewBuilder private func screen(_ pane:Pane) -> some View {
         switch pane {
-        case .resources: ResourceView(model:session.metrics,remote:session.remote)
+        case .resources: ResourceView(model:session.metrics, remote:session.remote, samplingFailed:session.stale)
         case .training: TrainingView(model:session.metrics,remote:session.remote)
         case .terminal: TerminalView(session:session,log:session.console)
         case .files: FilesView(session:session,browser:session.files)

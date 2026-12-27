@@ -50,6 +50,17 @@ enum ReadingsChecks {
 
     static func main() async throws {
         try await checkPollLimit()
+        let now = Date(timeIntervalSince1970: 10_000)
+        func status(_ age: Double?, failed: Bool = false, demo: Bool = false) -> NetworkSampleStatus {
+            NetworkSampleStatus.resolve(last: age.map { now.addingTimeInterval(-$0) },
+                                        now: now, failed: failed, demo: demo)
+        }
+        precondition(status(nil) == .waiting && status(nil, failed: true) == .failed)
+        precondition(status(0) == .online && status(0).currentRate(nil) == nil)
+        precondition(status(14.9).currentRate(0) == 0)
+        precondition(status(15) == .delayed && status(15).currentRate(1024) == nil)
+        precondition(status(0, failed: true).currentRate(0) == nil)
+        precondition(status(16, failed: true) == .failed && status(90, demo: true) == .online)
         let sample = try await ProbeReading.decode("""
         Ignore banners
         RA_METRICS {"memory":[4194304,8388608],"counters":[5,40,20,9000,400],"disks":[["/",36,80]],"cores":4,"gpu":[["0","NVIDIA RTX",4,512,20480,33]]}

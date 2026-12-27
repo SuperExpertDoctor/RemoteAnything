@@ -1,6 +1,6 @@
 # RemoteAnything for iPhone and iPad
 
-SwiftUI 客户端支持 iOS 17 和 iPadOS 17 及以上系统。可以从服务器列表打开本地演示，也可连接自己的 Linux 服务器。该目录提供源码，v1.5.0 的下载包不包含 iOS 安装包。
+SwiftUI 客户端支持 iOS 17 和 iPadOS 17 及以上系统。可以从服务器列表打开本地演示，也可连接自己的 Linux 服务器。目前仅提供源码，尚无已签名的 iOS 安装包。
 
 [图文手册](https://superexpertdoctor.github.io/RemoteAnything.github.io/apple.html) · [macOS 构建检查](https://github.com/SuperExpertDoctor/RemoteAnything/actions/workflows/apple.yml)
 
@@ -20,6 +20,8 @@ open RemoteAnything.xcodeproj
 选择 **RemoteAnything** 构建方案和 iPhone 或 iPad 模拟器。点 **查看演示数据** 或在 Run 参数中加入 `-demo`。可追加 `-pane 1` 直接打开训练，0 到 4 分别为资源、训练、终端、文件和更多。演示没有 SSH 权限。真机请为 RemoteAnything 和 Monitor 配置同一个开发团队，将 `APP_ID` 换成自己的唯一标识符。两个目标分别使用该标识符及其 `.monitor` 后缀。
 
 ## 操作与限制
+
+网络卡片在上传速度上方显示 SSH 状态。首个样本可验证连接，网速需要两个样本。采样失败或 15 秒未收到新样本时会提示异常或延迟，隐藏过期速率。SSH 在线不代表服务器可访问公网。
 
 - **连接**。首次核对 SSH 主机指纹后认证。支持密码、私钥文件和粘贴密钥。保存凭据是可选项，选择后保存在本机钥匙串，使用时需通过系统身份验证。滑动已断开的服务器可删除记录。快捷指令可切换到已连接的工作区。
 - **资源与训练**。前台每轮采样后等待 5 秒，每两轮读一次训练日志。需要远端 Python 3，NVIDIA GPU 监视还需 nvidia-smi。内置看板按 Tag 分组，支持五组曲线对比和滑动取值。点画笔在当前曲线上标注并分享图片。使用完整 TensorBoard 时可手填或自动分配两端端口，转发绑定 127.0.0.1。完成后请停止转发。
