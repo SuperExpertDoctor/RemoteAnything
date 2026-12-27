@@ -1,6 +1,7 @@
 """Saved server profiles and long-lived, independent SSH workers."""
 
 import json
+import posixpath
 import threading
 import time
 from dataclasses import asdict, dataclass, field, replace
@@ -10,7 +11,7 @@ import paramiko
 
 from monitor import PROCESS_SCRIPT, Sampler, DISCOVER, run_json
 from boards.port_allocator import bind, switch
-from remote import start_command
+from remote import start_command, MANAGER
 from session import (
     Config,
     LoginRejected,
@@ -41,6 +42,11 @@ class Board:
     auto_name: bool = False
     last_local: int = 0
     last_remote: int = 0
+    last_open: float = 0
+    last_success: float = 0
+    good_env: str = ""
+    good_conda: str | None = ""
+    previous: list = field(default_factory=list)
 
     def __post_init__(self):
         if self.mode == "launch" and (self.auto_name or self.name in ("", "默认实验")):
@@ -114,6 +120,37 @@ def ports(servers, server, exclude=None):
     )
 
 
+def directory(path):
+    # Pure lexical equivalences are also checked with realpath on the server.
+    return posixpath.normpath(path.strip())
+
+
+def merge_boards(boards):
+    """Older versions allowed identical paths. Retain the last successful configuration."""
+    unique = {}
+    for board in boards:
+        key = directory(board.logdir) if board.mode == "launch" else id(board)
+        prior = unique.get(key)
+        if prior:
+            winner = max(
+                (prior, board),
+                key=lambda b: (
+                    b.last_success,
+                    bool(b.last_remote and b.last_local),
+                    b.last_open,
+                ),
+            )
+            other = prior if winner is board else board
+            previous = asdict(other)
+            winner.previous.extend(previous.pop("previous", []))
+            winner.previous.append(previous)
+            winner.last_open = max(board.last_open, prior.last_open)
+            unique[key] = winner
+        else:
+            unique[key] = board
+    return list(unique.values())
+
+
 def load_profiles(file, legacy=None):
     if file.is_file():
         raw = json.loads(file.read_text(encoding="utf-8"))
@@ -179,14 +216,42 @@ class Connection:
         self.hosts, self.emit, self.confirm = hosts, emit, confirm
         self.stop, self.refresh = threading.Event(), threading.Event()
         self.transport = None
+        self.owner = ""
+        self.checking = False
+        self.check_at = 0
         self.tasks = set()
         self.lock = threading.Lock()
 
-    def start(self, board, emit):
+    def discover(self, paths, force=False):
+        if (
+            not paths
+            or not self.transport
+            or self.stop.is_set()
+            or self.checking
+            or not force
+            and time.monotonic() < self.check_at
+        ):
+            return
+        self.checking = True
+        self.check_at = time.monotonic() + 30
+
+        def query():
+            try:
+                items = inspect_jobs(self.transport, paths, self.owner)
+                self.emit("instances", (paths, items))
+            except Exception as exc:
+                if force:
+                    self.emit("discovery_error", str(exc))
+            finally:
+                self.checking = False
+
+        background(query)
+
+    def start(self, board, emit, recovery=None):
         with self.lock:
             if self.stop.is_set() or not self.transport:
                 raise RuntimeError("服务器已断开。")
-            job = Task(self.transport, board, emit)
+            job = Task(self.transport, board, emit, self.owner, recovery)
             self.tasks.add(job)
 
         def run():
@@ -277,10 +342,13 @@ class Connection:
                 )
                 self.emit("error", str(exc) or type(exc).__name__)
         finally:
+            expected = self.stop.is_set()
             self.cancel()
             with self.lock:
                 jobs = list(self.tasks)
             for job in jobs:
+                if expected:
+                    job.terminate = True
                 job.stop.set()
             until = time.monotonic() + 6.0
             for job in jobs:
@@ -289,8 +357,32 @@ class Connection:
             self.emit("offline", None)
 
 
+def inspect_jobs(transport, paths, owner):
+    command = (
+        MANAGER
+        + f"\nprint('RA_RESULT '+json.dumps(inspect_all({list(paths)!r},{owner!r})))"
+    )
+    return run_json(transport, command)
+
+
+def stop_instance(transport, path, owner, info):
+    command = (
+        MANAGER
+        + f"\nprint('RA_RESULT '+json.dumps(stop_owned({path!r},{owner!r},{info!r})))"
+    )
+    return run_json(transport, command) is True
+
+
 class Task:
-    def __init__(self, transport, cfg, emit):
+    def __init__(self, transport, cfg, emit, owner="", recovery=None):
+        self.owner = owner
+        self.recovery = recovery
+        self.managed = None
+        self.terminate = False
+        self.compat = False
+        self.pid = None
+        self.external = None
+        self.detail = ""
         self.transport, self.cfg, self.emit = transport, cfg, emit
         self.stop, self.done = threading.Event(), threading.Event()
         self.started = False
@@ -314,7 +406,18 @@ class Task:
                     raise ValueError("远端返回了无效端口。")
                 self.cfg = replace(self.cfg, remote=port)
                 self.started = True
+            elif line.startswith("RA_MANAGED "):
+                self.managed = json.loads(line[11:])
+                self.pid = self.managed["pid"]
+            elif line.startswith("RA_EXTERNAL "):
+                self.external = int(line.split()[1])
+            elif line == "RA_COMPAT":
+                self.compat = True
+                self.emit("log", "未找到 tmux，使用 SSH 会话模式。")
+            elif line.startswith("RA_CHILD "):
+                self.pid = int(line.split()[1])
             elif line:
+                self.detail = line[:350]
                 self.emit("log", line[:800])
 
     def run(self):
@@ -339,11 +442,25 @@ class Task:
                 cfg = replace(cfg, remote=target)
             tunnel = bind(Tunnel, self.transport, cfg)
             self.cfg = cfg = replace(cfg, local=tunnel.server_address[1])
-            if cfg.mode == "launch":
+            if self.recovery and cfg.mode == "launch":
+                info = inspect_jobs(self.transport, [cfg.logdir], self.owner).get(
+                    cfg.logdir
+                )
+                if (
+                    not info
+                    or info["birth"] != self.recovery["birth"]
+                    or info["pid"] != self.recovery["pid"]
+                ):
+                    raise RuntimeError("远端会话已变化，请刷新实例列表。")
+                self.managed = info
+                self.pid = info["pid"]
+                self.started = True
+                self.cfg = cfg = replace(cfg, remote=info["port"])
+            elif cfg.mode == "launch":
                 process = self.transport.open_session(timeout=10)
                 process.set_combine_stderr(True)
                 process.settimeout(5)
-                process.exec_command(start_command(cfg))
+                process.exec_command(start_command(cfg, self.owner))
             deadline = time.monotonic() + (90 if process else 16)
             heartbeat = probe = 0
             ready = False
@@ -356,10 +473,28 @@ class Task:
                     self.output(process)
                     if process.exit_status_ready():
                         self.output(process, True)
-                        raise RuntimeError(
-                            f"远端进程退出（{process.recv_exit_status()}），请查看会话日志。"
-                        )
-                    if now >= heartbeat:
+                        code = process.recv_exit_status()
+                        if self.external is not None and not code:
+                            event = threading.Event()
+                            event.accepted = False
+                            self.emit("external", (self.external, event))
+                            while not event.wait(0.2):
+                                if self.stop.is_set():
+                                    return
+                            if not event.accepted:
+                                return
+                            self.cfg = cfg = replace(
+                                cfg, remote=self.external, mode="forward"
+                            )
+                            self.started = True
+                        elif code or not self.started or not self.managed:
+                            raise RuntimeError(
+                                self.detail
+                                or f"远端进程退出（{code}），请查看会话日志。"
+                            )
+                        process.close()
+                        process = None
+                    elif self.compat and now >= heartbeat:
                         process.sendall(b".")
                         heartbeat = now + 10
                 if not serving and (self.started or process is None):
@@ -393,7 +528,7 @@ class Task:
                             raise RuntimeError(
                                 "连续三次无法访问 TensorBoard，已停止转发。"
                             )
-                    probe = now + (15 if ready else 0.85)
+                    probe = now + (10 if ready else 0.85)
                 self.stop.wait(0.2)
         except Exception as exc:
             if not self.stop.is_set():
@@ -409,10 +544,21 @@ class Task:
                     process.shutdown_write()
                     until = time.monotonic() + 4
                     while not process.exit_status_ready() and time.monotonic() < until:
-                        read_available(process)
+                        self.output(process)
+                        if self.managed and self.terminate:
+                            break
                         time.sleep(0.1)
-                    if not process.exit_status_ready():
+                    self.output(process, True)
+                    if not self.managed and not process.exit_status_ready():
                         self.emit("log", "远端退出尚未确认，请稍后检查服务状态。")
                     process.close()
             except Exception:
                 self.emit("log", "连接已断开，无法确认远端退出状态。")
+            if self.terminate and self.managed:
+                try:
+                    if not stop_instance(
+                        self.transport, self.cfg.logdir, self.owner, self.managed
+                    ):
+                        raise RuntimeError("会话身份已变化，未停止其他进程。")
+                except Exception as exc:
+                    self.emit("error", "未能确认远端停止。" + str(exc)[:150])

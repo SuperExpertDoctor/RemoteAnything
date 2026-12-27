@@ -69,6 +69,37 @@ class Filters(QFrame):
         self.setObjectName("card")
         self.setFixedWidth(190 if studio.compact else 224)
         side = layout(self, True, (13, 13, 13, 12), 8)
+        from .instances import key
+
+        manager = studio.manager
+        dirs = [(n, j) for n, j in manager.jobs if j.board.mode == "launch"]
+        if len(dirs) > 1:
+            count = heading(side, "日志目录", "folder")
+            count.setText(f"{len(studio.sources)} / {len(dirs)}")
+            self.folders = tree("日志目录")
+            self.folders.setRootIsDecorated(False)
+            self.folders.setFixedHeight(30 * min(4, len(dirs)) + 2)
+            for n, j in dirs:
+                item = QTreeWidgetItem(
+                    self.folders,
+                    [
+                        (n.server.name + " / " if not studio.w.filter else "")
+                        + j.board.name
+                    ],
+                )
+                item.setIcon(0, icon("dot", studio.palette(manager.jobs.index((n, j)))))
+                item.setCheckState(
+                    0, Qt.Checked if key(n, j) in manager.picked else Qt.Unchecked
+                )
+            self.folders.itemChanged.connect(
+                lambda item, _: manager.toggle(
+                    *dirs[self.folders.indexOfTopLevelItem(item)],
+                    item.checkState(0) == Qt.Checked,
+                    board=True,
+                )
+            )
+            side.addWidget(self.folders)
+            line(side)
         self.run_count = heading(side, "实验", "all")
         self.runs = tree("实验")
         self.runs.setRootIsDecorated(False)
@@ -97,7 +128,7 @@ class Filters(QFrame):
         self.tags.setMinimumHeight(92)
         self.groups = {}
         self.tag_items = {}
-        for tag in src.tags:
+        for tag in studio.all_tags(src):
             key = tag.partition("/")[0] if "/" in tag else ""
             group = self.groups.get(key)
             if group is None:

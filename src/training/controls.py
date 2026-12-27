@@ -276,43 +276,6 @@ def settings(s):
     s.w.render()
 
 
-def compare_sources(s):
-    d = Form(
-        s.w, "跨服务器对比", tr("同名指标叠加在同一张图上。仅允许选择已连接的日志源。")
-    )
-    choices = {}
-    for n in s.w.nodes:
-        if not n.active:
-            continue
-        for j in n.jobs:
-            if j.board.mode != "launch" or j is s.current.job:
-                continue
-            key = str(len(choices))
-            choices[key] = (n, j)
-            d.add(
-                key,
-                n.server.name + " · " + j.board.name,
-                any(q.job is j for q in s.comparing),
-            )
-    if not choices:
-        label(d.body, tr("请先添加其他日志目录。"), 14, GRAY)
-    v = d.collect()
-    if v is None:
-        return
-    s.comparing.clear()
-    for k, on in v.items():
-        if not on:
-            continue
-        src = s.get(*choices[k])
-        if src is not None and src != s.current:
-            s.comparing.add(src)
-        else:
-            QMessageBox.warning(
-                s.w, tr("跨服务器对比"), tr("日志源重复或已达到监视上限。")
-            )
-    s.w.render()
-
-
 def edit_run(s, run):
     src = s.current
     d = Form(s.w, "实验样式", run)

@@ -96,6 +96,7 @@ class StudioTests(unittest.TestCase):
         self.w = w = Window(root, root)
         self.s = w.training
         w.preferences.setValue("train/disk", False)
+        w.preferences.setValue("train/link", False)
         self.n = n = Node(
             Server(
                 "Demo",
@@ -123,6 +124,50 @@ class StudioTests(unittest.TestCase):
         self.w.deleteLater()
         self.app.processEvents()
         self.tmp.cleanup()
+
+    def test_instances_compare_and_recovery(self):
+        from app import Job
+        from training import cache
+
+        s, w, n = self.s, self.w, self.n
+        other = Job(Board("Other", 0, 0, logdir="/other"))
+        n.jobs.append(other)
+        n.server.boards.append(other.board)
+        second = s.get(n, other)
+        second.points = {
+            (".", "val/accuracy"): [(0, 99, 0.8)],
+            (".", "train/loss"): [(1, 10, 0.1)],
+        }
+        s.switch(True)
+        self.settle_board()
+        m = s.manager
+        self.assertEqual(len(m.rows), 2)
+        self.assertEqual(w.scroll.horizontalScrollBar().maximum(), 0)
+        m.search.setText("other")
+        self.assertEqual(m.visible_keys, {cache.key(n, other)})
+        m.search.clear()
+
+        self.assertFalse(s._displayed(second))
+        self.assertFalse(s._displayed(self.src))
+        m.compare()
+        self.settle_board()
+        self.assertEqual(len(s.sources), 2)
+        self.assertIn("val/accuracy", s.filters.tag_items)
+        self.assertEqual(len(s.series(self.src, "val/accuracy")), 1)
+        lines = s.series(self.src, "train/loss")
+        self.assertEqual(len(lines), 3)
+        self.assertEqual(len(set(c for _, c, _ in lines)), 3)
+        self.assertTrue(all(j.worker is None for j in n.jobs))
+        s.switch(True)
+        info = dict(pid=25, birth="88", name="ra-tb-test", port=6010)
+        n.conn = Mock()
+        n.conn.stop.is_set.return_value = False
+        w.node_event(n, "instances", (["/other"], {"/other": info}))
+        self.assertEqual(other.state, "待恢复")
+        w.node_event(n, "instances", (["/other"], {}))
+        n.conn = None
+        self.assertEqual(other.state, "已停止")
+        w.render(False)
 
     def test_final_disconnect_releases_samples_but_retry_preserves_them(self):
         from collections import deque

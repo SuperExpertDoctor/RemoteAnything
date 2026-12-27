@@ -1355,3 +1355,37 @@ MESSAGES.update(
         "调度停止，请检查状态。": "Queue stopped. Check status.",
     }
 )
+
+MESSAGES.update(
+    {
+        "仅转发": "Forward only",
+        "上次启动": "Last start",
+        "恢复连接": "Restore",
+        "待恢复": "Detached",
+        "全部实例": "All",
+        "默认打开实例管理": "Open the instance manager by default",
+        "检查后台实例失败": "Failed to inspect remote sessions",
+        "一次最多对比 8 个日志目录。": "Compare up to 8 directories at once.",
+        "停止所选的 {0} 个服务及转发？不会停止训练、删除日志或关闭外部进程。": "Stop {0} selected services and tunnels? Training, event files and external processes will be preserved.",
+        "当前环境缺少 TensorBoard。切换到上次成功的环境 {0} 并重试？": "TensorBoard is missing. Switch to the last working environment {0} and retry?",
+        "服务状态": "Service",
+        "实验名称 / 日志目录": "Experiment / Log directory",
+        "远端 → 本地": "Remote → Local",
+        "远端运行中": "On server",
+        "已选 {0} 个实验": "{0} selected",
+        "最近使用": "Recent",
+        "实例管理": "Instances",
+        "清除选择": "Clear",
+        "批量启动": "Start selected",
+        "批量停止": "Stop selected",
+        "对比选中实验": "Compare selected",
+        "没有匹配的实例": "No matching instances",
+        "停止只影响对应的服务和端口转发，训练进程与日志文件会保留。": "Stopping affects only the selected services and tunnels. Training and event files are preserved.",
+        "定位任务": "Show task",
+        "实例身份已变化，请重新检测。": "Instance changed. Check again.",
+        "该目录已存在，已定位到原任务。可通过编辑任务更换环境。": "This directory is already listed. Edit the existing task to change its environment.",
+        "同目录已有外部 TensorBoard（端口 {0}）。仅转发此服务？停止转发不会关闭外部进程。": "An external TensorBoard is already serving this directory on port {0}. Forward it? Stopping the tunnel will leave the external process running.",
+        "复制日志目录": "Copy log directory",
+        "搜索任务、目录或端口": "Find task, path or port",
+    }
+)

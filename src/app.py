@@ -6,6 +6,7 @@ import os
 import queue
 import sys
 import threading
+import uuid
 import time
 from collections import deque
 from pathlib import Path
@@ -27,7 +28,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from board_view import guide, show_board, show_guide
+from board_view import guide, show_guide
 from curves import number
 from dashboard import (
     PAGES,
@@ -108,6 +109,8 @@ class Job:
         self.instructions = ""
         self.restart = False
         self.changing = None
+        self.recovery = None
+        self.since = 0
         self.worker = None
         self.state = "已停止"
         self.error = ""
@@ -120,6 +123,9 @@ class Node:
         self.port_values = ["", ""]
         self.history = ProcessHistory()
         self.archived = True
+        from fleet import merge_boards
+
+        server.boards = merge_boards(server.boards)
         self.jobs = [Job(b) for b in server.boards]
         self.conn = None
         self.state = "未连接"
@@ -203,6 +209,8 @@ class Window(QMainWindow):
         from edit_menu import EditMenu
 
         self.training = Studio(self)
+        self.tb_owner = self.preferences.value("boards/owner", "") or uuid.uuid4().hex
+        self.preferences.setValue("boards/owner", self.tb_owner)
         self.edits = EditMenu(self)
         QApplication.instance().installEventFilter(self.edits)
         self.log_settings = data / "log_limits.json"
@@ -707,7 +715,7 @@ class Window(QMainWindow):
         self.stack.setAlignment(Qt.AlignTop)
         self.top.parentWidget().setFixedHeight(66 if self.page in (9, 10) else 80)
         self.overview.parentWidget().setVisible(
-            self.page not in (9, 10) and (not self.filter or self.page in (3, 4))
+            self.page not in (1, 9, 10) and (not self.filter or self.page in (3, 4))
         )
         for box in (self.top, self.overview, self.stack):
             clear(box)
@@ -775,24 +783,24 @@ class Window(QMainWindow):
                 self.empty()
             return
         if self.page == 1:
+            if any(n.jobs for n in nodes):
+                button(
+                    self.top,
+                    "" if self.scroll.width() < 850 else tr("最近使用"),
+                    self.training.manager.history,
+                    "",
+                    "archive",
+                    tr("最近使用"),
+                )
             if any(n.active for n in nodes):
                 button(
                     self.top,
-                    "" if self.scroll.width() < 820 else tr("端口检测"),
+                    "" if self.scroll.width() < 850 else tr("端口检测"),
                     lambda: self.inspect_ports(nodes),
                     "",
                     "tasks",
                     tr("端口检测"),
                 )
-                if sum(len(n.jobs) for n in nodes if n.active) > 1:
-                    button(
-                        self.top,
-                        "" if self.scroll.width() < 820 else tr("全部启动"),
-                        self.start_all,
-                        "",
-                        "play",
-                        tr("全部启动"),
-                    )
                 button(self.top, tr("添加日志目录"), self.add_task, "primary", "add")
             self.hint.setText(
                 tr("任务就绪后，点击「在本地浏览器打开」查看 TensorBoard。")
@@ -944,9 +952,6 @@ class Window(QMainWindow):
                     GRAY,
                     wrap=True,
                 )
-            for j in n.jobs:
-                line(card)
-                self.job_card(card, n, j)
         elif n.active and n.devices and not n.issue:
             for idx, dev in n.devices.items():
                 line(card)
@@ -1010,120 +1015,12 @@ class Window(QMainWindow):
         )
         mp.series(dev.samples, 2, gap, self.seconds, limit, " GiB")
 
-    def job_card(self, card, n, j):
-        b = j.board
-        row = frame(card, gap=8)
-        label(row, tr("浏览器访问"), 17, INK, 650, 1, True)
-        ready = j.state == "运行中" and j.worker is not None
-        badge(
-            row,
-            j.state,
-            1 if ready else 3 if j.error else 2 if j.worker or j in n.waiting else 0,
-        )
-        if ready:
-            button(row, tr("连接教程"), lambda: show_guide(self, j), "link", "log")
-        active = j.worker or j in n.waiting
-        if ready or not active:
-            button(
-                row,
-                tr("修改端口") if ready else tr("编辑任务"),
-                lambda: self.edit_task(n, j, True) if ready else self.edit_task(n, j),
-                "",
-                "edit",
-            ).setEnabled(not j.changing)
-        go = button(
-            row,
-            tr("停止") if active else tr("启动"),
-            lambda: (
-                self.toggle_job(n, j)
-                if not j.worker
-                or self.ask(
-                    tr(
-                        "确定停止此任务的 TensorBoard 服务或端口转发？训练与日志文件将保留。"
-                    )
-                )
-                else None
-            ),
-            "stop" if active else "",
-            "pause" if active else "play",
-            color=RED if active else TEAL,
-        )
-        go.setDisabled(n.state == "断开中" or j.state == "停止中")
-        cfg = j.worker.cfg if ready else b
-        if ready:
-            access = frame(card, "settingGroup", False, (17, 14, 16, 14), 10)
-            caption = frame(access, vertical=True, gap=3, stretch=1)
-            label(caption, tr("本地地址"), 12, GRAY, 500)
-            address = label(caption, cfg.url, 19, BLUE, 650)
-            address.setTextInteractionFlags(Qt.TextSelectableByMouse)
-            button(
-                access,
-                "",
-                lambda: QApplication.clipboard().setText(cfg.url),
-                "icon",
-                "copy",
-                tr("复制本地地址"),
-            )
-            button(
-                access,
-                tr("在本地浏览器打开"),
-                lambda: show_board(self, j),
-                "primary",
-                "open",
-            )
-        else:
-            label(
-                card,
-                tr("启动后将在此显示本地访问链接。仅查看指标可切换到内置看板。")
-                if b.mode == "launch"
-                else tr("仅转发现有实例"),
-                13,
-                GRAY,
-                wrap=True,
-            )
-        info = frame(card, vertical=True, gap=14)
-        env = frame(info, gap=8)
-        label(env, tr("Conda 环境"), 13, GRAY, 550)
-        badge(env, b.env if b.mode == "launch" else tr("仅转发现有实例"), 2)
-        env.addStretch()
-        label(env, tr("端口映射"), 13, GRAY, 550)
-        label(
-            env,
-            tr("{0}（远端） → {1}（本地）").format(
-                cfg.remote or tr("自动"), cfg.local or tr("自动")
-            ),
-            14,
-            BLUE,
-            600,
-        )
-
-        def field(caption, value):
-            detail = frame(info)
-            label(detail, tr(caption), 13, GRAY, 550).setMinimumWidth(94)
-            content = QLineEdit(value)
-            content.setReadOnly(True)
-            content.setCursorPosition(0)
-            content.setStyleSheet("font-family:Consolas,monospace;font-size:14px")
-            detail.addWidget(content, 1)
-            button(
-                detail,
-                "",
-                lambda: QApplication.clipboard().setText(value),
-                "icon",
-                "copy",
-                tr("复制"),
-            )
-
-        if b.mode == "launch":
-            field("日志目录", b.logdir)
-        if j.error:
-            label(card, tr(j.error), 13, RED, wrap=True)
-
     def tick(self):
         if self.closing:
             return
         self.watches.tick()
         self.training.tick()
+        self.training.manager.tick()
         ProcessHistory.balance(n.history for n in self.nodes)
         for n in self.nodes:
             if 9 in n.tools:
@@ -1278,14 +1175,26 @@ class Window(QMainWindow):
         menu = QMenu(self)
         edit = menu.addAction(tr("编辑任务"))
         modify = menu.addAction(tr("修改端口"))
-        modify.setEnabled(not j.worker or (j.state == "运行中" and not j.changing))
+        modify.setEnabled(
+            not j.recovery
+            and (not j.worker or (j.state == "运行中" and not j.changing))
+        )
         inspect = menu.addAction(tr("端口检测"))
         copy = menu.addAction(tr("复制本地地址"))
         copy.setEnabled(j.state == "运行中")
+        tutorial = menu.addAction(tr("连接教程"))
+        tutorial.setEnabled(j.state == "运行中")
+        folder = menu.addAction(tr("复制日志目录"))
+        folder.setEnabled(j.board.mode == "launch")
         logs = menu.addAction(tr("会话日志"))
         remove = menu.addAction(tr("移除监视任务"))
         for a in [edit, remove]:
-            a.setEnabled(not j.worker and j not in n.waiting)
+            a.setEnabled(
+                not j.worker
+                and not j.recovery
+                and j not in n.waiting
+                and j.state != "停止中"
+            )
         result = menu.exec(btn.mapToGlobal(btn.rect().bottomLeft()))
         if result == inspect:
             cfg = j.worker.cfg if j.worker else j.board
@@ -1294,6 +1203,10 @@ class Window(QMainWindow):
             self.edit_task(n, j, True)
         elif result == edit and not j.worker:
             self.edit_task(n, j)
+        elif result == tutorial:
+            show_guide(self, j)
+        elif result == folder:
+            QApplication.clipboard().setText(j.board.logdir)
         elif result == copy and j.worker:
             QApplication.clipboard().setText(j.worker.cfg.url)
         elif result == logs:
@@ -1429,6 +1342,22 @@ class Window(QMainWindow):
             return
         dlg.deleteLater()
         b = dlg.value
+        from fleet import directory
+
+        if b.mode == "launch":
+            for other in n.jobs:
+                if (
+                    other is not j
+                    and other.board.mode == "launch"
+                    and directory(other.board.logdir) == directory(b.logdir)
+                ):
+                    self.training.manager.locate(n, other)
+                    QMessageBox.information(
+                        self,
+                        tr("日志目录"),
+                        tr("该目录已存在，已定位到原任务。可通过编辑任务更换环境。"),
+                    )
+                    return
         if j and j.worker:
             if j.state != "运行中" or j.changing:
                 return
@@ -1455,12 +1384,9 @@ class Window(QMainWindow):
         else:
             n.server.boards.append(b)
             n.jobs.append(new)
-        self.training.selected[self.filter] = new
-        if dlg.auto.isChecked():
-            from training.cache import key
-
-            self.preferences.setValue("linkView/" + key(n, new), True)
+        self.training.manager.locate(n, new, render=False)
         self.save()
+        self.training.manager.reveal(new)
         if dlg.auto.isChecked():
             self.toggle_job(n, new)
 
@@ -1592,6 +1518,7 @@ class Window(QMainWindow):
                 return event.trusted and not conn.stop.is_set()
 
             conn = Connection(n.server, self.hosts, emit, confirm)
+            conn.owner = self.tb_owner
             n.conn = conn
             self.log(n.server.name, tr("正在连接 SSH"), n)
             # Avoid retaining an extra copy in the worker arguments.
@@ -1599,7 +1526,7 @@ class Window(QMainWindow):
             del secret
             background(lambda: conn.run(pending.pop()))
         for j in tasks:
-            if not j.worker and j not in n.waiting:
+            if not j.worker and j not in n.waiting and j.state != "停止中":
                 if n.active:
                     self.start_job(n, j)
                 else:
@@ -1608,11 +1535,6 @@ class Window(QMainWindow):
                     j.state = "等待连接"
         if render:
             self.render()
-
-    def start_all(self):
-        for n in self.visible():
-            if n.jobs and n.active:
-                self.connect_node(n, n.jobs)
 
     def start_job(self, n, j):
         gen = n.generation
@@ -1639,14 +1561,15 @@ class Window(QMainWindow):
                 reserved_local=tuple(local),
                 reserved_remote=tuple(remote),
             )
-            j.worker = n.conn.start(cfg, emit)
+            j.worker = n.conn.start(cfg, emit, j.recovery)
+            j.recovery = None
             self.log(n.server.name + " / " + j.board.name, tr("启动监视任务"), n)
         except RuntimeError as exc:
             n.resume.discard(j)
             j.state = "失败"
             j.error = str(exc)
 
-    def toggle_job(self, n, j):
+    def toggle_job(self, n, j, render=True):
         if j in n.resume and not j.worker:
             n.resume.discard(j)
             j.state = "已停止"
@@ -1656,10 +1579,12 @@ class Window(QMainWindow):
         elif j.worker:
             n.resume.discard(j)
             j.state = "停止中"
+            j.worker.terminate = True
             j.worker.stop.set()
         else:
-            self.connect_node(n, [j])
-        self.render()
+            self.connect_node(n, [j], render=False)
+        if render:
+            self.render()
 
     def events(self):
         for _ in range(250):
@@ -1723,6 +1648,7 @@ class Window(QMainWindow):
             n.waiting.clear()
             for j in n.jobs:
                 j.worker = None
+                j.recovery = None
                 j.changing = None
                 j.restart = False
                 if not j.error:
@@ -1810,6 +1736,42 @@ class Window(QMainWindow):
                 if j in n.waiting or j in n.resume:
                     self.start_job(n, j)
             n.waiting.clear()
+            self.training.manager.discover(n, True)
+        elif kind == "instances":
+            paths, items = v
+            changed = False
+            for j in n.jobs:
+                if (
+                    j.worker
+                    or j.board.logdir not in paths
+                    or j.board.mode != "launch"
+                    or j.state == "停止中"
+                ):
+                    continue
+                info = items.get(j.board.logdir)
+                if bool(info) != bool(j.recovery) or (
+                    info
+                    and (info["pid"], info["birth"])
+                    != (j.recovery["pid"], j.recovery["birth"])
+                ):
+                    j.recovery = info
+                    j.state = "待恢复" if info else "已停止"
+                    changed = True
+            if not changed:
+                return
+        elif kind == "discovery_error":
+            self.log(name, tr("检查后台实例失败") + ": " + v, n)
+            return
+        elif kind == "remote_stopped":
+            task, error = v
+            if task not in n.jobs:
+                return
+            task.error = error
+            task.state = "失败" if error else "已停止"
+            task.recovery = None
+            if error:
+                self.log(name, error, n)
+            self.training.manager.discover(n, True)
         elif kind == "processes":
             t, (cpu, rows, error, extra) = v
             prev = set(n.host.tracked)
@@ -1937,12 +1899,27 @@ class Window(QMainWindow):
                 self.start_job(n, j)
             elif (
                 j.error
+                and "缺少 TensorBoard" in j.error
+                and self.page == 1
+                and not self.closing
+            ):
+                QTimer.singleShot(0, self, lambda: self.training.manager.diagnose(n, j))
+            elif (
+                j.error
                 and "端口" in j.error
                 and n.active
                 and not self.closing
                 and self.page == 1
             ):
                 QTimer.singleShot(0, self, lambda: self.port_problem(n, j))
+        elif kind == "external":
+            port, event = v
+            event.accepted = not self.closing and self.ask(
+                tr(
+                    "同目录已有外部 TensorBoard（端口 {0}）。仅转发此服务？停止转发不会关闭外部进程。"
+                ).format(port)
+            )
+            event.set()
         elif kind == "choose":
             choices, event = v
             port, ok = QInputDialog.getItem(
@@ -1970,6 +1947,14 @@ class Window(QMainWindow):
             j.board.last_local = j.worker.cfg.local
             j.board.last_remote = j.worker.cfg.remote
             j.state = "运行中"
+            info = getattr(j.worker, "managed", None)
+            j.since = time.monotonic() - (
+                info.get("age", 0) if isinstance(info, dict) else 0
+            )
+            j.board.last_open = j.board.last_success = time.time()
+            if j.worker.cfg.mode == "launch":
+                j.board.good_env = j.board.env
+                j.board.good_conda = j.board.conda
             if n.archived:
                 self.save()
             j.instructions = guide(j.worker.cfg)

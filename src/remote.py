@@ -1,6 +1,9 @@
 """Remote scripts. Arguments are always shell-quoted separately from the code."""
 
 import shlex
+from pathlib import Path
+
+MANAGER = (Path(__file__).parent / "boards" / "worker.py").read_text(encoding="utf8")
 
 GPU_COMMAND = (
     "LC_ALL=C nvidia-smi --query-gpu=index,name,utilization.gpu,memory.used,"
@@ -9,10 +12,20 @@ GPU_COMMAND = (
 
 # stdin belongs to this supervisor, never to TensorBoard. The lease also handles
 # broken networks where the remote sshd has not yet noticed a dead client.
-SUPERVISOR = r"""
+SUPERVISOR = (
+    MANAGER
+    + r"""
+task=prepare(*sys.argv[1:])
+if not isinstance(task,socket.socket):
+    if task:
+        print("RA_MANAGED "+json.dumps(task),flush=True)
+        print("RA_STARTED "+str(task["port"]),flush=True)
+    sys.exit(0)
+print("RA_COMPAT", flush=True)
+
 import importlib.util, os, select, signal, socket, subprocess, sys, time
 
-folder, port,last,reserved = sys.argv[1:]
+folder, port,last,reserved = sys.argv[1:5]
 if not os.path.isdir(folder) or not os.access(folder, os.R_OK | os.X_OK):
     sys.exit("无法读取日志目录，请检查远端路径和权限。")
 if importlib.util.find_spec("tensorboard") is None:
@@ -49,6 +62,7 @@ child = subprocess.Popen(
      "--port", port, "--logdir", folder],
     start_new_session=True, stdin=subprocess.DEVNULL)
 try:
+    print("RA_CHILD "+str(child.pid),flush=True)
     print("RA_STARTED " + port, flush=True)
     deadline = time.monotonic() + 60
     while child.poll() is None and time.monotonic() < deadline:
@@ -70,6 +84,7 @@ finally:
             pass
 sys.exit(child.returncode or 0)
 """
+)
 
 BOOT = r"""
 set -e
@@ -106,11 +121,12 @@ if [ ! -x "$CONDA_PREFIX/bin/python" ]; then
     exit 1
 fi
 cd "$HOME"
-exec "$CONDA_PREFIX/bin/python" -u -c "$program" "$folder" "$port" "$6" "$7"
+exec "$CONDA_PREFIX/bin/python" -u -c "$program" "$folder" "$port" "$6" "$7" "$8"
 """
 
 
-def start_command(config):
+def start_command(config, owner=""):
+
     return shlex.join(
         [
             "bash",
@@ -124,5 +140,6 @@ def start_command(config):
             SUPERVISOR,
             str(config.last_remote),
             ",".join(map(str, config.reserved_remote)),
+            owner,
         ]
     )

@@ -808,7 +808,7 @@ class WorkspaceTests(unittest.TestCase):
         a.conn = Mock()
         a.state = "在线"
         j = Job(Board("test", 16006, 6006))
-        j.worker = Mock(cfg=a.server.config(j.board))
+        j.worker = Mock(cfg=a.server.config(j.board), managed=None, pid=1876)
         a.jobs = [j]
         w.node_event(a, "connected", None)
         j.worker.stop.is_set.return_value = False
@@ -827,7 +827,11 @@ class WorkspaceTests(unittest.TestCase):
             )
         )
         with patch("board_view.QDesktopServices.openUrl", return_value=True) as opened:
-            controls["在本地浏览器打开"].click()
+            next(
+                btn
+                for btn in w.findChildren(QPushButton)
+                if btn.isVisible() and btn.accessibleName() == "在本地浏览器打开"
+            ).click()
             self.assertEqual(opened.call_args.args[0].toString(), j.worker.cfg.url)
         self.assertIn("在本地浏览器打开", j.instructions)
 
@@ -916,7 +920,9 @@ class WorkspaceTests(unittest.TestCase):
         n.state = "重连中"
         w.render()
         self.app.processEvents()
-        states = [x.text() for x in w.findChildren(QLabel, "networkStatus") if x.isVisible()]
+        states = [
+            x.text() for x in w.findChildren(QLabel, "networkStatus") if x.isVisible()
+        ]
         self.assertEqual(states, ["●  SSH 重连中"])
 
     def test_snapshot_only_current_samples(self):

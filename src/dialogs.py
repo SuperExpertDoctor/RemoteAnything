@@ -621,7 +621,16 @@ class BoardEditor(Editor):
             mode,
             self.conda.text().strip(),
         )
-        if self.current:
+        if self.current and b.logdir == self.current.logdir:
+            b.previous = self.current.previous
+            b.last_open = self.current.last_open
+            b.last_success = self.current.last_success
+            b.good_env = self.current.good_env or (
+                self.current.env if self.current.last_remote else ""
+            )
+            b.good_conda = (
+                self.current.good_conda if self.current.good_env else self.current.conda
+            )
             b.last_local, b.last_remote = (
                 self.current.last_local,
                 self.current.last_remote,

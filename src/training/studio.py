@@ -42,6 +42,7 @@ from .chart import Chart, num, when
 from .filters import Filters, check_style, chip
 from .model import stats
 from .service import Service
+from .instances import Instances
 
 COLORS = [
     "#3862EA",
@@ -71,6 +72,8 @@ TAGS = {
 class Studio(Service):
     def __init__(self, w):
         super().__init__(w)
+        self.manager = Instances(self)
+        self.sources = []
         self.charts = []
         self.watch = None
         self.table = None
@@ -88,6 +91,10 @@ class Studio(Service):
         self.page_source = None
 
     def reset_page(self):
+        self.manager.reset()
+        self.sources = []
+        self.comparing.clear()
+        self.current = None
         if self.page_source and self.filters and isValid(self.filters):
             self.filters.remember(self.page_source)
             if self.pane and isValid(self.pane):
@@ -139,29 +146,51 @@ class Studio(Service):
             index = src.runs.index(run)
         return src.config.get("colors", {}).get(run) or COLORS[index % len(COLORS)]
 
+    def palette(self, i):
+        return COLORS[i % len(COLORS)]
+
+    def source_color(self, src):
+        return self.palette(
+            next((i for i, (_, j) in enumerate(self.manager.jobs) if j is src.job), 0)
+        )
+
+    def all_tags(self, src):
+        return (
+            sorted({t for x in self.sources for t in x.tags})
+            if self.sources
+            else src.tags
+        )
+
     def series(self, src, tag):
+        sources = self.sources or [src]
+        # Give each directory its first matching run before filling other slots.
+        lines = []
+        for i, x in enumerate(sources):
+            runs = [r for r in self.chosen(x) if x.points.get((r, tag))]
+            for rank, run in enumerate(runs):
+                name = x.config.get("aliases", {}).get(run, run)
+                if len(sources) > 1:
+                    prefix = x.node.server.name + " / " if not self.w.filter else ""
+                    name = (
+                        prefix
+                        + x.job.board.name
+                        + (" / " + name if name != "." else "")
+                    )
+                elif name == ".":
+                    name = x.job.board.name
+                color = (
+                    self.source_color(x)
+                    if len(sources) > 1 and not rank
+                    else self.color(x, run)
+                )
+                lines.append((rank, i, name, color, x.points[run, tag]))
         out = []
         used = set()
-        sources = [src] + sorted(self.comparing - {src}, key=lambda x: x.key)
-        for source in sources:
-            for run in self.chosen(source):
-                values = source.points.get((run, tag), [])
-                if not values:
-                    continue
-                name = source.config.get("aliases", {}).get(run, run)
-                if name == ".":
-                    name = source.job.board.name
-                if len(sources) > 1:
-                    name = (
-                        f"{source.node.server.name} / {source.job.board.name} / {name}"
-                    )
-                color = self.color(source, run)
-                if color in used:
-                    color = next((c for c in COLORS if c not in used), color)
-                used.add(color)
-                out.append((name, color, values))
-                if len(out) >= 8:
-                    return out
+        for _, _, name, color, points in sorted(lines)[:8]:
+            if color in used:
+                color = next((c for c in COLORS if c not in used), color)
+            used.add(color)
+            out.append((name, color, points))
         return out
 
     def save_view(self):
@@ -195,126 +224,95 @@ class Studio(Service):
 
     def select(self, n, j):
         self.selected[self.w.filter] = j
-        self.comparing.clear()
-        self.w.render(False)
+        self.manager.picked = {cache.key(n, j)}
+        self.manager.save()
+        self.manager.compare()
 
     def switch(self, use_link):
-        self.prefs.setValue("linkView/" + self.mode_key, use_link)
+        self.prefs.setValue(self.mode_key + "list", use_link)
+        self.w.render(False)
+
+    def primary(self, src):
+        self.selected[self.w.filter] = src.job
         self.w.render(False)
 
     def show(self, nodes):
         w = self.w
         self.compact, self.narrow = self.density()
-        self.charts = []
-        self.table = self.status_label = None
         jobs = [(n, j) for n in nodes for j in n.jobs]
+        self.current = None
+        self.comparing.clear()
+        self.sources = []
         if not jobs:
             return False
-        prior = self.selected.get(w.filter)
-        index = next((i for i, (_, j) in enumerate(jobs) if j is prior), 0)
-        n, j = jobs[index]
-        self.selected[w.filter] = j
-        b = j.board
-        k = cache.key(n, j)
-        if self.mode_key != k:
-            self.comparing.clear()
-        self.mode_key = k
-        self.links = b.mode == "forward" or self.prefs.value(
-            "linkView/" + k,
-            bool(j.worker) or self.prefs.value("train/link", False, type=bool),
+        m = self.manager
+        self.mode_key = m.bind(jobs)
+        self.links = self.prefs.value(
+            self.mode_key + "list",
+            self.prefs.value("train/link", True, type=bool),
             type=bool,
         )
-        self.current = self.pool.get(k)
-        if not self.links or self.current:
-            self.current = self.get(n, j)
-        source = frame(w.stack, "card", True, (14, 9, 12, 9), 4)
-        row = frame(source, gap=8)
-        combo = QComboBox()
-        combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
-        combo.setMinimumContentsLength(2 if self.narrow else 4)
-        combo.setStyleSheet(
-            "QComboBox {font-size:16px;font-weight:650;border:none;padding:0 5px;background:transparent;}QComboBox:hover {border:1px solid #A3B4EF;border-radius:6px;}"
-        )
-        for node, job in jobs:
-            combo.addItem(
-                icon("folder", BLUE),
-                ("" if w.filter else node.server.name + " / ") + job.board.name,
-            )
-        combo.setCurrentIndex(index)
-        combo.activated.connect(lambda i: self.select(*jobs[i]))
-        row.addWidget(combo, 1)
-        if (
-            b.mode == "launch"
-            and not self.links
-            and self.current
-            and self.current.points
-        ):
-            self.watch = chip(row, "")
-            self.watch.setAccessibleName(tr("最新 Step"))
-        if b.mode == "launch":
-            modes = frame(row, "settingGroup", pad=3, gap=2)
-            for name, link, glyph in (
-                ("内置看板", False, "chart"),
-                ("TensorBoard 链接", True, "open"),
-            ):
-                selected = link == self.links
-                btn = button(
-                    modes,
-                    tr(name),
-                    lambda k=link: self.switch(k),
-                    "primary" if selected else "link",
-                    glyph,
-                )
-                btn.setStyleSheet(
-                    "QPushButton {min-height:29px;padding:0 6px;border-radius:7px;}"
-                    if self.narrow
-                    else "QPushButton {min-height:29px;padding:0 12px;border-radius:7px;}"
-                )
-                btn.setCheckable(True)
-                btn.setChecked(selected)
-        menu = button(
-            row,
-            "",
-            lambda: w.board_menu(n, j, menu),
-            "icon",
-            "more",
-            tr("管理监视任务"),
-        )
+        chosen = [(n, j) for n, j in m.selected() if j.board.mode == "launch"]
+        if not chosen or len(chosen) > 8:
+            self.links = True
+        row = m.tabs(self.links)
         if self.links:
-            w.hint.setText(tr("服务和看板独立运行。切换视图会保留端口映射。"))
-            card = frame(w.stack, "card", True, 18, 14)
-            w.job_card(card, n, j)
+            m.display()
             return True
-        s = self.current
-        if not s:
+        for node, job in chosen:
+            if src := self.get(node, job):
+                self.sources.append(src)
+                self.comparing.add(src)
+        if len(self.sources) != len(chosen):
             label(w.stack, tr("已达到监视上限，请先关闭其他日志源的提醒。"), color=RED)
             return True
+        prior = self.selected.get(w.filter)
+        s = next((x for x in self.sources if x.job is prior), self.sources[0])
+        self.current = s
+        self.comparing.discard(s)
+        n, j = s.node, s.job
+        self.selected[w.filter] = j
+        b = j.board
         self.limit = w.preferences.value("train/limit", 2000, type=int)
         self.viewing = True
-        row = frame(source, gap=7)
-        path = QLineEdit(b.logdir)
-        path.setAccessibleName(tr("日志目录"))
-        path.setMinimumWidth(40)
-        path.setCursorPosition(0)
-        path.setReadOnly(True)
-        path.setStyleSheet(
-            f"QLineEdit{{border:none;background:transparent;padding:0 6px;color:{tone(GRAY)};min-height:24px;}}"
-        )
-        row.addWidget(path, 1)
-        self.status_label = label(row, self.status_text(s), 12, GRAY, 500)
-        self.status_label.setMinimumWidth(70)
-        button(row, "", self.rescan, "icon", "refresh", tr("刷新")).setStyleSheet(
-            "min-height:23px;"
-        )
+        if not self.compact:
+            self.watch = chip(row, "")
+            self.watch.setAccessibleName(tr("最新 Step"))
+        source = frame(w.stack, "card", pad=(12, 6, 12, 6), gap=7)
+        combo = QComboBox()
+        combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        combo.setMinimumContentsLength(4)
+        for x in self.sources:
+            name = (
+                x.node.server.name + " / " if not w.filter else ""
+            ) + x.job.board.name
+            combo.addItem(
+                icon("folder", self.source_color(x)),
+                name + ("  ·  " + tr("读取失败") if x.failure else ""),
+            )
+        combo.setCurrentIndex(self.sources.index(s))
+        combo.activated.connect(lambda i: self.primary(self.sources[i]))
+        source.addWidget(combo, 1)
+        if not self.compact:
+            path = QLineEdit(b.logdir)
+            path.setReadOnly(True)
+            path.setCursorPosition(0)
+            path.setMinimumWidth(20)
+            path.setStyleSheet(
+                f"QLineEdit{{border:none;background:transparent;color:{tone(GRAY)};}}"
+            )
+            source.addWidget(path, 1)
+        self.status_label = label(source, self.status_text(s), 12, GRAY, 500, 1)
+        button(source, "", self.rescan, "icon", "refresh", tr("刷新"))
         button(
-            row, tr("日志设置"), lambda: controls.settings(self), "link", "controls"
-        ).setStyleSheet("min-height:23px;")
+            source, tr("日志设置"), lambda: controls.settings(self), "link", "controls"
+        )
         if s.failure:
             bar = frame(w.stack, "card", pad=10)
             label(bar, tr(s.failure), 13, RED, 500, 1, True)
             if s.blocked:
                 button(bar, tr("改用本机解析"), self.allow_fallback, "link")
-        if not s.points:
+        if not self.all_tags(s):
             empty = frame(w.stack, "card", True, 32, 12)
             label(empty, b.logdir, 15, BLUE, 600, wrap=True)
             msg = (
@@ -329,28 +327,10 @@ class Studio(Service):
                 GRAY,
                 wrap=True,
             )
-            if n.active and not j.worker:
+            if n.active and not j.worker and not j.recovery:
                 button(empty, tr("编辑任务"), lambda: w.edit_task(n, j), "link", "edit")
             w.hint.setText(tr("内置看板通过 SSH 读取标量，无需启动 TensorBoard。"))
             return True
-        if self.comparing:
-            label(
-                w.stack,
-                tr("对比来源")
-                + " · "
-                + " / ".join(
-                    x.node.server.name
-                    + " · "
-                    + x.job.board.name
-                    + " ("
-                    + self.status_text(x)
-                    + ")"
-                    for x in self.comparing
-                ),
-                12,
-                GRAY,
-                wrap=True,
-            )
         if s.focus not in self.visible_tags(s):
             s.focus = None
 
@@ -375,14 +355,6 @@ class Studio(Service):
         self.update_filter_button()
         self.curve_controls(head, s)
         head.addStretch()
-        button(
-            head,
-            "" if self.compact else tr("跨服务器对比"),
-            lambda: controls.compare_sources(self),
-            "",
-            "all",
-            tr("跨服务器对比"),
-        )
         button(
             head,
             "" if self.compact else tr("指标提醒"),
@@ -583,7 +555,7 @@ class Studio(Service):
 
     def visible_tags(self, s):
         selected = s.config.get("tags", [])
-        available = s.tags
+        available = self.all_tags(s)
         return ([t for t in selected if t in available] or available[:4])[:16]
 
     def curve_controls(self, bar, s):
@@ -675,7 +647,7 @@ class Studio(Service):
         self.set_opt("runs", runs)
 
     def toggle_tag(self, t, on):
-        if t is None or not self.current or not self.current.points:
+        if t is None or not self.current or not self.all_tags(self.current):
             return
         tags = self.visible_tags(self.current)
         if on and t not in tags:
@@ -697,7 +669,8 @@ class Studio(Service):
 
     def rescan(self):
         self.current.blocked = False
-        self.current.next = 0
+        for x in self.sources:
+            x.next = 0
         self.tick()
 
     def allow_fallback(self):
@@ -725,7 +698,12 @@ class Studio(Service):
         x = self.current.cursor
         if self.watch and isValid(self.watch):
             latest = max(
-                (points[-1][0] for points in self.current.points.values() if points),
+                (
+                    points[-1][0]
+                    for src in self.sources
+                    for points in src.points.values()
+                    if points
+                ),
                 default=0,
             )
             self.watch.setText(
