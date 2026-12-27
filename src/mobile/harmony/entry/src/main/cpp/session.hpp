@@ -223,16 +223,19 @@ inline string execute(Sessions& owner,const string& id,const string& operation,c
     if(operation=="stop") {
         auto old=std::move(session->board);
         lk.unlock();
+        if(old && !args.empty() && args.at(0)=="finish")
+            require(old->finish(),"未能确认服务停止，请重新检测。");
         old.reset();
         return "";
     }
     if(operation=="start") {
         require(!session->board,"请先停止现有服务");
         auto b=make_unique<Board>(session->ssh,session->lock);
-        int port=b->start(args.at(0),stoi(args.at(1)));
+        int port=b->start(args.at(0),stoi(args.at(1)),args.size()>2?stoi(args.at(2)):0,args.size()>3 && args.at(3)=="v2");
         session->board=std::move(b);
         return to_string(port);
     }
+    if(operation=="boardState") return session->board?session->board->status():"no";
     if(operation=="serving") return session->board && session->board->active()?"yes":"no";
     if(operation=="exec") return session->exec(args);
     if(operation=="shell") return session->terminal(args.at(0));

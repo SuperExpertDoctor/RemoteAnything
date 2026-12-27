@@ -4,6 +4,7 @@ import Combine
 struct BoardOptions {
     var conda = ""
     var executable = ""
+    var persistent = false
     var remotePort = ""
     var localPort = ""
 
@@ -24,46 +25,20 @@ struct BoardOptions {
               !path.isEmpty, ![env, binary, path].contains(where: { $0.contains("\0") }) else {
             throw MetricsFailure("请检查日志目录和 Conda 配置。")
         }
-        let preflight = """
-        import os, socket, sys
-        if not os.path.isdir(os.path.expanduser(sys.argv[1])):
-            print('RA_PORT missing')
-        else:
-            try:
-                with socket.socket() as s:
-                    s.bind(('127.0.0.1', int(sys.argv[2])))
-                    print('RA_PORT', s.getsockname()[1])
-            except OSError:
-                print('RA_PORT busy')
-        """
-        var assigned = server == 0 ? 6006 : server
-        if !remote.demo {
-            let response = try await remote.exec(
-                "python3 -I -c \(MonitorScripts.quote(preflight)) \(MonitorScripts.quote(path)) \(server)"
-            )
-            let text = String(decoding: try MonitorScripts.message(response, prefix: "RA_PORT ", maximum: 16384),
-                              as: UTF8.self)
-            if text == "missing" { throw MetricsFailure("请选择有效的远端日志目录。") }
-            guard let number = Int(text), (1...65535).contains(number) else {
-                throw MetricsFailure("远端端口不可用，请换一个端口或留空。")
+        if remote.demo { return ("", server, local) }
+        func resource(_ name: String) throws -> String {
+            guard let file = Bundle.main.url(forResource: name, withExtension: "py") else {
+                throw MetricsFailure("缺少 TensorBoard 组件")
             }
-            assigned = number
+            return try String(contentsOf: file, encoding: .utf8)
         }
-
-        let startup = """
-        import os, sys, shutil
-        folder, env, binary, port = sys.argv[1:]
-        args = ['tensorboard', '--host', '127.0.0.1', '--port', port, '--logdir', os.path.expanduser(folder)]
-        if env:
-            conda = os.path.expanduser(binary) if binary else shutil.which('conda')
-            if not conda:
-                choices = ['~/miniconda3/bin/conda', '~/anaconda3/bin/conda', '~/miniforge3/bin/conda', '/opt/conda/bin/conda']
-                conda = next((os.path.expanduser(p) for p in choices if os.access(os.path.expanduser(p), os.X_OK)), 'conda')
-            args = [conda, 'run', '--no-capture-output', '-n', env] + args
-        os.execvp(args[0], args)
-        """
-        let args = [startup, path, env, binary, String(assigned)].map(MonitorScripts.quote).joined(separator: " ")
-        return ("exec python3 -I -c " + args, assigned, local)
+        let program = try resource("worker") + "\n" + resource("mobile_board")
+        let key = "tensorboard-owner"
+        let owner = UserDefaults.standard.string(forKey: key) ?? UUID().uuidString
+        UserDefaults.standard.set(owner, forKey: key)
+        let args = ["import sys;ra_source=sys.argv.pop(1);exec(ra_source)", program,
+                    path, String(server), persistent ? "tmux" : "direct", owner, env, binary]
+        return ("exec python3 -I -u -B -c " + args.map(MonitorScripts.quote).joined(separator: " "), server, local)
     }
 }
 
@@ -99,7 +74,10 @@ final class MetricsModel: ObservableObject {
     @Published var options = BoardOptions()
     @Published private(set) var endpoint: BoardEndpoint?
     @Published private(set) var boardBusy = false
-    @Published private(set) var boardIssue: String?
+    @Published private(set) var boardIssue: String? {
+        didSet { if let issue = boardIssue { boardFailure?(issue) } }
+    }
+    var boardFailure: ((String) -> Void)?
     @Published private(set) var pin: Pin?
     var idleChanged: ((String) -> Void)?
     var pinned: ((String, String, String, [Double]) -> Void)?
@@ -310,26 +288,10 @@ final class MetricsModel: ObservableObject {
             let port = try await remote.startBoard(command: launch.command, remote: launch.server, local: launch.local)
             launched = true
             guard session == token else { return }
-            if !remote.demo {
-                let ready = """
-                import socket, sys, time
-                for _ in range(40):
-                    try:
-                        with socket.create_connection(('127.0.0.1', int(sys.argv[1])), timeout=.4):
-                            print('RA_READY')
-                            break
-                    except OSError:
-                        time.sleep(.3)
-                """
-                let check = "python3 -I -c " + MonitorScripts.quote(ready) + " \(launch.server)"
-                let reply = try await remote.exec(check)
-                guard reply.contains("RA_READY"), try await remote.boardActive() else {
-                    throw MetricsFailure("服务尚未就绪，请检查 Conda 环境、端口和 TensorBoard 安装。")
-                }
-            }
+            let assigned = try await remote.waitForBoard(remote: launch.server)
             try Task.checkCancellation()
             guard session == token else { return }
-            endpoint = BoardEndpoint(remote: launch.server, local: port)
+            endpoint = BoardEndpoint(remote: assigned, local: port)
         } catch {
             guard session == token else { return }
             if launched { try? await remote.stopBoard() }
@@ -343,12 +305,15 @@ final class MetricsModel: ObservableObject {
         boardBusy = true
         defer { if token == session { boardBusy = false } }
         do {
-            try await remote.stopBoard()
+            try await remote.stopBoard(finish: true)
             guard session == token else { return }
             endpoint = nil
             boardIssue = nil
         } catch {
-            if session == token { boardIssue = error.localizedDescription }
+            if session == token {
+                endpoint = nil
+                boardIssue = error.localizedDescription
+            }
         }
     }
 

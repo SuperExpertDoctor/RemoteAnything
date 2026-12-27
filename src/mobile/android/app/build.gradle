@@ -31,7 +31,8 @@ android {
 }
 
 tasks.register('syncProbes', Sync) {
-    from('../../shared') { include 'probe.py', 'mobile_rpc.py', 'workbench.html' }
+    from('../../shared') { include 'probe.py', 'mobile_rpc.py', 'mobile_board.py', 'workbench.html' }
+    from('../../../boards') { include 'worker.py' }
     from('../../../tasks') { include 'agent.py' }
     from('../../../gitgraph') { include 'worktree.py', 'reader.py' }
     from('../../../training') { include 'events.py' }

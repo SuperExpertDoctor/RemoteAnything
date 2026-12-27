@@ -12,7 +12,7 @@ main = root / "entry/src/main"
 assets = main / "resources/rawfile"
 assets.mkdir(parents=True, exist_ok=True)
 src = root.parent.parent
-for script in (root.parent/"shared/probe.py", root.parent/"shared/mobile_rpc.py",
+for script in (root.parent/"shared/probe.py", src/"boards/worker.py", root.parent/"shared/mobile_board.py", root.parent/"shared/mobile_rpc.py",
                root.parent/"shared/workbench.html", src/"training/events.py",
                src/"tasks/agent.py", src/"gitgraph/worktree.py", src/"gitgraph/reader.py"):
     shutil.copyfile(script, assets/script.name)

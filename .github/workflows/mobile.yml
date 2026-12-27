@@ -39,7 +39,7 @@ jobs:
           cp android/app/build/outputs/apk/debug/app-debug.apk RemoteAnything-Android-debug.apk
           "$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)" verify RemoteAnything-Android-debug.apk
           unzip -l RemoteAnything-Android-debug.apk | grep -F lib/arm64-v8a/libmetrics.so
-          for resource in events.py agent.py mobile_rpc.py reader.py worktree.py workbench.html; do
+          for resource in events.py worker.py mobile_board.py agent.py mobile_rpc.py reader.py worktree.py workbench.html; do
             unzip -l RemoteAnything-Android-debug.apk | grep -F "assets/$resource"
           done
           sha256sum RemoteAnything-Android-debug.apk > SHA256SUMS

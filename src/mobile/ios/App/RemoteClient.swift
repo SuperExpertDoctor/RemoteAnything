@@ -117,13 +117,26 @@ actor RemoteClient {
     }
     func startBoard(command: String, remote: Int, local: Int) async throws -> Int {
         if demo { demoBoard = true; return local == 0 ? 16006 : local }
-        let s = try await call("startBoard", [command, String(remote), String(local)])
+        let s = try await call("startBoard", [command, String(remote), String(local), "v2"])
         guard let port = Int(s), (1...65535).contains(port) else { throw ClientError("未返回本地端口") }
         return port
     }
-    func stopBoard() async throws {
+    func waitForBoard(remote port: Int) async throws -> Int {
+        if demo { return port == 0 ? 6006 : port }
+        for _ in 0..<360 {
+            try Task.checkCancellation()
+            let line = try await call("boardState", [])
+            if line.hasPrefix("ready "), let number = Int(line.dropFirst(6)), (1...65535).contains(number),
+               port == 0 || port == number { return number }
+            if line.hasPrefix("error ") { throw ClientError(String(line.dropFirst(6))) }
+            guard line == "starting" else { throw ClientError("启动失败，请检查 Conda、Python 与 TensorBoard 安装。") }
+            try await Task.sleep(nanoseconds: 250_000_000)
+        }
+        throw ClientError("启动超时，请重新检查服务状态。")
+    }
+    func stopBoard(finish: Bool = false) async throws {
         if demo { demoBoard = false; return }
-        _ = try await call("stopBoard", [])
+        _ = try await call("stopBoard", finish ? ["finish"] : [])
     }
     func boardActive() async throws -> Bool {
         if demo { return demoBoard }

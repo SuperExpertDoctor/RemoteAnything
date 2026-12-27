@@ -30,7 +30,7 @@ fun MainActivity.logDirectory(s: Server) {
         val dir=path.text.toString().trim()
         when {
             dir.isBlank() -> { toast("请输入路径"); false }
-            s.link?.serving==true -> { toast("请先停止当前 TensorBoard 服务"); false }
+            s.boardBusy || s.link?.serving==true -> { toast("请先停止当前 TensorBoard 服务"); false }
             else -> {
                 prefs.edit().putString("logs:"+s.address.id,dir).apply()
                 s.training=Training(dir)
@@ -41,22 +41,67 @@ fun MainActivity.logDirectory(s: Server) {
     }
 }
 
+private fun MainActivity.boardOperation(s: Server, stopping: Boolean, op: (Remote)->Unit) {
+    val remote=s.link ?: return
+    if(s.boardBusy) return
+    s.boardBusy=true
+    s.boardNote=if(stopping) "正在停止服务…" else "正在启动并验证服务…"
+    refresh(s)
+    pool.execute {
+        val result=runCatching { op(remote) }
+        runOnUiThread {
+            if(isDestroyed || s.link!==remote) return@runOnUiThread
+            s.boardBusy=false
+            s.boardNote=result.fold(
+                { if(stopping) "成功 · 已停止服务和转发" else "成功 · TensorBoard 已就绪" },
+                { "失败 · "+(it.message?.take(150) ?: "请检查服务状态") }
+            )
+            if(result.isFailure) notice(s.address.name+" · TensorBoard · "+s.boardNote)
+            refresh(s)
+        }
+    }
+}
+
 private fun MainActivity.board(s: Server,tr: Training) {
     val f=stack()
     f.label(tr.path,13,SUB)
-    val env=f.field("Conda 环境名（选填）")
-    val remote=f.field("远程端口","6006")
-    val local=f.field("手机端口（0 自动分配）","0")
-    f.label("远程服务仅绑定回环地址。连接期间请保持 SSH 在线。",13,SUB)
+    val key="board:"+s.address.id
+    val owner=prefs.getString("tensorboard-owner",null) ?: java.util.UUID.randomUUID().toString().also {
+        prefs.edit().putString("tensorboard-owner",it).apply()
+    }
+    var tmux=prefs.getBoolean(key,false)
+    val line=stack(true)
+    f.attach(line)
+    val hint=f.label("",13,SUB)
+    fun mode(value: Boolean) {
+        tmux=value
+        hint.text=if(tmux)"断线后保留服务，同一设备可重新接管。" else "服务随 SSH 连接结束，无需安装 tmux。"
+        line.removeAllViews()
+        line.button("SSH 直连",!tmux,1f){mode(false)}
+        line.button("tmux 常驻",tmux,1f){mode(true)}
+    }
+    mode(tmux)
+    val env=f.field("Conda 环境名（选填）",prefs.getString("env:"+s.address.id,"").orEmpty())
+    val remote=f.field("远端端口（留空自动分配）")
+    val local=f.field("手机端口（留空自动分配）")
+    f.label("仅限本机访问，浏览网页时请保持 SSH 连接。",13,SUB)
     dialog("启动 TensorBoard",f,"启动并转发") {
-        val rp=remote.text.toString().toIntOrNull() ?: -1
-        val lp=local.text.toString().toIntOrNull() ?: -1
+        val rp=remote.text.toString().trim().ifBlank { "0" }.toIntOrNull() ?: -1
+        val lp=local.text.toString().trim().ifBlank { "0" }.toIntOrNull() ?: -1
         val name=env.text.toString().trim()
-        if(rp !in 1..65535 || lp !in 0..65535 || name.startsWith("-")) {
+        if(rp !in 0..65535 || lp !in 0..65535 || name.startsWith("-") || name.length>512 ||
+           tr.path.length>4096 || '\u0000' in name || '\u0000' in tr.path) {
             toast("请检查端口和 Conda 环境名")
             false
         } else {
-            task(s,"TensorBoard 已启动") { it.startBoard(tr.path,name,rp,lp) }
+            prefs.edit().putBoolean(key,tmux).putString("env:"+s.address.id,name).apply()
+            boardOperation(s,false) { link ->
+                fun source(file:String)=assets.open(file).bufferedReader().use { it.readText() }
+                val code=source("worker.py")+"\n"+source("mobile_board.py")
+                val args=listOf("import sys;ra_source=sys.argv.pop(1);exec(ra_source)",code,tr.path,rp.toString(),
+                    if(tmux)"tmux" else "direct",owner,name,"")
+                link.startBoard("exec python3 -I -u -B -c "+args.joinToString(" "){quote(it)},rp,lp,tmux)
+            }
             true
         }
     }
@@ -82,17 +127,20 @@ fun MainActivity.training(body: LinearLayout,s: Server) = with(body) {
         card {
             label("原版 TensorBoard",19,INK,true)
             label(tr.path,14,SUB).setTextIsSelectable(true)
-            if(link?.serving==true) {
+            if(s.boardNote.isNotBlank()) label(s.boardNote,14,if(s.boardNote.startsWith("失败"))0xffaf273c.toInt() else TEAL,true)
+            if(s.boardBusy) {
+                attach(android.widget.ProgressBar(context))
+            } else if(link?.serving==true) {
                 val url="http://127.0.0.1:"+link.localPort+"/"
-                label("本机访问链接",14,TEAL,true)
+                label((if(link.persistent)"tmux 常驻" else "SSH 直连")+"  ·  "+link.actualPort+" → "+link.localPort,14,TEAL,true)
                 label(url,16,INK,true).setTextIsSelectable(true)
                 row {
                     button("在浏览器中打开",true,1f) {
                         runCatching { startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url))) }.onFailure { toast("未找到浏览器") }
                     }
-                    button("停止") { task(s,"已停止转发") { it.stopBoard() } }
+                    button("停止") { boardOperation(s,true) { it.stopBoard() } }
                 }
-                label("浏览器中使用时请保持 SSH 连接。启动服务可能需要几秒。",13,SUB)
+                label("浏览时保持 SSH 连接。停止服务后可切换启动方式。",13,SUB)
             } else {
                 button("启动并生成链接",true) { board(s,tr) }
                 button("更换日志目录") { logDirectory(s) }

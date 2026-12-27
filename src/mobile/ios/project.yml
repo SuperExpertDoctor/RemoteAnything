@@ -28,6 +28,10 @@ targets:
         buildPhase: resources
       - path: ../shared/workbench.html
         buildPhase: resources
+      - path: ../../boards/worker.py
+        buildPhase: resources
+      - path: ../shared/mobile_board.py
+        buildPhase: resources
       - path: ../shared/mobile_rpc.py
         buildPhase: resources
       - path: ../../tasks/agent.py

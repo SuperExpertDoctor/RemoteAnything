@@ -39,6 +39,14 @@ struct TensorBoardLink: View {
 
     private var setup: some View {
         VStack(alignment: .leading, spacing: 12) {
+            Picker("启动方式", selection: $model.options.persistent) {
+                Text("SSH 直连").tag(false)
+                Text("tmux 常驻").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .accessibilityIdentifier("metrics.runtime")
+            Text(model.options.persistent ? "断开后远端继续运行。用同一设备和目录重新连接，点停止结束服务。" : "服务随 SSH 连接结束，无需安装 tmux。")
+                .foregroundStyle(.secondary).font(.footnote)
             Text("Conda 环境").font(.subheadline.weight(.medium))
             TextField("可选，留空使用 PATH", text: $model.options.conda)
             if !model.options.conda.isEmpty {
@@ -83,6 +91,7 @@ struct TensorBoardLink: View {
                 .padding(.vertical, 14).padding(.horizontal, 6)
                 .frame(maxWidth: .infinity)
                 .background(.blue.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+            LabeledContent("启动方式", value: model.options.persistent ? "tmux 常驻" : "SSH 直连")
             LabeledContent("远端端口", value: String(endpoint.remote))
             LabeledContent("本地端口", value: String(endpoint.local))
             LabeledContent("Conda 环境", value: model.options.conda.isEmpty ? "PATH" : model.options.conda)
@@ -94,7 +103,7 @@ struct TensorBoardLink: View {
             Button(role: .destructive) {
                 Task { await model.stop(remote) }
             } label: {
-                Label("停止转发", systemImage: "stop").frame(maxWidth: .infinity, minHeight: 44)
+                Label("停止服务与转发", systemImage: "stop").frame(maxWidth: .infinity, minHeight: 44)
             }
             .accessibilityIdentifier("metrics.stopBoard")
         }

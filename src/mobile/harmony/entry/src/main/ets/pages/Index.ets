@@ -100,6 +100,10 @@ struct Index {
   @State private link: string = ''
   @State private external: boolean = false
   @State private env: string = ''
+  @State private persistentBoard: boolean = false
+  @State private boardNote: string = ''
+  @State private remotePort: string = ''
+  @State private localPort: string = ''
   @State private notificationsEnabled: boolean = false
   @State private info: string = ''
   private tabs: string[] = ['服务器','资源','训练','终端','文件','更多']
@@ -210,6 +214,11 @@ struct Index {
     this.follow = true
     this.command = ''
     this.link = s.link
+    this.persistentBoard = s.link ? s.boardTmux : this.prefs.getSync('tmux:'+s.address.id,false) as boolean
+    this.boardNote = s.boardNote
+    this.env = this.prefs.getSync('env:'+s.address.id,'') as string
+    this.remotePort = ''
+    this.localPort = ''
     this.status = s.status
     this.page = '资源'
     this.info = ''
@@ -303,13 +312,14 @@ struct Index {
           this.network = s.networkState()
         }
         s.notices.splice(0).forEach((note: string) => this.event(s.address.name+' · '+note))
-        if (s.link && await call(s.sessionId,'serving',[]) === 'no') {
+        if (s.link && !s.boardBusy && await call(s.sessionId,'serving',[]) === 'no' && !s.boardBusy && s.link) {
           if (!s.connected) return
           await call(s.sessionId,'stop',[])
           if (!s.connected) return
           s.link = ''
-          if (s === this.selected) this.link = ''
-          this.event(s.address.name + ' · TensorBoard 已停止')
+          s.boardNote = '失败 · TensorBoard 服务已退出，请检查后重新启动'
+          if (s === this.selected) { this.link = ''; this.boardNote=s.boardNote }
+          this.event(s.address.name + ' · '+s.boardNote)
         }
       }
       if (!s.connected) return
@@ -358,21 +368,67 @@ struct Index {
   }
   private async board(): Promise<void> {
     const s = this.selected
-    if (!s || (!s.link && !this.path.trim())) { this.info = '请先填写日志目录'; return }
+    if (!s || !s.connected || s.boardBusy) return
+    const path = this.path.trim()
+    const remote = this.remotePort.trim() || '0'
+    const local = this.localPort.trim() || '0'
+    const env = this.env.trim()
+    const persistent = this.persistentBoard
+    if (!s.link && (!path || path.length>4096 || env.length>512 || env.startsWith('-') ||
+        !/^[0-9]{1,5}$/.test(remote) || !/^[0-9]{1,5}$/.test(local) || Number(remote)>65535 || Number(local)>65535)) {
+      this.info = '请检查日志目录、环境和端口'
+      return
+    }
     this.busy = true
+    s.boardBusy = true
+    this.boardNote = s.boardNote = s.link ? '正在停止…' : '正在启动并验证服务…'
+    let started = false
     try {
       if (s.link) {
-        await call(s.sessionId,'stop',[])
-        s.link = ''
+        try { await call(s.sessionId,'stop',['finish']) }
+        finally { s.link = '' }
+        s.boardNote = '成功 · 已停止服务和转发'
       } else {
-        const env = this.env.trim() ? 'conda run --no-capture-output -n '+quoted(this.env.trim())+' ' : ''
-        const command = 'exec '+env+'tensorboard --host 127.0.0.1 --port 6006 --logdir '+quoted(this.path.trim())
-        const port = await call(s.sessionId,'start',[command,'6006'])
-        s.link = 'http://127.0.0.1:'+port+'/'
+        let owner = this.prefs.getSync('tensorboard-owner','') as string
+        if (!owner) {
+          owner=util.generateRandomUUID()
+          this.prefs.putSync('tensorboard-owner',owner)
+        }
+        this.prefs.putSync('tmux:'+s.address.id,persistent)
+        this.prefs.putSync('env:'+s.address.id,env)
+        await this.prefs.flush()
+        const script = this.readAsset('worker.py')+'\n'+this.readAsset('mobile_board.py')
+        const args: string[] = ['import sys;ra_source=sys.argv.pop(1);exec(ra_source)',script,path,
+          remote,persistent?'tmux':'direct',owner,env,'']
+        const command = 'exec python3 -I -u -B -c '+args.map((arg:string)=>quoted(arg)).join(' ')
+        const port = await call(s.sessionId,'start',[command,remote,local,'v2'])
+        started = true
+        for (let i=0;i<360 && s.connected;i++) {
+          const state = await call(s.sessionId,'boardState',[])
+          if (state.startsWith('ready ')) {
+            s.boardPort=state.slice(6)
+            s.boardTmux=persistent
+            s.link='http://127.0.0.1:'+port+'/'
+            s.boardNote='成功 · '+(persistent?'tmux 常驻':'SSH 直连')+' · '+s.boardPort+' → '+port
+            break
+          }
+          if (state.startsWith('error ')) throw new Error(state.slice(6))
+          if (state!=='starting') throw new Error('请检查 Conda、Python 与 TensorBoard 安装')
+          await new Promise<void>((resolve: () => void) => { setTimeout(resolve,250) })
+        }
+        if (!s.link) throw new Error('启动超时，请检查服务状态')
       }
-      if (s === this.selected) this.link = s.link
-    } catch (err) { this.info = (err as Error).message }
-    finally { this.busy = false }
+    } catch (err) {
+      if (started && s.connected) {
+        try { await call(s.sessionId,'stop',[]) } catch {}
+      }
+      s.boardNote='失败 · '+(err as Error).message.slice(0,160)
+      if (s.connected) this.event(s.address.name+' · TensorBoard · '+s.boardNote)
+    } finally {
+      if (s === this.selected) { this.link=s.link; this.boardNote=s.boardNote }
+      s.boardBusy=false
+      this.busy=false
+    }
   }
   private async transfer(op: string): Promise<void> {
     const s = this.selected
@@ -585,10 +641,29 @@ struct Index {
             this.ctx.startAbility({action:'ohos.want.action.viewData',uri:this.link}).catch(() => { this.info='请复制链接到浏览器' })
           })
         } else {
-          TextInput({text:this.env,placeholder:'Conda 环境（可选）'}).onChange((v: string) => this.env=v)
+          Column({space:8}) {
+            Row({space:8}) {
+              Button('SSH 直连').layoutWeight(1).backgroundColor(this.persistentBoard?dim:blue)
+                .onClick(()=>this.persistentBoard=false)
+              Button('tmux 常驻').layoutWeight(1).backgroundColor(this.persistentBoard?blue:dim)
+                .onClick(()=>this.persistentBoard=true)
+            }.width('100%')
+            Text(this.persistentBoard?'断线后保留服务，同一设备可重新接管。':'服务随 SSH 连接结束，无需安装 tmux。')
+              .width('100%').fontColor(dim).fontSize(13)
+            TextInput({text:this.env,placeholder:'Conda 环境（可选）'}).onChange((v: string) => this.env=v)
+            Row({space:8}) {
+              TextInput({text:this.remotePort,placeholder:'远端端口 · 自动'}).type(InputType.Number)
+                .maxLength(5).layoutWeight(1).onChange((v:string)=>this.remotePort=v)
+              TextInput({text:this.localPort,placeholder:'本地端口 · 自动'}).type(InputType.Number)
+                .maxLength(5).layoutWeight(1).onChange((v:string)=>this.localPort=v)
+            }.width('100%')
+          }.enabled(!this.busy)
         }
-        Button(this.link ? '停止' : '启动并转发').enabled(!this.busy).onClick(() => this.board())
-        Text('远程 6006 → 本机回环地址 · 保持 SSH 在线').fontColor(dim).fontSize(12)
+        if (this.boardNote) {
+          Text(this.boardNote).fontSize(14).fontColor(this.boardNote.startsWith('失败')?'#AD243C':green)
+        }
+        Button(this.link ? '停止服务与转发' : '启动并转发').enabled(!this.busy).onClick(() => this.board())
+        Text('仅限本机访问 · 浏览网页时请保持 SSH 在线').fontColor(dim).fontSize(12)
       }.panel()
     } else {
       if (this.small) {

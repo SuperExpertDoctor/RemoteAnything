@@ -158,7 +158,17 @@ def stop_owned(path, owner, expected):
     ):
         return False
     # Use the exact pane id rather than a prefix or a process-name match.
-    return tmux("kill-pane", "-t", info["pane"]).returncode == 0
+    if tmux("kill-pane", "-t", info["pane"]).returncode != 0:
+        return False
+    # kill-pane returns before the child has necessarily released its socket.
+    # A runtime change must not race that child or forward it as external.
+    deadline = time.monotonic() + 4
+    while time.monotonic() < deadline:
+        current = describe(info["pid"])
+        if not current or current["birth"] != info["birth"]:
+            return True
+        time.sleep(0.06)
+    return False
 
 
 def clear_dead_pane(name, items):

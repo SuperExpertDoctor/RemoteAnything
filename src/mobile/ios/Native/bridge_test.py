@@ -186,6 +186,14 @@ def main(root):
                 response += part
         call("stopBoard", "two")
         assert call("boardStatus", "two") == "no"
+        call("startBoard", "two", "board-v2", 0, 0, "v2")
+        for _ in range(80):
+            if call("boardState", "two") != "starting":
+                break
+            time.sleep(.04)
+        assert call("boardState", "two") == "ready 6006"
+        call("stopBoard", "two", "finish")
+        assert call("boardState", "two") == "no"
         call("disconnect", "two")
         call("disconnect", "two")
         assert TestServer.auth_count == 2

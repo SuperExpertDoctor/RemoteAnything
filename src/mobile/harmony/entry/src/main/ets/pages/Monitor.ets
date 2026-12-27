@@ -106,6 +106,10 @@ export class Server {
   log: Request = new Request()
   terminal: string = ''
   link: string = ''
+  boardTmux: boolean = false
+  boardPort: string = ''
+  boardBusy: boolean = false
+  boardNote: string = ''
   status: string = ''
   next: number = 0
   busy: boolean = false

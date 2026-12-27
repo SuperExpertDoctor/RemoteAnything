@@ -177,13 +177,18 @@ string dispatch(const string& op, const string& id, const ra::Args& a) {
         require(!client->board, "请先停止现有服务");
         auto board = make_unique<ra::Board>(client->ssh, client->lock);
         int local = a.size() > 2 ? port(a[2], true) : 0;
-        int bound = board->start(a.at(0), port(a.at(1)), local);
+        bool controlled = a.size()>3 && a.at(3)=="v2";
+        int bound = board->start(a.at(0), port(a.at(1), controlled), local, controlled);
         client->board = std::move(board);
         return to_string(bound);
     } else if (op == "stopBoard") {
         auto board = std::move(client->board);
         serial.unlock(); // Joining the worker requires the session lock to be free.
+        if (board && !a.empty() && a.at(0)=="finish")
+            require(board->finish(),"未能确认服务停止，请重新检测。");
         board.reset();
+    } else if (op == "boardState") {
+        return client->board ? client->board->status() : "no";
     } else if (op == "boardStatus") {
         return client->board && client->board->active() ? "yes" : "no";
     } else {

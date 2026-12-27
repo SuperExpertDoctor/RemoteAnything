@@ -18,6 +18,7 @@ on:
       - 'src/gitgraph/worktree.py'
       - 'src/gitgraph/reader.py'
       - 'src/tasks/agent.py'
+      - 'src/boards/worker.py'
       - '.github/workflows/apple.yml'
 
 permissions:
@@ -110,7 +111,7 @@ jobs:
           verify_version "$device"
           test -f "$device/probe.py"
           test -f "$device/events.py"
-          for resource in agent.py mobile_rpc.py reader.py worktree.py workbench.html; do
+          for resource in worker.py mobile_board.py agent.py mobile_rpc.py reader.py worktree.py workbench.html; do
             test -s "$device/$resource"
           done
           test -d "$device/PlugIns/Monitor.appex"

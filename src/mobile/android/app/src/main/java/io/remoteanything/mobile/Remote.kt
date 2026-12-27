@@ -5,7 +5,6 @@ import org.json.JSONObject
 import java.io.*
 import java.security.MessageDigest
 import java.util.Base64
-import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 fun quote(value: String) = "'" + value.replace("'", "'\\''") + "'"
@@ -38,7 +37,14 @@ class Remote(val address: Address) {
     private val session = ssh.getSession(address.user,address.host,address.port)
     private var shell: ChannelShell? = null
     private var input: OutputStream? = null
-    private var service: ChannelExec? = null
+    @Volatile private var service: ChannelExec? = null
+    @Volatile private var pulse: java.util.concurrent.ScheduledFuture<*>? = null
+    private var control: OutputStream? = null
+    private var replies: BufferedReader? = null
+    var actualPort = 0
+        private set
+    var persistent = false
+        private set
     @Volatile var localPort = 0
         private set
     val connected get() = session.isConnected
@@ -61,7 +67,11 @@ class Remote(val address: Address) {
         }
     }
 
-    fun close() = session.disconnect()
+    fun close() {
+        pulse?.cancel(false)
+        session.disconnect() // EOF detaches tmux; it is not a request to stop it.
+        synchronized(this) { detach() }
+    }
 
     fun exec(command: String, stdin: String = ""): String {
         val channel = session.openChannel("exec") as ChannelExec
@@ -120,35 +130,84 @@ class Remote(val address: Address) {
         out.flush()
     }
 
-    // Keep the service attached to its own PTY, never kill a PID by name.
-    @Synchronized fun startBoard(path: String, env: String, remote: Int, local: Int) {
-        stopBoard()
-        val channel = session.openChannel("exec") as ChannelExec
-        val conda = if (env.isBlank()) "" else "conda run --no-capture-output -n " + quote(env) + " "
-        channel.setPty(true)
-        channel.setCommand("exec " + conda + "tensorboard --host 127.0.0.1 --port $remote --logdir " + quote(path))
+    private fun answer(channel: ChannelExec, seconds: Long): String {
+        val reader = checkNotNull(replies)
+        val timeout = deadlines.schedule({channel.disconnect()},seconds,TimeUnit.SECONDS)
         try {
+            val line = StringBuilder()
+            repeat(8192) {
+                val c=reader.read()
+                if(c<0) error(if(timeout.isDone) "操作超时，请重新检查服务" else "连接已结束，请检查 Conda、Python 和 TensorBoard 安装")
+                if(c==10) {
+                    val text=line.toString().trimEnd()
+                    if(text.startsWith("RA_TB ERROR ")) error(text.drop(12).take(160))
+                    if(text.startsWith("RA_TB ")) return text.drop(6)
+                    line.setLength(0)
+                } else line.append(c.toChar())
+            }
+            error("远端响应过长")
+        } finally { timeout.cancel(false) }
+    }
+
+    @Synchronized fun startBoard(command: String, remote: Int, local: Int, tmux: Boolean) {
+        check(!serving) { "请先停止当前服务" }
+        detach()
+        val channel=session.openChannel("exec") as ChannelExec
+        try {
+            channel.setCommand(command)
+            replies=channel.inputStream.bufferedReader(Charsets.UTF_8)
+            val stream=channel.outputStream
+            control=stream
             channel.connect(10000)
-            service = channel
-            localPort = session.setPortForwardingL("127.0.0.1",local,"127.0.0.1",remote)
-            Thread.sleep(700)
-            check(serving) { "启动失败，请检查端口、环境和 TensorBoard 安装" }
-        } catch (e: Exception) {
+            service=channel
+            val state=answer(channel,90)
+            val number=state.removePrefix("READY ").toIntOrNull() ?: error("启动失败，请检查远端依赖")
+            check(state.startsWith("READY ") && number in 1..65535 && (remote==0 || remote==number)) { "端口校验失败" }
+            actualPort=number
+            persistent=tmux
+            localPort=session.setPortForwardingL("127.0.0.1",local,"127.0.0.1",number)
+            pulse=deadlines.scheduleWithFixedDelay({
+                if (channel.isClosed) error("closed")
+                synchronized(stream) { stream.write("PING\n".toByteArray()); stream.flush() }
+            },10,10,TimeUnit.SECONDS)
+        } catch(e:Exception) {
             channel.disconnect()
-            stopBoard()
+            detach()
             throw e
         }
     }
 
     @Synchronized fun stopBoard() {
-        runCatching { service?.sendSignal("INT") }
+        val channel=service ?: return
+        pulse?.cancel(false)
+        try {
+            val stream=checkNotNull(control)
+            synchronized(stream) { stream.write("STOP\n".toByteArray()); stream.flush() }
+            check(answer(channel,12)=="STOPPED") { "未确认服务停止，请重新检测" }
+        } finally { detach() }
+    }
+
+    @Synchronized fun releaseExpiredBoard(): Boolean {
+        if(localPort==0 || serving) return false
+        detach()
+        return true
+    }
+
+    private fun detach() {
+        pulse?.cancel(false)
+        pulse=null
         service?.disconnect()
-        service = null
-        if (localPort!=0) runCatching { session.delPortForwardingL("127.0.0.1",localPort) }
-        localPort = 0
+        service=null
+        replies=null
+        control=null
+        if(localPort!=0) runCatching { session.delPortForwardingL("127.0.0.1",localPort) }
+        localPort=0
+        actualPort=0
     }
 
     companion object {
-        private val deadlines = Executors.newScheduledThreadPool(1)
+        private val deadlines = java.util.concurrent.ScheduledThreadPoolExecutor(2).apply {
+            removeOnCancelPolicy = true
+        }
     }
 }

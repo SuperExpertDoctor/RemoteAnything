@@ -212,6 +212,8 @@ class MainActivity : Views() {
         s.terminalDraft=""
         val link=s.link
         s.link=null
+        s.boardNote=""
+        s.boardBusy=false
         s.busy=false
         s.sampling=false
         s.loading=false
@@ -360,6 +362,22 @@ class MainActivity : Views() {
             notice(s.address.name+" · SSH 已断开")
             render()
             return
+        }
+        if(!s.boardBusy && link.localPort!=0 && !link.serving) {
+            s.boardBusy=true
+            pool.execute {
+                val expired=link.releaseExpiredBoard()
+                runOnUiThread {
+                    if(s.link===link) {
+                        s.boardBusy=false
+                        if(expired) {
+                            s.boardNote="失败 · TensorBoard 服务已退出，请检查后重新启动"
+                            notice(s.address.name+" · "+s.boardNote)
+                            refresh(s)
+                        }
+                    }
+                }
+            }
         }
         val now=System.currentTimeMillis()
         if(!s.sampling && now>=s.next) {

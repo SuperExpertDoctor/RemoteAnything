@@ -188,6 +188,8 @@ class Server(val address: Address) {
     var terminalBuffer: TerminalBuffer? = null
     val online get() = link?.connected == true
     var training: Training? = null
+    var boardBusy = false
+    var boardNote = ""
     var terminalDraft = ""
     var watches = "[]"
     var repository = ""

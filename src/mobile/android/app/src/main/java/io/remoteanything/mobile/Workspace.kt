@@ -20,7 +20,10 @@ fun MainActivity.task(s: Server, message: String, block: (Remote)->Unit) {
             if(isDestroyed || s.link!==remote) return@runOnUiThread
             result.onSuccess {
                 if(message.isNotEmpty()) { toast(message); notice(s.address.name+" · "+message,false) }
-            }.onFailure { toast(it.message?.take(180) ?: "操作失败") }
+            }.onFailure {
+                toast(it.message?.take(180) ?: "操作失败")
+                notice(s.address.name+" · 操作失败，请检查当前页面")
+            }
             refresh(s)
         }
     }

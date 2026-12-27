@@ -185,6 +185,7 @@ final class Workspace: ObservableObject {
     func append(_ session: HostSession) {
         let profile = session.host
         sessions.append(session)
+        session.metrics.boardFailure = { [weak self] message in self?.notify("TensorBoard · " + message, host: profile) }
         session.metrics.idleChanged = { [weak self] message in self?.notify(message, host: profile) }
         session.metrics.unpinned = { [weak self] in
             if self?.live.active == profile.id { self?.live.end() }

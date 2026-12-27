@@ -52,6 +52,12 @@ async function main() {
     })
     assert.equal(response,'ok')
     await call('stop')
+    await call('start','board-v2','0','0','v2')
+    for(let i=0;i<40 && await call('boardState')==='starting';i++)
+      await new Promise(resolve=>setTimeout(resolve,40))
+    assert.equal(await call('boardState'),'ready 6006')
+    await call('stop','finish')
+    assert.equal(await call('boardState'),'no')
   } finally { await call('close') }
 }
 main().catch(err => { console.error(err); process.exitCode=1 })

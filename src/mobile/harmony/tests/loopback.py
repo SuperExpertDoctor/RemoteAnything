@@ -41,7 +41,12 @@ class Handler(paramiko.ServerInterface):
 
     def check_channel_exec_request(self, channel, command):
         def respond():
-            if command == b"service-test":
+            if command == b"board-v2":
+                channel.sendall(b"RA_TB REA")
+                channel.sendall(b"DY 6006\n")
+                assert channel.recv(5) == b"STOP\n"
+                channel.sendall(b"RA_TB STOPPED\n")
+            elif command == b"service-test":
                 channel.recv(1)
             else:
                 assert command == b"echo-test" and channel.recv(4) == b"ping"
