@@ -72,6 +72,27 @@ class RichTests(unittest.TestCase):
         self.path.write_bytes(scalar(1, 5) + multi(1, b"replacement"))
         self.assertIn("error", events.query(dict(args, media=loc)))
 
+    def test_pytorch_default_empty_leading_histogram_bin(self):
+        # SummaryWriter trims empty outer buckets but keeps one leading limit
+        # below the sample minimum. It is the left edge of the first real bin.
+        for lo, hi in [(-1.8, 1.9), (0.0, 0.0), (1.2, 2.5)]:
+            hist = binary(1, b"grad") + binary(
+                5,
+                b"\x09"
+                + struct.pack("<d", lo)
+                + b"\x11"
+                + struct.pack("<d", hi)
+                + binary(6, struct.pack("<ddd", lo - 0.2, (lo + hi) / 2, hi + 0.1))
+                + binary(7, struct.pack("<ddd", 0, 4, 3)),
+            )
+            self.path.write_bytes(summary(230, hist))
+            data = events.query({"path": str(self.root), "rich": True})
+            self.assertEqual(len(data["rich"]), 1)
+            value = data["rich"][0]["value"]
+            self.assertEqual(value["total"], 7)
+            self.assertAlmostEqual(sum(value["bins"]), 1, places=4)
+            self.assertTrue(all(lo <= q <= hi for q in value["q"]))
+
     def test_legacy_and_hparams_over_the_actual_ssh_payload(self):
         image = binary(1, b"test") + binary(4, binary(4, PNG))
         histo = binary(1, b"grad") + binary(

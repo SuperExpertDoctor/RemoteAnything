@@ -257,9 +257,12 @@ def _histogram(data, tensor):
         high = struct.unpack("<d", _value(data, 2, 1, b"\0" * 8))[0]
         limits = _packed(data, 6)
         weights = _packed(data, 7)
-        if len(limits) != len(weights) or len(weights) > 4096:
+        if not limits or len(limits) != len(weights) or len(weights) > 4096:
             return
-        triples = zip([low] + limits, limits, weights)
+        # SummaryWriter may retain an empty bucket ending below the minimum
+        # to describe the first real bin's lower limit.
+        first = low if weights[0] else limits[0]
+        triples = zip([first] + limits, limits, weights)
     if not math.isfinite(high - low) or low > high:
         return
     samples = []
@@ -267,7 +270,9 @@ def _histogram(data, tensor):
         if not math.isfinite(n) or n < 0 or math.isnan(a) or math.isnan(b) or b < a:
             return
         if n > 0:
-            samples.append((min(high, max(a, low)), max(low, min(high, b)), n))
+            if b < low or a > high:
+                return
+            samples.append((max(a, low), min(b, high), n))
     total = sum(x[2] for x in samples)
     if not samples or not math.isfinite(total):
         return
