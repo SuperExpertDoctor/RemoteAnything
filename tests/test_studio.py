@@ -177,6 +177,51 @@ class StudioTests(unittest.TestCase):
         self.assertEqual(other.state, "已停止")
         w.render(False)
 
+    def test_switch_runtime_saves_only_after_the_old_service_stops(self):
+        from PySide6.QtWidgets import QComboBox
+        w, n, s = self.w, self.n, self.s
+        s.switch(True)
+        self.settle_board()
+        j = n.jobs[0]
+        m = s.manager
+        picker = next(x for x in w.findChildren(QComboBox, "instanceRuntime") if x.isVisible())
+        self.assertEqual(picker.currentData(), "tmux")
+        with patch.object(w, "ask", return_value=False):
+            picker.activated.emit(picker.findData("direct"))
+        self.assertIsNone(j.restart)
+        self.assertEqual(j.state, "运行中")
+        n.conn = Mock()
+        n.conn.stop.is_set.return_value = False
+        try:
+            with patch.object(w, "ask",return_value=True), patch.object(w, "start_job") as start:
+                m.change_runtime(n, j, "direct")
+                self.assertEqual(j.state, "停止中")
+                self.assertEqual(j.board.runtime, "tmux")
+                self.assertTrue(j.worker.terminate)
+                j.worker.stop.set.assert_called_once()
+                w.task_event(n,j,"error","未能确认远端停止。")
+                w.task_event(n,j,"done",None)
+                self.assertEqual(j.board.runtime, "tmux")
+                start.assert_not_called()
+                self.assertEqual(w.notice.entries[0].status,Event.OPERATION)
+                self.make_ready(j)
+                j.error = ""
+                m.change_runtime(n,j,"direct")
+                w.task_event(n,j,"done",None)
+                start.assert_called_once_with(n,j)
+                self.assertIs(n.server.boards[0],j.board)
+                self.assertEqual(j.board.runtime,"direct")
+                j.worker=None
+                j.state="已停止"
+                m.change_runtime(n,j,"tmux")
+                self.assertEqual(j.board.runtime,"tmux")
+                start.assert_called_once()
+                self.make_ready(j)
+                j.worker.cfg = Mock(mode="forward")
+                self.assertFalse(m.switchable(n,j))
+        finally:
+            n.conn=None
+
     def test_tabs_ready_and_server_scope(self):
         from PySide6.QtWidgets import QPushButton
 

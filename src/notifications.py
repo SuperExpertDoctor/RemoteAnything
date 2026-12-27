@@ -43,6 +43,7 @@ class GitStatus(Enum):
 
 
 class Event(Enum):
+    OPERATION = "操作失败"
     GPU = "GPU 空闲"
     EXIT = "进程已退出"
     TRANSFER = "传输完成"
@@ -64,7 +65,15 @@ class Event(Enum):
     def category(self):
         return (
             self.name
-            if self in (self.GPU, self.EXIT, self.TRANSFER, self.DISK, self.VRAM)
+            if self
+            in (
+                self.GPU,
+                self.EXIT,
+                self.TRANSFER,
+                self.DISK,
+                self.VRAM,
+                self.OPERATION,
+            )
             else "training"
         )
 
@@ -470,6 +479,21 @@ def notify(w, node, status, source, detail):
             item.text(),
             QSystemTrayIcon.Information if status.success else QSystemTrayIcon.Warning,
         )
+
+
+def operation_failed(w, node, source, reason):
+    """The notification summary excludes shell output, command lines and arguments."""
+    if w.closing:
+        return
+    import re
+
+    brief = str(reason or tr("请求失败")).splitlines()[0][:160]
+    if re.search(
+        r"(?i)password|token|://|authorization|private key|passphrase|secret|[?&]key=",
+        brief,
+    ):
+        brief = tr("请在操作页面查看详情")
+    notify(w, node, Event.OPERATION, source, brief)
 
 
 def git_alert(w, node, status, repository, detail):

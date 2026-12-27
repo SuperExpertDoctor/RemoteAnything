@@ -43,8 +43,7 @@ PAGES = {
     0: ("资源监视", "gpu"),
     1: ("TensorBoard", "chart"),
     10: ("科研工具", "research"),
-    2: ("进程监视", "tasks"),
-    7: ("任务管理", "controls"),
+    2: ("进程管理", "tasks"),
     3: ("终端", "terminal"),
     4: ("文件传输助手", "files"),
     9: ("Git Graph", "git"),
@@ -162,6 +161,7 @@ def theme(mode, prefs=None):
         (QPalette.Text, visual.tone(INK)),
         (QPalette.WindowText, visual.tone(INK)),
         (QPalette.ButtonText, visual.tone(INK)),
+        (QPalette.Button, "#26354D" if visual.DARK else "#EFF3FA"),
         (QPalette.Highlight, BLUE),
     ]:
         palette.setColor(role, QColor(col))
@@ -414,9 +414,11 @@ def refresh_pair(w, target):
         val.setText(
             "—"
             if latest is None
-            else f"{latest:.1f}%"
-            if idx == 1
-            else f"{latest:.2f} / {target.total:.1f} GiB"
+            else (
+                f"{latest:.1f}%"
+                if idx == 1
+                else f"{latest:.2f} / {target.total:.1f} GiB"
+            )
         )
         plot.series(
             data,
@@ -488,9 +490,7 @@ class ProcessTable(QTreeWidget):
             "QTreeWidget::item:selected {background:rgba(72,113,241,0.13);color:"
             + visual.tone(BLUE)
             + ";}"
-            "QHeaderView::section{border:0;background:rgba(128,152,199,0.10);color:"
-            + visual.tone(GRAY)
-            + ";padding:8px;font-weight:500;}"
+            "QHeaderView::section{border:0;padding:8px;font-weight:500;}"
         )
         self.headerItem().setTextAlignment(2, Qt.AlignCenter)
         for col in (3, 4):
@@ -538,9 +538,11 @@ class ProcessTable(QTreeWidget):
             self.empty.setText(
                 tr("没有匹配的进程")
                 if self.items
-                else tr("暂无 GPU 进程。")
-                if self.node.cpu.samples
-                else tr("正在采集进程…")
+                else (
+                    tr("暂无 GPU 进程。")
+                    if self.node.cpu.samples
+                    else tr("正在采集进程…")
+                )
             )
 
     def refresh(self, processes, stamp):

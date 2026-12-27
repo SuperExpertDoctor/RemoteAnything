@@ -17,6 +17,7 @@ from session import background
 
 from . import cache
 from .model import Detector, append_points
+from .rich_data import merge as merge_rich, flatten
 
 if TYPE_CHECKING:
     from .reader import Reader
@@ -32,6 +33,7 @@ class Snapshot:
     tail_state: tuple | None = None
     output: tuple | None = None
     changed: bool = False
+    rich: dict | None = None
 
 
 class Source:
@@ -45,6 +47,9 @@ class Source:
         self.saving = None
         self.busy = self.loaded = self.blocked = self.bootstrapped = False
         self.next = self.timestamp = self.files = self.last_save = 0
+        self.rich = {}
+        self.kind = "all"
+        self.preview_mode = {}
         self.points = {}
         self.detectors = {}
         self.status = ""
@@ -80,10 +85,12 @@ class Source:
     def _index(self):
         # Poll results replace the dictionary atomically. Avoid re-sorting
         # every metric for each tile or series during the same revision.
-        if self._index_size != len(self._points):
-            self._tags = sorted({tag for run, tag in self._points})
-            self._runs = sorted({run for run, tag in self._points})
-            self._index_size = len(self._points)
+        size = (len(self._points), len(self.rich))
+        if self._index_size != size:
+            keys = set(self._points) | set(self.rich)
+            self._tags = sorted({tag for run, tag in keys})
+            self._runs = sorted({run for run, tag in keys})
+            self._index_size = size
 
     @property
     def tags(self):
@@ -136,12 +143,19 @@ class Source:
                 data, state, ts = cache.load(self.path)
                 if not recursive:
                     data = {key: v for key, v in data.items() if key[0] == "."}
-                reader.state = state
+                extras = state.pop("summaries", [])
+                rich = merge_rich({}, extras) if isinstance(extras, list) else {}
+                if not recursive:
+                    rich = {k: v for k, v in rich.items() if k[0] == "."}
+                # Pre-plugin TFRecord cursors need one pass to discover historical media.
+                reader.state = (
+                    {} if state.get("files") and "plugins" not in state else state
+                )
                 reader.files = sum(
                     recursive or "/" not in key for key in state.get("files", {})
                 )
                 reader.backend = "cache"
-                result = Snapshot(reader, data, ts)
+                result = Snapshot(reader, data, ts, rich=rich)
                 return
             # Reader only replaces state after a successful query. A private
             # instance isolates all metadata if the connection changes mid-poll.
@@ -153,7 +167,11 @@ class Source:
             points = append_points(
                 self.points, delta, reader.resets, reader.purges, budget=50000
             )
-            result = Snapshot(reader, points, time.time(), delta)
+            rich = merge_rich(
+                self.rich, getattr(reader, "rich", []), reader.resets, reader.purges
+            )
+            reader.rich = []
+            result = Snapshot(reader, points, time.time(), delta, rich=rich)
             result.changed = bool(
                 delta or reader.purges or reader.resets or previous != reader.state
             )
@@ -163,7 +181,9 @@ class Source:
                 result.extra, result.tail_state = self.tail(
                     transport, result.output, self.tail_state
                 )
-        except Exception as exc:  # noqa: BLE001 - propagate worker failures through the GUI queue
+        except (
+            Exception
+        ) as exc:  # noqa: BLE001 - propagate worker failures through the GUI queue
             err = str(exc)[:240] or type(exc).__name__
             blocked = isinstance(exc, RemoteUnavailable)
         finally:
@@ -373,6 +393,8 @@ class Service:
     def _accept(self, src, result):
         reader = src.reader = result.reader
         src.loaded = True
+        if result.rich is not None:
+            src.rich = result.rich
         src.points = result.points
         src.timestamp = result.timestamp
         src.files = reader.files
@@ -408,7 +430,11 @@ class Service:
                 cache.save,
                 src.path,
                 src.points,
-                reader.state,
+                (
+                    dict(reader.state, summaries=flatten(src.rich))
+                    if src.rich
+                    else reader.state
+                ),
                 src.timestamp,
                 budget,
                 src.saving,
@@ -442,7 +468,14 @@ class Service:
                 delay = max(60, delay)
             if not visible or not self.w.isVisible() or self.w.isMinimized():
                 delay = max(30, delay)
-            if src.backlog and not err and not slow:
+            if (
+                src.backlog
+                and not err
+                and not slow
+                and visible
+                and self.w.isVisible()
+                and not self.w.isMinimized()
+            ):
                 delay = 1
             src.next = 0 if restored else time.monotonic() + delay
             if visible:

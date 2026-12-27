@@ -104,6 +104,7 @@ class Reader:
         self.resets = set()
         self.purges = {}
         self.backend = ""
+        self.rich = []
         self._closed = threading.Event()
         self._channel = None
 
@@ -117,9 +118,13 @@ class Reader:
         if self._closed.is_set():
             raise InterruptedError("事件读取已停止。")
 
-    def _query(self, transport, mode):
+    def _query(self, transport, mode, media=None):
         self._check()
-        request = {"path": self.path, "recursive": self.recursive, "state": self.state}
+        request = {"path": self.path, "recursive": self.recursive}
+        if media is not None:
+            request["media"] = media
+        else:
+            request.update(rich=True, state=self.state)
         channel = transport.open_session(timeout=8)
         # Paramiko's socket timeout does not cover the server's acknowledgement
         # of an exec/subsystem request. Close only our channel on a stalled query.
@@ -156,6 +161,19 @@ class Reader:
             self._channel = None
             channel.close()
 
+    def media(self, transport, locator):
+        import base64
+
+        if not 0 < locator["bytes"] <= events.MEDIA_LIMIT:
+            raise ValueError("媒体超过预览大小限制")
+        reply = self._query(transport, self.mode, locator)
+        if "error" in reply:
+            raise ValueError(ERRORS.get(reply["error"], ERRORS["read"]))
+        value = base64.b64decode(reply["data"], validate=True)
+        if len(value) != locator["bytes"] or len(value) > events.MEDIA_LIMIT:
+            raise ValueError(ERRORS["read"])
+        return value
+
     def read(self, transport):
         mode = self.mode
         if mode not in ("auto", "remote", "sftp"):
@@ -177,6 +195,7 @@ class Reader:
             }
             for run, tags in reply["points"].items()
         }
+        self.rich = reply.get("rich", [])
         self.files = reply["files"]
         self.runs = reply["runs"]
         self.stats = reply["stats"]

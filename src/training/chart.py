@@ -109,6 +109,14 @@ class Chart(QWidget):
             self.low, self.highY = self.style["min"], self.style["max"]
 
     def real(self, values):
+        if (
+            not self.elapsed
+            and getattr(self.studio, "steps", None)
+            and self.src.cursor is not None
+        ):
+            from .rich_data import at
+
+            return at(values, self.src.cursor) or (self.src.cursor, 0, float("nan"))
         return (
             values[-1]
             if self.src.cursor is None
@@ -117,6 +125,8 @@ class Chart(QWidget):
 
     def readout(self, name, values):
         step, t, v = self.real(values)
+        if not math.isfinite(v):
+            return name + "  —"
         text = f"{v * self.mult:.{self.digits}g}" + self.unit
         actual = t - values[0][1] if self.elapsed else step
         if self.src.cursor is not None and abs(actual - self.src.cursor) > 0.00001:
@@ -141,6 +151,7 @@ class Chart(QWidget):
             if dark and ink.lightness() < 175:
                 ink.setHsl(ink.hslHue(), ink.hslSaturation(), 175)
             return ink
+
         font = QFont(self.font())
         size = self.options.get("fontsize", 15) if paper else 12
         if paper and self.options.get("font"):
@@ -240,9 +251,7 @@ class Chart(QWidget):
             val = (
                 when(t)
                 if self.elapsed
-                else f"{t:,.0f}"
-                if self.right - self.left >= count
-                else num(t)
+                else f"{t:,.0f}" if self.right - self.left >= count else num(t)
             )
             x = left + area.width() * i / count
             text(
@@ -251,11 +260,11 @@ class Chart(QWidget):
                 84,
                 val,
                 info,
-                Qt.AlignLeft
-                if not i
-                else Qt.AlignRight
-                if i == count
-                else Qt.AlignHCenter,
+                (
+                    Qt.AlignLeft
+                    if not i
+                    else Qt.AlignRight if i == count else Qt.AlignHCenter
+                ),
             )
         if paper:
             text(

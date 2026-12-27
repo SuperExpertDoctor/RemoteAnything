@@ -47,7 +47,6 @@ QListWidget#settingsList {background:white;border:1px solid #DFE5EF;border-radiu
 QListWidget#settingsList::item {padding:9px 8px;border-radius:7px;}
 QListWidget#settingsList::item:selected {background:#E9EFFF;color:#304EC4;font-weight:600;}
 QMessageBox QPushButton {min-width:70px;}
-QMessageBox QLabel {min-height:24px;}
 QFrame#settingGroup {background:#F6F8FC;border:1px solid #DFE5EF;border-radius:11px;}
 QFrame#logpaper {background:#FFFFFF;border:1px solid #DFE5EF;border-radius:11px;}
 QPlainTextEdit#journal {border:0;padding:8px 12px;background:transparent;font-family:"Cascadia Mono",Consolas,"Microsoft YaHei UI",monospace;font-size:13px;}
@@ -86,7 +85,7 @@ QListView#remoteFolders {background:#FFFFFF;border:1px solid #CCD6E4;outline:0;p
 QListView#remoteFolders::item {min-height:30px;padding:0 6px;border-radius:5px;}
 QListView#remoteFolders::item:hover {background:#EDF2FF;}
 QListView#remoteFolders::item:selected {background:#DFE8FF;color:#173999;}
-QPlainTextEdit {background:white;border:1px solid #DDE4F1;border-radius:8px;padding:8px;}
+QPlainTextEdit,QTextEdit#detailFields {background:white;border:1px solid #DDE4F1;border-radius:8px;padding:8px;}
 QScrollArea {background:transparent;border:0;}
 QScrollBar:vertical {width:9px;background:transparent;margin:0;}
 QScrollBar::handle:vertical {background:#CDD6E5;border-radius:4px;min-height:36px;}
@@ -153,6 +152,8 @@ PATHS = {
     "dot": "M12 8a4 4 0 1 1-.01 0",
     "more": "M5 12h.1M12 12h.1M19 12h.1",
     "copy": "M8 8h12v13H8zM4 16V3h12",
+    "mini": "M3 4h18v16H3zM11 11h7v6h-7z",
+    "help": "M12 2a10 10 0 1 1-.01 0 M9 9a3 3 0 1 1 5 2.2c-1.2 1-2 1.3-2 2.8 M12 17h.01",
     "clock": "M12 7v5l3 2 M12 3a9 9 0 1 1-.01 0",
 }
 
@@ -209,9 +210,7 @@ def button(box, text, callback, kind="", glyph=None, tip="", color=None):
         ink = color or (
             "white"
             if kind == "primary"
-            else BLUE
-            if kind in ("link", "selected")
-            else GRAY
+            else BLUE if kind in ("link", "selected") else GRAY
         )
         b.setIcon(icon(glyph, ink))
         b.setIconSize(QSize(19, 19) if kind in ("nav", "selected") else QSize(16, 16))

@@ -78,6 +78,9 @@ class Studio(Service):
         super().__init__(w)
         self.manager = Instances(self)
         self.website = None
+        self.media = self.steps = self.inspector = None
+        self.kinds = set()
+        self.type_index = {}
         self.sources = []
         self.charts = []
         self.watch = None
@@ -100,6 +103,8 @@ class Studio(Service):
         self.page_source = None
 
     def release(self, node):
+        if self.media:
+            self.media.clear()
         if self.website and self.website.job in node.jobs:
             self.website.dispose()
             self.website = None
@@ -121,6 +126,11 @@ class Studio(Service):
             self.website = None
 
     def reset_page(self):
+        if self.media:
+            self.media.suspend()
+        self.steps = None
+        self.type_index = {}
+        self.kinds = set()
         if self.website:
             self.website.hide()
             self.website.setParent(self.w)
@@ -154,6 +164,16 @@ class Studio(Service):
 
     def tick(self):
         super().tick()
+        if self.media and self.viewing and self.type_index:
+            hidden = self.w.isMinimized() or not self.w.isVisible()
+            if hidden and not self.media.suspended:
+                self.media.suspend()
+                for c in self.charts:
+                    if isValid(c) and hasattr(c, "pause"):
+                        c.pause()
+            elif not hidden and self.media.suspended:
+                self.media.resume()
+                self.refresh_charts()
         if self.filters and isValid(self.filters) and self.filters.isVisible():
             height = self.w.scroll.viewport().height()
             if getattr(self.filters, "last_height", 0) != height:
@@ -175,6 +195,11 @@ class Studio(Service):
             self.w.dirty = True
 
     def caption(self, src, tag):
+        if self.kind_of(tag) != "scalar":
+            from .rich_data import tag_text, KINDS
+
+            leaf = tag_text(tag).split("/")[-1]
+            return leaf + " · " + tr(KINDS[self.kind_of(tag)])
         return src.config.get("styles", {}).get(tag, {}).get("name") or tr(
             TAGS.get(tag.lower(), tag)
         )
@@ -197,12 +222,34 @@ class Studio(Service):
             next((i for i, (_, j) in enumerate(self.manager.jobs) if j is src.job), 0)
         )
 
+    def kind_of(self, tag):
+        return self.type_index.get(tag, "scalar")
+
     def all_tags(self, src):
-        return (
+        tags = (
             sorted({t for x in self.sources for t in x.tags})
             if len(self.sources) > 1
             else src.tags
         )
+        if not self.type_index or src.kind == "all":
+            return tags
+        kind = "histogram" if src.kind == "distribution" else src.kind
+        return [t for t in tags if self.kind_of(t) == kind]
+
+    def switch_detail(self, tag):
+        from .inspect_view import inspect
+
+        inspect(self, self.current, tag)
+
+    def display_options(self):
+        from PySide6.QtWidgets import QDialog
+
+        d = QDialog(self.w)
+        d.setWindowTitle(tr("曲线设置"))
+        controls = layout(d, False, 12, 6)
+        self.curve_controls(controls, self.current)
+        d.exec()
+        d.deleteLater()
 
     def series(self, src, tag):
         sources = self.sources or [src]
@@ -245,7 +292,10 @@ class Studio(Service):
         if key == "tags" and not paging:
             s.metric_pages = None
             self.update_pager(s)
-        s.config[key] = value
+        if key == "tags" and s.kind != "all":
+            s.config.setdefault("by_kind", {})[s.kind] = value
+        else:
+            s.config[key] = value
         if key == "elapsed":
             s.cursor = s.zoom = None
         self.store(s)
@@ -253,6 +303,10 @@ class Studio(Service):
             self.filters.sync(self, s)
         if key == "tags":
             if s.focus and s.focus not in value:
+                if self.kind_of(value[0]) != "scalar":
+                    s.focus = None
+                    self.w.render(False)
+                    return
                 s.focus = value[0]
                 previous = self.charts[0].parentWidget()
                 body = previous.parentWidget().layout()
@@ -348,6 +402,36 @@ class Studio(Service):
         prior = self.selected.get(w.filter)
         s = next((x for x in self.sources if x.job is prior), self.sources[0])
         self.current = s
+        self.type_index = {
+            t: v[-1][2]["kind"]
+            for source in self.sources
+            for (_, t), v in source.rich.items()
+            if v
+        }
+        self.kinds = set(self.type_index.values())
+        if any(source.points for source in self.sources):
+            self.kinds.add("scalar")
+        if self.type_index:
+            if self.media is None:
+                from .media import MediaPool
+
+                self.media = MediaPool(w)
+            # A refresh can rebuild this pane while the main window is in the
+            # tray or minimized beneath the desktop mini-window.
+            if w.isVisible() and not w.isMinimized():
+                self.media.resume()
+            else:
+                self.media.suspend()
+            if s.kind not in self.kinds and not (
+                s.kind == "distribution" and "histogram" in self.kinds
+            ):
+                s.kind = "all"
+            if s.config.get("elapsed") and s.kind != "scalar":
+                s.cursor = s.zoom = None
+            if s.kind != "scalar":
+                s.config["elapsed"] = False
+        else:
+            s.kind = "all"
         self.comparing.discard(s)
         n, j = s.node, s.job
         self.selected[w.filter] = j
@@ -428,7 +512,7 @@ class Studio(Service):
             empty.addStretch()
             w.hint.setText(tr("内置看板通过 SSH 读取标量，切换标签不影响远端服务。"))
             return True
-        if s.focus not in self.visible_tags(s):
+        if s.focus not in self.visible_tags(s) or self.kind_of(s.focus) != "scalar":
             s.focus = None
 
         def on_metric(action):
@@ -450,8 +534,15 @@ class Studio(Service):
             QPushButton:hover {background:rgba(80,115,235,0.18);}
         """)
         self.update_filter_button()
-        self.curve_controls(head, s)
+        if self.type_index:
+            from .rich_chart import types
+
+            types(self, s, head)
+        else:
+            self.curve_controls(head, s)
         head.addStretch()
+        if self.type_index and "scalar" in self.kinds:
+            button(head, "", self.display_options, "icon", "controls", tr("曲线设置"))
         button(
             head,
             "" if self.compact else tr("指标提醒"),
@@ -475,7 +566,7 @@ class Studio(Service):
         self.filters = Filters(self, s)
         row.addWidget(self.filters)
         self.filters.setHidden(self.filters_hidden)
-        body = frame(row, vertical=True, gap=12, stretch=1)
+        body = frame(row, vertical=True, gap=6 if w.window_dense else 12, stretch=1)
         if s.focus:
             host, chart = self.card(s, s.focus)
             self.charts = [chart]
@@ -496,7 +587,7 @@ class Studio(Service):
             pane.setFrameShape(QFrame.NoFrame)
             pane.setWidgetResizable(True)
             pane.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-            pane.setMinimumHeight(236)
+            pane.setMinimumHeight(155 if w.window_dense else 236)
             tiles = QFrame()
             self.grid = QGridLayout(tiles)
             self.grid.setSpacing(12)
@@ -530,9 +621,7 @@ class Studio(Service):
             self.table.setAlternatingRowColors(True)
             self.table.setFocusPolicy(Qt.NoFocus)
             self.table.setStyleSheet(
-                "QTableWidget {border:none;background:transparent;alternate-background-color:rgba(125,148,196,0.055);selection-background-color:rgba(65,104,210,0.1);} QTableWidget::item{border:0;padding:0 6px;} QHeaderView::section{background:rgba(125,148,196,0.11);border:none;padding:5px 6px;color:"
-                + tone(GRAY)
-                + ";font-weight:500;}"
+                "QTableWidget {border:none;background:transparent;alternate-background-color:rgba(125,148,196,0.055);selection-background-color:rgba(65,104,210,0.1);} QTableWidget::item{border:0;padding:0 6px;} QHeaderView::section{border:none;padding:5px 6px;font-weight:500;}"
             )
             self.table.verticalHeader().setDefaultSectionSize(35)
             self.table.verticalHeader().hide()
@@ -546,6 +635,12 @@ class Studio(Service):
                 "浅线为原始值 · 拖动联动读数，@ 标出最近采样位置 · Shift 框选 · 双击还原 · 右键导出"
             )
         )
+        if self.type_index and s.kind != "scalar":
+            from .rich_chart import StepBar
+
+            self.steps = StepBar(self, s)
+            body.addWidget(self.steps)
+            w.hint.setText(tr("按 Step 联动，显示该步或之前最近一次记录。"))
         self.link()
         return True
 
@@ -605,6 +700,10 @@ class Studio(Service):
             self.charts.append(chart)
 
     def card(self, s, tag):
+        if self.kind_of(tag) != "scalar":
+            from .rich_chart import card
+
+            return card(self, s, tag)
         host = QFrame()
         host.setObjectName("card")
         box = layout(host, True, (14, 10, 12, 10), 4)
@@ -639,6 +738,8 @@ class Studio(Service):
         return host, chart
 
     def size_chart(self, chart):
+        if not isinstance(chart, Chart):
+            return
         chart.setMinimumHeight(
             (196 if chart.src.focus else 158) + max(0, (len(chart.lines) - 2) // 2) * 25
         )
@@ -665,9 +766,29 @@ class Studio(Service):
         return min(fit, opt.get("columns", default) or fit)
 
     def visible_tags(self, s):
-        selected = s.config.get("tags", [])
+        selected = (
+            s.config.get("tags", [])
+            if s.kind == "all"
+            else s.config.get("by_kind", {}).get(s.kind, [])
+        )
         available = self.all_tags(s)
-        return ([t for t in selected if t in available] or available[:4])[:PAGE_SIZE]
+        chosen = [t for t in selected if t in available]
+        if not chosen and self.type_index and s.kind == "all":
+            for k in (
+                "scalar",
+                "video",
+                "histogram",
+                "image",
+                "hparams",
+                "text",
+                "audio",
+            ):
+                found = next((t for t in available if self.kind_of(t) == k), None)
+                if found:
+                    chosen.append(found)
+                if len(chosen) == 4:
+                    break
+        return (chosen or available[:4])[:PAGE_SIZE]
 
     def curve_controls(self, bar, s):
         opt = s.config
@@ -676,6 +797,7 @@ class Studio(Service):
         axes = choice(
             [("Step", False), (tr("相对时间"), True)], opt.get("elapsed", False)
         )
+        axes.setEnabled(not self.type_index or s.kind == "scalar")
         axes.setAccessibleName(tr("横轴"))
         axes.activated.connect(lambda _: self.set_opt("elapsed", axes.currentData()))
         if self.narrow:
@@ -713,14 +835,14 @@ class Studio(Service):
             QSlider::handle:horizontal:disabled {border-color: #AAB5CB;}
         """)
         bar.addWidget(slider, 2)
-        self.amount = label(bar, f"{slider.value() / 100:.2f}", 13, BLUE, 600)
+        amount = self.amount = label(bar, f"{slider.value() / 100:.2f}", 13, BLUE, 600)
         self.amount.setMinimumWidth(34)
         slider.valueChanged.connect(self.smooth)
 
         def smoothing():
             enabled = method.currentData() in ("ema", "ma")
             slider.setEnabled(enabled)
-            self.amount.setText(f"{slider.value() / 100:.2f}" if enabled else "—")
+            amount.setText(f"{slider.value() / 100:.2f}" if enabled else "—")
 
         def change_method():
             smoothing()
@@ -736,12 +858,13 @@ class Studio(Service):
 
     def smooth(self, value):
         self.current.config["smooth"] = value / 100
-        self.amount.setText(f"{value / 100:.2f}")
+        if self.amount and isValid(self.amount):
+            self.amount.setText(f"{value / 100:.2f}")
         self.store(self.current)
         self.refresh_charts()
 
     def toggle_run(self, it):
-        if not self.current or not self.current.points:
+        if not self.current or not self.current.runs:
             return
         runs = self.chosen(self.current)
         run = it.data(0, Qt.UserRole)
@@ -774,7 +897,10 @@ class Studio(Service):
         source.grid_offset = 0
         source.cursor = None
         if source.focus and path is not None:
-            source.config["tags"] = selected
+            if source.kind == "all":
+                source.config["tags"] = selected
+            else:
+                source.config.setdefault("by_kind", {})[source.kind] = selected
             source.focus = None
             self.store(source)
             self.w.render(False)
@@ -847,6 +973,8 @@ class Studio(Service):
             self.rescan()
 
     def focus(self, t):
+        if self.kind_of(t) != "scalar":
+            return self.switch_detail(t)
         self.current.focus = t if t != self.current.focus else None
         self.w.render(False)
 
@@ -860,12 +988,15 @@ class Studio(Service):
         if self.current is None:
             return
         x = self.current.cursor
+        if self.media:
+            self.media.seek(self.current.key, x)
         if self.watch and isValid(self.watch):
             latest = max(
                 (
                     points[-1][0]
                     for src in self.sources
-                    for points in src.points.values()
+                    for collection in (src.points, src.rich)
+                    for points in collection.values()
                     if points
                 ),
                 default=0,
@@ -873,13 +1004,18 @@ class Studio(Service):
             self.watch.setText(
                 (("Step" if self.compact else tr("最新 Step")) + f"  {latest:,}")
                 if x is None
-                else when(x)
-                if self.current.config.get("elapsed")
-                else f"Step {x:,}"
+                else when(x) if self.current.config.get("elapsed") else f"Step {x:,}"
             )
+        if self.steps and isValid(self.steps):
+            self.steps.sync()
         for chart in self.charts:
             if isValid(chart):
-                chart.update()
+                if hasattr(chart, "sync_step"):
+                    chart.sync_step()
+                else:
+                    chart.update()
+        if self.inspector and isValid(self.inspector):
+            self.inspector.linked()
 
     def zoom(self, r):
         self.current.zoom = r
@@ -906,9 +1042,7 @@ class Studio(Service):
             (
                 tr("远端解析")
                 if s.backend == "remote"
-                else "SFTP"
-                if s.backend == "sftp"
-                else tr("离线缓存")
+                else "SFTP" if s.backend == "sftp" else tr("离线缓存")
             )
             + f"  ·  {s.files} "
             + tr("个文件")
@@ -927,6 +1061,8 @@ class Studio(Service):
             if isValid(chart):
                 chart.sync()
                 self.size_chart(chart)
+        if self.steps and isValid(self.steps):
+            self.steps.bounds()
         self.link()
         if self.table and isValid(self.table):
             self.compare()
@@ -969,9 +1105,7 @@ class Studio(Service):
                 item = QTableWidgetItem(
                     "—"
                     if val is None
-                    else f"{val:,}"
-                    if k in ("step", "hit")
-                    else num(val)
+                    else f"{val:,}" if k in ("step", "hit") else num(val)
                 )
                 item.setTextAlignment(Qt.AlignCenter)
                 if k == "best":

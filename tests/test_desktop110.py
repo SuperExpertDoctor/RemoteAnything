@@ -239,7 +239,7 @@ class PanelTests(unittest.TestCase):
         self.app.processEvents()
         self.tmp.cleanup()
 
-    def test_process_monitor_is_independent_of_tasks(self):
+    def test_process_management_preserves_monitor_and_ports_on_switch(self):
         w, n = self.w, self.n
         w.activate(n, 2)
         self.assertIn(n, w.watch_fields)
@@ -276,10 +276,13 @@ class PanelTests(unittest.TestCase):
             )
             self.assertEqual(w.preferences.value("language"), "en")
             w.activate(n, 2)
-            self.assertIn(
-                "Process monitor",
-                [b.text().strip() for b in w.findChildren(QPushButton)],
-            )
+            nav = w.navigation[2]
+            self.assertEqual(nav.accessibleName(), "Process management")
+            if w.auto_fold or w.sidebar_compact:
+                self.assertEqual(nav.text(), "")
+                self.assertFalse(nav.icon().isNull())
+            else:
+                self.assertEqual(nav.text().strip(), nav.accessibleName())
         finally:
             change_language(w, "zh")
         self.assertEqual(w.menuBar().actions()[0].text(), "设置")

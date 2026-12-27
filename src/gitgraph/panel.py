@@ -1,4 +1,4 @@
-"""Per-server, read-only Git Graph workspace."""
+"""Per-server Git Graph workspace. Each repository opens read-only."""
 
 import posixpath
 from collections import OrderedDict
@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 
 from files import Pane, complete_folders
 from i18n import tr
+from notifications import operation_failed
 from preferences import split_layout
 from visual import BLUE, GRAY, INK, button, frame, icon, label, layout
 
@@ -193,9 +194,12 @@ class GitGraph(QFrame):
         self.detail = Details(
             window, self.request, self.reader.discard, self.toggle_details
         )
-        self.panels.addWidget(self.detail)
+        from .workbench import Workbench
+
+        self.dock = Workbench(self, pathbar)
+        self.panels.addWidget(self.dock)
         self.split = split_layout(
-            window, "gitHistory", self.panels, [460, 255], vertical=True
+            window, "gitHistory", self.panels, [390, 325], vertical=True
         )
         self.expanded = None
         self.delay = QTimer(self)
@@ -217,7 +221,7 @@ class GitGraph(QFrame):
         )
         desc.setAlignment(Qt.AlignCenter)
         note = label(
-            self.empty, tr("只读访问  ·  仅读取服务器已有的 Git 历史"), 12, GRAY
+            self.empty, tr("默认只读 · 关闭只读可管理仓库和使用终端"), 12, GRAY
         )
         note.setAlignment(Qt.AlignCenter)
         self.empty.addStretch()
@@ -243,6 +247,7 @@ class GitGraph(QFrame):
         )
 
     def toggle_details(self):
+        self.dock.maximize.setChecked(False)
         if self.expanded is None:
             self.expanded = self.split.sizes()
             self.detail.split.parentWidget().hide()
@@ -288,10 +293,15 @@ class GitGraph(QFrame):
             return
         changed = self.info and path != self.info["root"]
         self.refresh.setEnabled(bool(self.info and not changed))
+        if self.info:
+            self.dock.bind(None if changed else self.info["root"])
         self.controls.sync()
         self.notice("当前路径尚未打开，点击「打开仓库」查看。" if changed else "")
 
     def show_error(self, reason, path, parent=""):
+        message = tr(ERRORS.get(reason, ERRORS["read"]))
+        self.notice(tr("失败") + " · " + message)
+        operation_failed(self.owner, self.node, "Git Graph", message)
         title = {
             "directory": "路径不存在",
             "repository": "未找到 Git 仓库",
@@ -360,6 +370,8 @@ class GitGraph(QFrame):
         self.load(self.info["root"], self.branch, self.skip + direction * PAGE)
 
     def load(self, path, branch, skip, reset=False, refresh=False, lookup=None):
+        if self.dock.busy and self.dock.busy not in ("status", "diff", "staged-diff"):
+            return
         self.delay.stop()
         self.loading = True
         self.pathbar.setEnabled(False)
@@ -386,7 +398,9 @@ class GitGraph(QFrame):
                     self.edited(self.path.currentText())
                     self.show_error(result["error"], path, result.get("parent", ""))
                 else:
-                    self.notice(ERRORS.get(result["error"], ERRORS["read"]))
+                    message = tr(ERRORS.get(result["error"], ERRORS["read"]))
+                    self.notice(tr("失败") + " · " + message)
+                    operation_failed(self.owner, self.node, "Git Graph", message)
                 if self.info:
                     self.branches.setCurrentIndex(self.branches.findData(self.branch))
                     self.read_selected()
@@ -414,6 +428,7 @@ class GitGraph(QFrame):
                 self.branches.currentText().replace("<", "‹")
             )
             self.present(result["rows"])
+            self.dock.bind(self.info["root"], refresh=refresh)
             self.controls.sync()
             if refresh:
                 self.controls.refreshed()
@@ -552,11 +567,13 @@ class GitGraph(QFrame):
             self.branches.setItemText(0, tr("全部分支"))
         self.table.history.headerDataChanged.emit(Qt.Horizontal, 0, 4)
         self.detail.retranslate()
+        self.dock.retranslate()
 
     def reset_layout(self):
         if self.expanded is not None:
             self.toggle_details()
-        self.split.setSizes([460, 255])
+        self.dock.maximize.setChecked(False)
+        self.split.setSizes([390, 325])
         self.detail.split.setSizes([260, 690])
 
     def stop(self):
@@ -564,6 +581,7 @@ class GitGraph(QFrame):
         self.folders.stop()
         self.reader.stop()
         self.controls.stop()
+        self.dock.stop()
         self.cache.clear()
         if self.directory:
             self.directory.reject()

@@ -262,8 +262,9 @@ def show_detail(manager, n, j):
     if mode != "forward":
         caption = frame(box, gap=8)
         label(caption, tr("启动方式"), 13, INK, 600)
-        if not editable:
-            label(caption, tr("停止后可切换"), 12, GRAY)
+        switchable = manager.switchable(n, j)
+        if switchable and not editable:
+            label(caption, tr("切换时会先确认重启"), 12, GRAY)
         caption.addStretch()
         info = j.recovery or getattr(j.worker, "managed", None) or {}
         pid = info.get("pid") or getattr(j.worker, "pid", None)
@@ -272,7 +273,7 @@ def show_detail(manager, n, j):
         row = frame(box, gap=10, stretch=1)
         row.parentWidget().setMaximumHeight(60 if manager.s.compact else 114)
         for value in ("tmux", "direct"):
-            option = ModeButton(value, mode == value, editable, manager.s.compact)
+            option = ModeButton(value, mode == value, bool(switchable), manager.s.compact)
             option.clicked.connect(
                 lambda checked=False, value=value: manager.change_runtime(n, j, value)
             )

@@ -107,7 +107,7 @@ class Job:
     def __init__(self, board):
         self.board = board
         self.instructions = ""
-        self.restart = False
+        self.restart = None
         self.changing = None
         self.recovery = None
         self.since = 0
@@ -119,7 +119,8 @@ class Job:
 class Node:
     def __init__(self, server):
         self.server = server
-        self.task_page = 0
+        self.task_page = 2
+        self.launches = []
         self.port_values = ["", ""]
         self.history = ProcessHistory()
         self.archived = True
@@ -317,6 +318,9 @@ class Window(QMainWindow):
         self.hint = label(self.footer, "", 12, GRAY, stretch=1)
         self.timestamp = label(self.footer, "", 12, GRAY)
         self.workspace_split = split_layout(self, "workspace", row, [236, 980])
+        self.content_area = content
+        self.auto_fold = False
+        self.window_dense = False
         self.sidebar_compact = self.preferences.value("split/compact", False, type=bool)
         self.update_sidebar()
         self.gateway = Login(self)
@@ -326,14 +330,16 @@ class Window(QMainWindow):
         self.home(True)
 
     def toggle_sidebar(self):
-        self.sidebar_compact = not self.sidebar_compact
+        self.sidebar_compact = not (self.sidebar_compact or self.auto_fold)
+        self.auto_fold = False
+        self._user_expanded = self.width() < 1060 and not self.sidebar_compact
         self.preferences.setValue("split/compact", self.sidebar_compact)
         self.update_sidebar()
         if self.page == 1:
             self.render()
 
     def update_sidebar(self):
-        compact = self.sidebar_compact
+        compact = self.sidebar_compact or self.auto_fold
         side, split = self.sidebar, self.workspace_split
         margin = 8 if compact else 12
         side.layout().setContentsMargins(margin, 10, margin, 12)
@@ -356,7 +362,7 @@ class Window(QMainWindow):
         split.handle(1).setEnabled(not compact)
 
     def sidebar_labels(self):
-        compact = self.sidebar_compact
+        compact = self.sidebar_compact or self.auto_fold
         name = tr("展开侧边栏") if compact else tr("收起侧边栏")
         toggle = self.sidebar_toggle
         toggle.setAccessibleName(name)
@@ -493,7 +499,6 @@ class Window(QMainWindow):
         if self.page == 9:
             if not self.filter:
                 badge(self.top, tr(n.state), 1 if n.active else 0)
-            badge(self.top, tr("只读"), 2)
             self.top.addStretch()
         elif self.page == 10:
             if not self.filter:
@@ -537,6 +542,11 @@ class Window(QMainWindow):
                     from files import Transfer
 
                     tool = Transfer(n.conn.transport)
+                    from notifications import operation_failed
+
+                    tool.failed_notice = lambda value: operation_failed(
+                        self, n, tr("文件传输"), tr("传输失败")
+                    )
                     tool.finished_notice = lambda value: notify(
                         self, n, Event.TRANSFER, tr("文件传输"), value
                     )
@@ -633,6 +643,15 @@ class Window(QMainWindow):
         self.logbox.show()
 
     def view(self, page):
+        if page in (2, 7):
+            selected = 0 if page == 7 else 2
+            changed = any(n.task_page != selected for n in self.visible())
+            for n in self.visible():
+                n.task_page = selected
+            page = 2
+            if changed and self.page == 2 and self.screens.currentWidget() is self.root:
+                self.render()
+                return
         if page == 5:
             self.activate("records")
             return
@@ -656,6 +675,22 @@ class Window(QMainWindow):
         if taskbar_created(message):
             QTimer.singleShot(0, self, self.apply_overlay)
         return super().nativeEvent(kind, message)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if not hasattr(self, "content_area"):
+            return
+        small = self.width() < 1060
+        if not small:
+            self._user_expanded = False
+        fold = small and not getattr(self, "_user_expanded", False)
+        dense = self.height() < 740
+        if fold != self.auto_fold:
+            self.auto_fold = fold
+            self.update_sidebar()
+        if self.window_dense != dense:
+            self.window_dense = dense
+            self.dirty = True
 
     def changeEvent(self, event):
         from PySide6.QtCore import QEvent
@@ -745,16 +780,24 @@ class Window(QMainWindow):
         keep_tool = self.page in (3, 4, 8, 9, 10) and self.workspaces.isVisible()
         if not keep_tool:
             self.scroll.show()
-        self.footer.parentWidget().setVisible(self.page not in (3, 6, 8, 9, 10))
+        dense = self.window_dense
+        self.content_area.setContentsMargins(
+            *((12, 7, 9, 5) if dense else (25, 16, 16, 8))
+        )
+        self.top.setContentsMargins(*((13, 6, 13, 6) if dense else (26, 15, 24, 15)))
+        self.top.setSpacing(5 if self.width() < 1160 else 10)
+        self.footer.parentWidget().setVisible(
+            not dense and self.page not in (3, 6, 8, 9, 10)
+        )
         if self.page not in (3, 4, 8, 9, 10):
             self.workspaces.hide()
         scroll = self.scroll.verticalScrollBar()
         y = scroll.value() if keep else self.scrolls.get(self.page, 0)
         self.views = {}
-        self.stack.setSpacing(12 if self.page == 1 else 15)
+        self.stack.setSpacing(7 if dense else 12 if self.page == 1 else 15)
         self.stack.setAlignment(Qt.AlignTop)
         self.top.parentWidget().setFixedHeight(
-            66 if self.page in (1, 2, 3, 4, 9, 10) else 80
+            49 if dense else 66 if self.page in (1, 2, 3, 4, 9, 10) else 80
         )
         self.overview.parentWidget().setVisible(
             self.page not in (1, 9, 10) and (not self.filter or self.page in (3, 4))
@@ -786,8 +829,19 @@ class Window(QMainWindow):
                 b.style().unpolish(b)
                 b.style().polish(b)
         title = tr("存档中心") if self.page == 5 else tr(PAGES[self.page][0])
-        label(self.top, title, 23, INK, 700)
-        if self.filter and self.page in (0, 1, 2, 6, 7, 9, 10):
+        label(self.top, title, 20 if dense else 23, INK, 700)
+        from preferences import context_manual
+
+        button(
+            self.top, "", lambda: context_manual(self), "icon", "help", tr("本页帮助")
+        )
+        if self.filter and self.page in (0, 1) and self.filter.active:
+            from mini import show_mini
+
+            button(
+                self.top, "", lambda: show_mini(self), "icon", "mini", tr("悬浮小窗")
+            )
+        if self.filter and self.page in (0, 1, 2, 6, 9, 10):
             n = self.filter
             badge(self.top, tr(n.state), 1 if n.active else 3 if n.error else 0)
             if self.page in (0, 2, 6):
@@ -848,14 +902,21 @@ class Window(QMainWindow):
                 )
                 button(self.top, tr("添加日志目录"), self.add_task, "primary", "add")
             self.hint.setText(tr("启动成功后可打开 TensorBoard 或内置看板。"))
-        elif self.page == 7:
-            self.hint.setText(
-                tr("释放端口可能会结束对应进程。请先核对服务器、PID 和工作目录。")
-            )
         elif self.page == 2:
-            button(self.top, tr("立即采集"), self.refresh, "", "refresh").setEnabled(
-                any(n.active for n in nodes)
-            )
+            if any(n.task_page == 2 for n in nodes):
+                button(
+                    self.top, tr("立即采集"), self.refresh, "", "refresh"
+                ).setEnabled(any(n.active for n in nodes))
+            if self.filter:
+                from tasks.launch import start_dialog
+
+                button(
+                    self.top,
+                    tr("启动脚本"),
+                    lambda n=self.filter: start_dialog(self, n),
+                    "primary",
+                    "play",
+                ).setEnabled(self.filter.active)
         else:
             windows = QComboBox()
             for value, caption in [
@@ -895,14 +956,18 @@ class Window(QMainWindow):
                     "显存与 GPU 编号按顺序对应，内存为进程常驻内存 RSS。— 表示暂时无法读取。"
                 )
             )
+            if self.filter and self.filter.task_page != 2:
+                self.hint.setText(
+                    tr("释放端口可能会结束对应进程。请先核对服务器、PID 和工作目录。")
+                    if self.filter.task_page == 0
+                    else ""
+                )
             label(
                 self.overview,
                 tr("{0} 个 GPU 进程").format(sum((len(n.processes) for n in nodes))),
                 13,
                 GRAY,
             )
-        elif self.page == 7:
-            label(self.overview, tr("端口与进程管理"), 13, GRAY)
         elif self.page == 1:
             jobs = [j for n in nodes for j in n.jobs]
             label(
@@ -979,9 +1044,6 @@ class Window(QMainWindow):
         if self.page == 0:
             monitoring(self, n, card)
         if self.page == 2:
-            monitoring(self, n, card)
-            return
-        if self.page == 7:
             task_panel(self, n, card)
             return
         if self.page == 1:
@@ -1007,9 +1069,11 @@ class Window(QMainWindow):
             text = n.issue or (
                 tr("正在获取 GPU 数据…")
                 if n.active
-                else tr("等待 SSH 连接…")
-                if n.conn
-                else tr("连接后显示 CPU、系统内存、GPU 利用率和显存。")
+                else (
+                    tr("等待 SSH 连接…")
+                    if n.conn
+                    else tr("连接后显示 CPU、系统内存、GPU 利用率和显存。")
+                )
             )
             label(card, text, 13, RED if n.issue else GRAY, wrap=True)
 
@@ -1410,7 +1474,7 @@ class Window(QMainWindow):
         if j and j.worker:
             if j.state != "运行中" or j.changing:
                 return
-            if b.mode == j.board.mode and (
+            if b.mode == j.board.mode and b.runtime == j.board.runtime and (
                 b.mode == "forward"
                 or b.remote == j.board.remote
                 or (not b.remote and b.last_remote == j.worker.cfg.remote)
@@ -1420,9 +1484,9 @@ class Window(QMainWindow):
             elif self.ask(
                 tr("修改远端启动端口或切换服务模式需要停止此任务后重新启动，确定继续？")
             ):
-                n.server.boards[n.jobs.index(j)] = j.board = b
-                j.restart = True
-                self.save()
+                if not j.worker or j not in n.jobs or j.state != "运行中" or j.changing:
+                    return
+                j.restart = b
                 self.toggle_job(n, j)
             return
         new = Job(b)
@@ -1440,6 +1504,10 @@ class Window(QMainWindow):
             self.toggle_job(n, new)
 
     def ask(self, text):
+        if len(text) > 115 or text.count("\n") >= 2:
+            from adaptive import confirm_action
+
+            return confirm_action(self, tr("确认操作"), text)
         return (
             QMessageBox.question(
                 self,
@@ -1618,6 +1686,26 @@ class Window(QMainWindow):
             j.state = "失败"
             j.error = str(exc)
 
+            from notifications import operation_failed
+
+            operation_failed(self, n, "TensorBoard", tr("启动失败，请检查实例详情"))
+
+    def after_stop(self, n, j):
+        """Commit the requested launch mode only after the old worker stopped."""
+        pending, j.restart = j.restart, None
+        if j.error:
+            from notifications import operation_failed
+
+            reason = "停止失败，请检查实例详情" if pending or "停止" in j.error or "退出尚未确认" in j.error else "启动失败，请检查实例详情"
+            operation_failed(self, n, "TensorBoard", tr(reason))
+            return False
+        if pending and n.active and not self.closing and j in n.jobs:
+            n.server.boards[n.jobs.index(j)] = j.board = pending
+            self.store_profiles()
+            self.start_job(n, j)
+            return True
+        return False
+
     def toggle_job(self, n, j, render=True):
         if j in n.resume and not j.worker:
             n.resume.discard(j)
@@ -1702,7 +1790,7 @@ class Window(QMainWindow):
                 j.worker = None
                 j.recovery = None
                 j.changing = None
-                j.restart = False
+                j.restart = None
                 if not j.error:
                     j.state = "已停止"
             self.radar.sample(n)
@@ -1826,10 +1914,12 @@ class Window(QMainWindow):
                 return
             task.error = error
             task.state = "失败" if error else "已停止"
-            task.recovery = None
             if error:
                 self.log(name, error, n)
-            self.training.manager.discover(n, True)
+            else:
+                task.recovery = None
+            if not self.after_stop(n, task):
+                self.training.manager.discover(n, True)
         elif kind == "processes":
             t, (cpu, rows, error, extra) = v
             prev = set(n.host.tracked)
@@ -1928,7 +2018,8 @@ class Window(QMainWindow):
                 return
         if kind in ("gpu", "gpu_error", "proc_error", "processes"):
             if (
-                self.page not in (0, 2, 6, 7)
+                self.page not in (0, 2, 6)
+                or (self.page == 2 and n.task_page != 2)
                 or n not in self.visible()
                 or self.screens.currentWidget() is not self.root
             ):
@@ -1969,9 +2060,8 @@ class Window(QMainWindow):
             j.changing = None
             j.state = "失败" if j.error else "已停止"
             self.log(name, tr("任务已结束"), n)
-            if j.restart and n.active and not self.closing:
-                j.restart = False
-                self.start_job(n, j)
+            if self.after_stop(n, j):
+                pass
             elif (
                 j.error
                 and "缺少 TensorBoard" in j.error
@@ -2009,6 +2099,8 @@ class Window(QMainWindow):
             event.set()
         elif kind == "rebind_failed":
             j.changing = None
+            from notifications import operation_failed
+            operation_failed(self, n, "TensorBoard", tr("原端口映射已保留"))
             QMessageBox.warning(self, tr("原端口映射已保留"), v)
         elif kind == "error":
             j.error = v
@@ -2078,6 +2170,9 @@ class Window(QMainWindow):
                 elif action == "tray":
                     self.showMinimized()
                 return
+        if getattr(self, "mini", None):
+            self.mini.timer.stop()
+            self.mini.hide()
         self.exit_requested = False
         self.preferences.sync()
         if self.timer.isActive() and any(n.conn for n in self.nodes):

@@ -8,6 +8,7 @@ from PySide6.QtCore import Qt, QTimer, QSignalBlocker
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
+    QComboBox,
     QDialog,
     QFrame,
     QScrollArea,
@@ -542,23 +543,94 @@ class Instances:
         node = next(n for n, job in self.jobs if job is j)
         show_detail(self, node, j)
 
+    def switchable(self, n, j):
+        return (
+            j in n.jobs
+            and j.board.mode == "launch"
+            and runtime_for(j) != "forward"
+            and not j.changing
+            and not j.restart
+            and (
+                (self.can_start(n, j) and (not j.recovery or n.active))
+                or (n.active and j.worker and j.state == "运行中")
+            )
+        )
+
     def change_runtime(self, n, j, mode):
+        from dataclasses import replace
+
         if (
-            j not in n.jobs
-            or j.board.mode != "launch"
-            or j.board.runtime == mode
-            or mode not in ("direct", "tmux")
-            or j.recovery
-            or not self.can_start(n, j)
+            mode not in ("direct", "tmux")
+            or runtime_for(j) == mode
+            or not self.switchable(n, j)
         ):
             return
-        j.board.runtime = mode
-        j.error = ""
-        j.state = "已停止"
+        if j.recovery or j.worker:
+            # A modal dialog pumps events. Recheck identity even if the user
+            # answered yes: a reconnect or tmux recovery can replace the worker.
+            def identity():
+                return (
+                    n.generation,
+                    j.worker,
+                    j.recovery,
+                    getattr(j.worker, "managed", None),
+                    getattr(j.worker, "pid", None),
+                    j.state,
+                )
+
+            before = identity()
+            if (
+                not self.w.ask(
+                    tr("切换启动方式并重启 TensorBoard？")
+                    + "\n"
+                    + n.server.display
+                    + "\n"
+                    + j.board.logdir
+                    + "\n\n"
+                    + mode_name(runtime_for(j))
+                    + "  →  "
+                    + mode_name(mode)
+                    + "\n"
+                    + tr("当前服务和本地访问将短暂中断。训练和日志文件不受影响。")
+                )
+                or not self.switchable(n, j)
+                or identity() != before
+            ):
+                if not self.w.closing:
+                    self.w.render()
+                return
+            j.restart = replace(j.board, runtime=mode)
+            self.stop(n, j)
+        else:
+            j.board.runtime = mode
+            j.error = ""
+            j.state = "已停止"
+            self.w.store_profiles()
         self.s.selected[self.w.filter] = j
         self.status = ""
-        self.w.store_profiles()
         self.w.render()
+
+    def runtime_picker(self, box, n, j):
+        mode = runtime_for(j)
+        if mode == "forward":
+            return label(box, mode_name(mode), 13, INK, 500)
+        control = QComboBox()
+        control.setObjectName("instanceRuntime")
+        control.setAccessibleName(tr("启动方式") + " · " + j.board.name)
+        control.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        for value in ("tmux", "direct"):
+            control.addItem(mode_name(value), value)
+        control.setCurrentIndex(control.findData(mode))
+        control.setEnabled(bool(self.switchable(n, j)))
+
+        def choose(i):
+            # Keep showing the actual runtime until the change is confirmed.
+            target = control.itemData(i)
+            control.setCurrentIndex(control.findData(runtime_for(j)))
+            self.change_runtime(n, j, target)
+
+        control.activated.connect(choose)
+        box.addWidget(control)
 
     def run_action(self, n, j, start):
         self.s.selected[self.w.filter] = j
@@ -630,16 +702,18 @@ class Instances:
         sub = label(main, "  ·  ".join(caption), 12, GRAY, stretch=1)
         sub.setIndent(3)
         if self.modes:
-            label(cell(row, self.modes), mode, 13, INK, 500)
+            self.runtime_picker(cell(row, self.modes), n, j)
         ports = cell(row, self.ports)
         ports.parentWidget().setMaximumHeight(48)
         auto = tr("自动")
         port_text = (
             tr("远端 {0}").format(remote)
             if j.recovery
-            else f"{remote or auto}  →  {local or auto}"
-            if remote or local
-            else tr("自动分配")
+            else (
+                f"{remote or auto}  →  {local or auto}"
+                if remote or local
+                else tr("自动分配")
+            )
         )
         label(ports, port_text, 13, INK, 550)
         if (

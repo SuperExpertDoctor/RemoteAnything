@@ -19,7 +19,7 @@ from desktop import autorun
 from titlebar import TitleBar
 from visual import GRAY, INK, button, frame, label, layout, line
 
-VERSION = "1.7.0"
+VERSION = "1.8.0"
 MODES = {
     "ask": "每次询问",
     "tray": "最小化到系统托盘",
@@ -458,7 +458,7 @@ class Preferences(QDialog):
         box = page("关于 RemoteAnything")
         label(box, "RemoteAnything  " + VERSION, 18, INK, 650)
         label(box, tr("\nSSH 远程工作区 · TensorBoard 与资源监视"), 13, GRAY, wrap=True)
-        button(box, tr("在线文档"), manual, "", "open")
+        button(box, tr("在线文档"), lambda: manual("settings"), "", "open")
         button(
             box,
             "GitHub",
@@ -574,9 +574,36 @@ class Preferences(QDialog):
         service.trim(clear, done)
 
 
-def manual():
+MANUAL = {
+    0: "resources",
+    1: "tensorboard",
+    2: "processes",
+    3: "files#terminal",
+    4: "files",
+    5: "settings#archives",
+    6: "resources#radar",
+    8: "prompts",
+    9: "git-graph",
+    10: "research",
+}
+
+
+def manual(page=""):
+    name, _, anchor = (page or "index").partition("#")
     url = "https://superexpertdoctor.github.io/RemoteAnything.github.io/"
-    QDesktopServices.openUrl(QUrl(url + ("en/" if language() == "en" else "")))
+    suffix = ("en/" if language() == "en" else "") + name + ".html"
+    QDesktopServices.openUrl(QUrl(url + suffix + ("#" + anchor if anchor else "")))
+
+
+def context_manual(w):
+    if w.screens.currentWidget() is not w.root:
+        return manual("ssh")
+    topic = MANUAL.get(w.page, "index")
+    if w.page == 2 and w.filter:
+        topic += {0: "#ports", 1: "#list", 3: "#launch"}.get(
+            w.filter.task_page, "#watch"
+        )
+    manual(topic)
 
 
 def settings(w):
@@ -622,6 +649,9 @@ def setup_menus(w):
     options.addSeparator()
     options.addAction(tr("退出 RemoteAnything"), w.exit_app)
     view = bar.addMenu(tr("视图"))
+    from mini import show_mini
+
+    view.addAction(tr("悬浮小窗"), lambda: show_mini(w), "Ctrl+Shift+M")
     view.addAction(tr("服务器管理"), w.manage)
     view.addAction(tr("新建连接"), w.new_connection)
     view.addAction(tr("全部监视"), lambda: w.activate("fleet"))
@@ -636,7 +666,8 @@ def setup_menus(w):
         themes.addAction(tr(mode), lambda checked=False, mode=mode: set_theme(w, mode))
     view.addAction(tr("恢复默认布局"), lambda: reset_layout(w))
     help_menu = bar.addMenu(tr("帮助"))
-    help_menu.addAction(tr("在线文档"), manual)
+    help_menu.addAction(tr("本页帮助"), lambda: context_manual(w), "F1")
+    help_menu.addAction(tr("在线文档"), lambda: manual())
     help_menu.addAction(
         tr("使用说明"),
         lambda: QMessageBox.information(

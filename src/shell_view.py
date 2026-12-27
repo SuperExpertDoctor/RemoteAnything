@@ -40,6 +40,32 @@ CMD = "bash -c " + shlex.quote(
 )
 
 
+GIT_RC = r"""
+for __ra_script in /usr/share/bash-completion/completions/git /usr/share/git/completion/git-completion.bash /etc/bash_completion.d/git; do
+ if [[ -r "$__ra_script" ]]; then . "$__ra_script"; break; fi
+done
+if ! complete -p git >/dev/null 2>&1; then
+ __ra_git_complete() {
+   COMPREPLY=()
+   if (( COMP_CWORD == 1 )); then
+     local commands='add am apply bisect blame branch checkout cherry-pick clean clone commit config describe diff fetch grep init log merge mv pull push rebase reflog remote reset restore revert rm show stash status switch tag worktree'
+     mapfile -t COMPREPLY < <(compgen -W "$commands" -- "${COMP_WORDS[COMP_CWORD]}")
+   fi
+ }
+ complete -o bashdefault -o default -F __ra_git_complete git
+fi
+"""
+
+
+def git_shell(directory):
+    if not directory.startswith("/") or any(ord(c) < 32 for c in directory):
+        raise ValueError("Invalid repository path")
+    script = RC + GIT_RC + "\nbuiltin cd -- " + shlex.quote(directory) + " || exit 1\n"
+    return "bash -c " + shlex.quote(
+        "exec bash --rcfile <(printf '%s' " + shlex.quote(script) + ") -i"
+    )
+
+
 PTY_READY = object()
 
 
@@ -95,6 +121,9 @@ class Bridge(QObject):
             and not any(ord(c) < 32 for c in path)
             and len(path) < 4096
         ):
+            if self.owner.pane is None:
+                self.owner.cwd = path
+                return
             if path != self.owner.cwd or path != self.owner.pane.path:
                 self.owner.cwd = path
                 self.owner.pane.load(path)
@@ -106,8 +135,9 @@ class Bridge(QObject):
 
 
 class ShellView(QFrame):
-    def __init__(self, transport):
+    def __init__(self, transport, git_directory=None):
         super().__init__()
+        self.command = git_shell(git_directory) if git_directory is not None else CMD
         self.transport = transport
         self.running = False
         self.report = lambda text: None
@@ -123,9 +153,11 @@ class ShellView(QFrame):
         split.setHandleWidth(12)
         box.addWidget(split, 1)
         self.bridge = Bridge(self)
-        self.pane = Pane(transport, True)
-        self.pane.setMinimumWidth(214)
-        split.addWidget(self.pane)
+        self.pane = None
+        if git_directory is None:
+            self.pane = Pane(transport, True)
+            self.pane.setMinimumWidth(214)
+            split.addWidget(self.pane)
         self.host = QFrame()
         self.host.setStyleSheet("QFrame#terminalHost{background:#0F192E;}")
         self.host.setObjectName("terminalHost")
@@ -249,9 +281,10 @@ class ShellView(QFrame):
         menu.addAction(tr("全选"), self.bridge.selectAll.emit)
         menu.addSeparator()
         menu.addAction(tr("清屏") + "\tCtrl+L", self.bridge.clearScreen.emit)
-        menu.addAction(tr("切到左侧目录"), self.change_dir).setEnabled(
-            self.running and self.pane.tree.isEnabled()
-        )
+        if self.pane is not None:
+            menu.addAction(tr("切到左侧目录"), self.change_dir).setEnabled(
+                self.running and self.pane.tree.isEnabled()
+            )
         menu.addSeparator()
         menu.addAction(tr("重开"), self.restart_shell).setEnabled(not self.running)
         menu.setAttribute(Qt.WA_DeleteOnClose)
@@ -341,7 +374,7 @@ class ShellView(QFrame):
                 channel.get_pty(term="xterm-256color", width=100, height=28)
                 if cancel.is_set():
                     return
-                channel.exec_command(CMD)
+                channel.exec_command(self.command)
                 post(PTY_READY)
                 decode = codecs.getincrementaldecoder("utf8")("replace")
                 while not cancel.is_set():
@@ -412,7 +445,8 @@ class ShellView(QFrame):
         self.running = self.opening = False
         self.abort_pty()
         self.watchdog.stop()
-        self.pane.stop()
+        if self.pane is not None:
+            self.pane.stop()
         self.timer.stop()
         if self.web:
             self.web.stop()

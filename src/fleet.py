@@ -624,10 +624,16 @@ class Task:
                         time.sleep(0.1)
                     self.output(process, True)
                     if not self.managed and not process.exit_status_ready():
-                        self.emit("log", "远端退出尚未确认，请稍后检查服务状态。")
+                        self.emit(
+                            "error" if self.terminate else "log",
+                            "远端退出尚未确认，请稍后检查服务状态。",
+                        )
                     process.close()
             except Exception:
-                self.emit("log", "连接已断开，无法确认远端退出状态。")
+                self.emit(
+                    "error" if self.terminate and not self.managed else "log",
+                    "连接已断开，无法确认远端退出状态。",
+                )
             if self.terminate and self.managed:
                 try:
                     if not stop_instance(

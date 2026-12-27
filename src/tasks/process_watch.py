@@ -136,9 +136,7 @@ class WatchPanel:
         self.table.setRootIsDecorated(False)
         self.table.setUniformRowHeights(True)
         self.table.setStyleSheet(
-            "QTreeWidget{border:none;}QTreeWidget::item{height:35px;padding:0 6px;} QHeaderView::section{border:none;background:rgba(128,152,199,0.10);color:"
-            + tone(GRAY)
-            + ";padding:7px 6px;}"
+            "QTreeWidget{border:none;}QTreeWidget::item{height:35px;padding:0 6px;} QHeaderView::section{border:none;padding:7px 6px;}"
         )
         self.table.header().setStretchLastSection(False)
         self.table.header().setSectionResizeMode(1, QHeaderView.Stretch)
