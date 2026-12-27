@@ -68,23 +68,35 @@ jobs:
         id: compile
         run: |
           xcodegen generate
-          set -o pipefail
+          set -euo pipefail
+          # The Intel builder has both simulator SSH slices. Ship one universal
+          # simulator app for Intel and Apple Silicon from that build.
+          archs=arm64
+          if [[ $(uname -m) == x86_64 ]]; then archs="x86_64 arm64"; fi
           xcodebuild -scheme RemoteAnything -project RemoteAnything.xcodeproj -sdk iphonesimulator \
             -destination 'generic/platform=iOS Simulator' -configuration Debug -derivedDataPath build \
-            ARCHS="$(uname -m)" ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO build | tee build-output.log
+            ARCHS="$archs" ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO build | tee build-output.log
       - name: Package simulator and unsigned iPhone and iPad build
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/ios" "$RUNNER_TEMP/device/Payload"
           sim=build/Build/Products/Debug-iphonesimulator/RemoteAnything.app
-          ditto -c -k --keepParent "$sim" "$RUNNER_TEMP/ios/RemoteAnything-iOS-Simulator-$(uname -m).zip"
+          simArch=arm64
+          if [[ $(uname -m) == x86_64 ]]; then simArch=universal; fi
+          for binary in RemoteAnything PlugIns/Monitor.appex/Monitor; do
+            xcrun lipo "$sim/$binary" -verify_arch arm64
+            if [[ $simArch == universal ]]; then xcrun lipo "$sim/$binary" -verify_arch x86_64; fi
+          done
+          ditto -c -k --keepParent "$sim" "$RUNNER_TEMP/ios/RemoteAnything-iOS-Simulator-$simArch.zip"
           xcodebuild -quiet -scheme RemoteAnything -project RemoteAnything.xcodeproj -sdk iphoneos \
             -destination 'generic/platform=iOS' -configuration Release -derivedDataPath build \
             ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO build
           device=build/Build/Products/Release-iphoneos/RemoteAnything.app
-          test -f "$device/probe.py" && test -f "$device/events.py"
+          test -f "$device/probe.py"
+          test -f "$device/events.py"
           test -d "$device/PlugIns/Monitor.appex"
-          lipo -verify_arch arm64 "$device/RemoteAnything"
+          xcrun lipo "$device/RemoteAnything" -verify_arch arm64
+          xcrun lipo "$device/PlugIns/Monitor.appex/Monitor" -verify_arch arm64
           ditto "$device" "$RUNNER_TEMP/device/Payload/RemoteAnything.app"
           ditto -c -k --keepParent "$RUNNER_TEMP/device/Payload" "$RUNNER_TEMP/ios/RemoteAnything-iOS-arm64-unsigned.ipa"
           unzip -tq "$RUNNER_TEMP/ios/RemoteAnything-iOS-arm64-unsigned.ipa"
