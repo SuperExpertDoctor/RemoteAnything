@@ -27,6 +27,9 @@ final class HostSession: ObservableObject, Identifiable {
     let console = ConsoleBuffer()
     let files = FileBrowser()
     @Published var pane = Pane.resources
+    @Published var lab: LabPage?
+    var watches = "[]"
+    var repository = ""
     @Published var pendingFile: URL?
     @Published var stale = false
     private var poll: Task<Void, Never>?
@@ -55,11 +58,18 @@ final class HostSession: ObservableObject, Identifiable {
             var refresh = true
             while !Task.isCancelled {
                 do {
-                    try await model.sample(client)
+                    let prior = self?.lab == .process ? "[]" : (self?.watches ?? "[]")
+                    try await model.sample(client, watches:prior)
                     guard !Task.isCancelled, stamp == self?.generation else { return }
+                    if let self, prior == watches, lab != .process, let saved = model.current?.watchState, saved.utf8.count<=65536 {
+                        watches = saved
+                        for pid in (model.current?.exits ?? []).prefix(32) {
+                            workspace?.notify("监视进程已退出 · PID \(pid)",host:host)
+                        }
+                    }
                     failures = 0
                     self?.stale = false
-                    if refresh { try? await model.syncTraining(client) }
+                    if refresh && self?.lab != .training { try? await model.syncTraining(client) }
                     refresh.toggle()
                 } catch {
                     guard !Task.isCancelled, stamp == self?.generation else { return }
@@ -82,6 +92,9 @@ final class HostSession: ObservableObject, Identifiable {
 
     func stop() {
         finished = true
+        lab = nil
+        watches = "[]"
+        repository = ""
         generation = UUID()
         poll?.cancel()
         poll = nil

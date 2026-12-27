@@ -1,4 +1,4 @@
-"""Read-only, stdlib TensorBoard scalar reader for SSH and local SFTP streams.
+"""Read-only, stdlib TensorBoard event reader for SSH and local SFTP streams.
 
 The SSH host runs this file verbatim. Each request/response is one ASCII JSON
 line. The caller owns the cursor and only advances it after a complete response.
@@ -180,8 +180,263 @@ def _scalar(data):
         return (tag or node).decode("utf8", "replace"), number
 
 
-def parse_event(data):
+# Media are addressed by an event locator, never serialized during polling.
+# Keep the event reader standalone: it is also packaged into all three mobile
+# clients and run without installing TensorFlow, protobuf or a server agent.
+RICH_RECORD = 6 * 1024 * 1024
+MEDIA_LIMIT = 5 * 1024 * 1024
+RICH_BUDGET = 448 * 1024
+PLUGINS = ("histograms", "images", "text", "audio", "hparams")
+
+
+def _value(data, field, wire=2, default=b""):
+    return next((v for f, w, v in _fields(data) if f == field and w == wire), default)
+
+
+def _strings(tensor, limit=10):
+    out = []
+    for f, w, v in _fields(tensor):
+        if f == 8 and w == 2:
+            out.append(v)
+            if len(out) >= limit:
+                break
+    return out
+
+
+def _hparams(plugin):
+    start = _value(plugin, 3)
+    values = {}
+    for f, w, pair in _fields(start):
+        if f != 1 or w != 2:
+            continue
+        key = _value(pair, 1)[:120].decode("utf8", "replace")
+        if not key:
+            continue
+        for n, t, val in _fields(_value(pair, 2)):
+            if n == 2 and t == 1:
+                value = struct.unpack("<d", val)[0]
+                if not math.isfinite(value):
+                    continue
+            elif n == 3 and t == 2:
+                value = val[:180].decode("utf8", "replace")
+            elif n == 4 and t == 0:
+                value = bool(val)
+            else:
+                continue
+            values[key] = value
+        if len(values) >= 64:
+            break
+    return values
+
+
+def _packed(data, field, fmt="d"):
+    values = []
+    size = struct.calcsize("<" + fmt)
+    for f, w, v in _fields(data):
+        if f != field or w not in (2, 1 if size == 8 else 5):
+            continue
+        if len(v) % size or len(v) // size + len(values) > 12288:
+            raise ValueError("invalid bins")
+        values.extend(x[0] for x in struct.iter_unpack("<" + fmt, v))
+    return values
+
+
+def _histogram(data, tensor):
+    if tensor:
+        typ = _value(data, 1, 0, 0)
+        if typ not in (1, 2):
+            return
+        fmt, field = _TYPES[typ]
+        values = _packed(data, 4, fmt) or _packed(data, field, fmt)
+        if len(values) % 3 or not values:
+            return
+        triples = list(zip(values[::3], values[1::3], values[2::3]))
+        low, high = triples[0][0], triples[-1][1]
+    else:
+        low = struct.unpack("<d", _value(data, 1, 1, b"\0" * 8))[0]
+        high = struct.unpack("<d", _value(data, 2, 1, b"\0" * 8))[0]
+        limits = _packed(data, 6)
+        weights = _packed(data, 7)
+        if len(limits) != len(weights) or len(weights) > 4096:
+            return
+        triples = zip([low] + limits, limits, weights)
+    if not math.isfinite(high - low) or low > high:
+        return
+    samples = []
+    for a, b, n in triples:
+        if not math.isfinite(n) or n < 0 or math.isnan(a) or math.isnan(b) or b < a:
+            return
+        if n > 0:
+            samples.append((min(high, max(a, low)), max(low, min(high, b)), n))
+    total = sum(x[2] for x in samples)
+    if not samples or not math.isfinite(total):
+        return
+    # Re-bin by overlap, not by index. Old-format buckets are not equidistant.
+    bins = [0.0] * 32
+    probs = (0.1, 0.25, 0.5, 0.75, 0.9)
+    quant = []
+    acc = 0.0
+    for a, b, n in samples:
+        frac = n / total
+        while len(quant) < 5 and acc + frac >= probs[len(quant)]:
+            quant.append(a + (b - a) * min(1, max(0, (probs[len(quant)] - acc) / frac)))
+        acc += frac
+        if high <= low:
+            bins[16] += frac
+        elif b <= a:
+            bins[min(31, max(0, int((a - low) / (high - low) * 32)))] += frac
+        else:
+            left = (a - low) / (high - low) * 32
+            right = (b - low) / (high - low) * 32
+            if right <= left:
+                bins[min(31, int(left))] += frac
+            else:
+                for k in range(max(0, int(left)), min(32, math.ceil(right))):
+                    bins[k] += (
+                        frac * max(0, min(k + 1, right) - max(k, left)) / (right - left)
+                    )
+    return dict(
+        low=low,
+        high=high,
+        total=total,
+        bins=[round(v, 6) for v in bins],
+        q=quant + [high] * (5 - len(quant)),
+    )
+
+
+def _media(raw):
+    if raw.startswith((b"GIF87a", b"GIF89a")):
+        return "video", "gif"
+    if raw.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image", "png"
+    if raw.startswith(b"\xff\xd8\xff"):
+        return "image", "jpeg"
+    if raw[:4] == b"RIFF" and raw[8:12] == b"WAVE":
+        return "audio", "wav"
+    if raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
+        return "image", "webp"
+    return None, None
+
+
+def _binaries(item):
+    legacy = _value(item, 4) or _value(item, 6)
+    if legacy:
+        yield _value(legacy, 4)
+    else:
+        tensor = _value(item, 8)
+        # TF2 images include width and height as the first two strings.
+        for value in _strings(tensor):
+            if _media(value)[0]:
+                yield value
+
+
+def _rich_items(item, plugins, run):
+    tag = (_value(item, 1) or _value(item, 7))[:1024].decode("utf8", "replace")
+    if not tag:
+        return
+    meta = _value(_value(item, 9), 1)
+    name = _value(meta, 1)[:64].decode("utf8", "replace")
+    key = run + "\0" + tag
+    if name in PLUGINS and len(key) < 256 and len(plugins) < 384:
+        plugins[key] = name
+    if not name:
+        name = plugins.get(key, "")
+    tensor = _value(item, 8)
+    old = _value(item, 5)
+    if name == "hparams" or tag.startswith("_hparams_/"):
+        params = _hparams(_value(meta, 2))
+        if params:
+            yield "hparams", "hparams", params
+    elif old or name == "histograms":
+        hist = _histogram(old or tensor, not old)
+        if hist:
+            yield tag, "histogram", hist
+    elif name == "text" or tag.endswith("/text_summary"):
+        raw = _strings(tensor, 16)
+        if raw:
+            value = b"\n".join(x[:4096] for x in raw)[:4096].decode("utf8", "replace")
+            yield tag, "text", {"text": value}
+    elif (
+        _value(item, 4) or _value(item, 6) or (tensor and _value(tensor, 1, 0, 0) == 7)
+    ):
+        for slot, raw in enumerate(_binaries(item)):
+            kind, fmt = _media(raw)
+            if kind:
+                yield tag + (("/" + str(slot)) if slot else ""), kind, {
+                    "bytes": len(raw),
+                    "format": fmt,
+                    "slot": slot,
+                }
+
+
+def _summary_items(payload):
+    for f, w, summary in _fields(payload):
+        if f == 5 and w == 2:
+            for field, wire, item in _fields(summary):
+                if field == 1 and wire == 2:
+                    yield item
+
+
+def fetch_media(request, fs):
+    import base64
+
+    loc = request["media"]
+    key = loc["file"]
+    pos = int(loc["offset"])
+    index = int(loc["index"])
+    slot = int(loc["slot"])
+    if (
+        pos < 0
+        or not 0 <= index < MAX_TAGS
+        or not 0 <= slot < 10
+        or not isinstance(key, str)
+    ):
+        raise ValueError("invalid locator")
+    # Resolve via discovery so a forged/stale locator cannot escape its logdir
+    # or read an unrelated file. Verify record length, both CRCs and media type.
+    files = _discover(
+        fs,
+        fs.resolve(request["path"]),
+        bool(request.get("recursive", True)),
+        {"inaccessible": 0, "limited": 0},
+        time.monotonic() + 5,
+    )
+    if key not in files:
+        raise FileNotFoundError()
+    path, attr = files[key]
+    with fs.open(path) as stream:
+        if pos + 16 > attr.st_size:
+            raise ValueError("stale locator")
+        stream.seek(pos)
+        header = stream.read(12)
+        if len(header) != 12:
+            raise ValueError("short record")
+        length, crc = struct.unpack("<QI", header)
+        if length > RICH_RECORD or masked_crc(header[:8]) != crc:
+            raise ValueError("invalid length")
+        payload = stream.read(length)
+        if (
+            len(payload) != length
+            or stream.read(4).hex() != loc["crc"]
+            or struct.pack("<I", masked_crc(payload)).hex() != loc["crc"]
+        ):
+            raise ValueError("stale media")
+    item = next((x for i, x in enumerate(_summary_items(payload)) if i == index), None)
+    if item:
+        for i, raw in enumerate(_binaries(item)):
+            if i != slot:
+                continue
+            kind, fmt = _media(raw)
+            if len(raw) > MEDIA_LIMIT:
+                return {"error": "large"}
+            if kind and fmt == loc["format"] and len(raw) == loc["bytes"]:
+                return {"data": base64.b64encode(raw).decode("ascii"), "format": fmt}
+    raise ValueError("missing media")
+
+
+def parse_event(data, rich=None):
     wall, step, start, scalars = 0.0, 0, False, []
+    index = 0
     for field, wire, value in _fields(data):
         if field == 1 and wire == 1:
             wall = struct.unpack("<d", value)[0]
@@ -194,7 +449,12 @@ def parse_event(data):
         elif field == 5 and wire == 2:
             for f, w, item in _fields(value):
                 if f == 1 and w == 2:
+                    if index >= MAX_TAGS:
+                        raise OverflowError("too many values")
                     scalar = _scalar(item)
+                    if not scalar and rich is not None:
+                        rich(index, item)
+                    index += 1
                     if scalar:
                         scalars.append(scalar)
                         if len(scalars) > MAX_TAGS:
@@ -332,6 +592,10 @@ class _Batch:
             "limited": 0,
         }
         self.points = {}
+        self.plugins = {}
+        self.rich = []
+        self.rich_size = 0
+        self.multimedia = False
         self.purges = {}
         self.resets = set()
         self.count = 0
@@ -342,11 +606,53 @@ class _Batch:
         return (
             self.stats["records"] >= MAX_RECORDS
             or self.count >= MAX_POINTS
+            or self.rich_size >= RICH_BUDGET
+            or len(self.rich) >= 1600
             or self.stats["bytes"] >= self.byte_limit
             or time.monotonic() >= self.deadline
         )
 
+    def extras(self, key, pos, crc, payload, run):
+        extracted = []
+        size = 0
+
+        def read(index, item):
+            nonlocal size
+            if size >= RICH_BUDGET or len(extracted) >= 1600:
+                self.stats["limited"] += 1
+                return
+            try:
+                for tag, kind, value in _rich_items(item, self.plugins, run):
+                    if "slot" in value:
+                        value.update(file=key, offset=pos, index=index, crc=crc)
+                    entry = dict(run=run, tag=tag, type=kind, value=value)
+                    size += len(json.dumps(entry)) + 60
+                    if size > RICH_BUDGET:
+                        self.stats["limited"] += 1
+                        return
+                    extracted.append(entry)
+            except (
+                ValueError,
+                TypeError,
+                IndexError,
+                OverflowError,
+                struct.error,
+                ZeroDivisionError,
+            ):
+                self.stats["corrupt"] += 1
+
+        event = parse_event(payload, read)
+        self.add(run, *event)
+        for entry in extracted:
+            entry.update(step=event[0], wall=event[1])
+            self.rich.append(entry)
+        self.rich_size += size
+
     def reset(self, run):
+        self.rich = [e for e in self.rich if e["run"] != run]
+        self.plugins = {
+            k: v for k, v in self.plugins.items() if not k.startswith(run + "\0")
+        }
         self.resets.add(run)
         self.purges.pop(run, None)
         self.points.pop(run, None)
@@ -366,6 +672,7 @@ class _Batch:
     def add(self, run, step, wall, start, scalars):
         last = self.last.setdefault(run, {})
         if start:
+            self.rich = [e for e in self.rich if e["run"] != run or e["step"] < step]
             self.purge(run, "*", step)
             for name, previous in last.items():
                 if previous >= step:
@@ -414,7 +721,7 @@ class _Replaced(Exception):
     pass
 
 
-def _read_file(fs, path, cursor, run, batch):
+def _read_file(fs, path, cursor, run, batch, key=""):
     pos, size = cursor["pos"], cursor["size"]
     stats = batch.stats
     cursor["partial"] = False
@@ -445,7 +752,7 @@ def _read_file(fs, path, cursor, run, batch):
                 break
             pos += length + 16
             stats["records"] += 1
-            if length > MAX_RECORD:
+            if length > (RICH_RECORD if batch.multimedia else MAX_RECORD):
                 stream.seek(pos)
                 stats["bytes"] += 12
                 stats["skipped"] += 1
@@ -462,6 +769,9 @@ def _read_file(fs, path, cursor, run, batch):
                 stats["corrupt"] += 1
                 continue
             try:
+                if batch.multimedia:
+                    batch.extras(key, pos - length - 16, cursor["tail"], payload, run)
+                    continue
                 event = parse_event(payload)
             except ValueError:
                 stats["corrupt"] += 1
@@ -491,6 +801,9 @@ def scan(request, fs=Local, byte_limit=MAX_BYTES):
     # Reserve time for file reads even on a high-latency directory listing.
     deadline = time.monotonic() + 10
     batch = _Batch(last, byte_limit, deadline)
+    batch.multimedia = bool(request.get("rich"))
+    if batch.multimedia:
+        batch.plugins = dict(state.get("plugins", {}))
     files = _discover(
         fs, fs.resolve(path), request.get("recursive", True), batch.stats, deadline - 5
     )
@@ -550,7 +863,7 @@ def scan(request, fs=Local, byte_limit=MAX_BYTES):
                         continue
                     try:
                         more = batch.full() or _read_file(
-                            fs, files[key][0], cursor, run, batch
+                            fs, files[key][0], cursor, run, batch, key
                         )
                     except (PermissionError, FileNotFoundError):
                         batch.stats["inaccessible"] += 1
@@ -573,7 +886,13 @@ def scan(request, fs=Local, byte_limit=MAX_BYTES):
         "files": len(files),
         "runs": runs,
         "backlog": pending is not None,
-        "state": {"files": current, "last": batch.last, "next": pending},
+        "state": {
+            "files": current,
+            "last": batch.last,
+            "next": pending,
+            **({"plugins": batch.plugins} if batch.multimedia else {}),
+        },
+        **({"rich": batch.rich} if batch.multimedia else {}),
         "resets": sorted(batch.resets),
         "purges": batch.purges,
         "stats": batch.stats,
@@ -582,6 +901,8 @@ def scan(request, fs=Local, byte_limit=MAX_BYTES):
 
 def query(request, fs=Local, byte_limit=MAX_BYTES):
     try:
+        if "media" in request:
+            return fetch_media(request, fs)
         return scan(request, fs, byte_limit)
     except FileNotFoundError:
         return {"error": "missing"}

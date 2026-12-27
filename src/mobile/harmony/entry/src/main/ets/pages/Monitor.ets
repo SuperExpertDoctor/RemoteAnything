@@ -9,6 +9,8 @@ export interface Host {
 }
 
 interface Probe {
+  watchState?: string
+  exits?: number[]
   counters: number[]
   memory: number[]
   disks: Array<Array<number|string>>
@@ -91,6 +93,8 @@ function speed(bytes: number): string {
 }
 
 export class Server {
+  repository: string = ''
+  watches: string = '[]'
   address: Host
   sessionId: string
   connected: boolean = true
@@ -129,9 +133,14 @@ export class Server {
     if (Date.now() - this.lastResponse >= 15000) return NetworkState.Delayed
     return this.snapshot.time ? NetworkState.Healthy : NetworkState.Waiting
   }
-  async measure(probe: string): Promise<void> {
+  async measure(probe: string, watching: boolean = true): Promise<void> {
     const started = Date.now()
-    const data = JSON.parse(await this.python(probe, 'RA_METRICS ')) as Probe
+    const prior = watching ? this.watches : '[]'
+    const data = JSON.parse(await this.python(probe, 'RA_METRICS ',prior==='[]'?'':prior+'\n')) as Probe
+    if (watching && prior===this.watches && data.watchState && data.watchState.length<=65536) {
+      this.watches=data.watchState
+      if (data.exits) data.exits.slice(0,32).forEach((pid: number) => this.notices.push('监视进程已退出 · PID '+pid))
+    }
     const diff = rates(this.previous, data.counters)
     const state = new Snapshot()
     state.cpuSeries = this.snapshot.cpuSeries.slice(-718)

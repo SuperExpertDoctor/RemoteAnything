@@ -141,6 +141,8 @@ struct DiskReading: Identifiable, Decodable {
 }
 
 struct ProbeReading: Decodable {
+    var watchState: String? = nil
+    var exits: [Int]? = nil
     let gpu: [GPUReading]
     let disks: [DiskReading]
     let memory: [Double]

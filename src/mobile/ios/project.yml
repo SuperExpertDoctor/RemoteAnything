@@ -9,8 +9,8 @@ settings:
     SWIFT_VERSION: "5.0"
     SWIFT_STRICT_CONCURRENCY: minimal
     TARGETED_DEVICE_FAMILY: "1,2"
-    CURRENT_PROJECT_VERSION: 3
-    MARKETING_VERSION: "1.7.0"
+    CURRENT_PROJECT_VERSION: 4
+    MARKETING_VERSION: "1.8.0"
     CLANG_CXX_LANGUAGE_STANDARD: c++17
     CODE_SIGN_STYLE: Automatic
     APP_ID: io.remoteanything.mobile.ios
@@ -25,6 +25,16 @@ targets:
       - path: Native/vendor/openssl-LICENSE.txt
         buildPhase: resources
       - path: Native/vendor/libssh2-LICENSE.txt
+        buildPhase: resources
+      - path: ../shared/workbench.html
+        buildPhase: resources
+      - path: ../shared/mobile_rpc.py
+        buildPhase: resources
+      - path: ../../tasks/agent.py
+        buildPhase: resources
+      - path: ../../gitgraph/worktree.py
+        buildPhase: resources
+      - path: ../../gitgraph/reader.py
         buildPhase: resources
       - path: ../shared/probe.py
         buildPhase: resources

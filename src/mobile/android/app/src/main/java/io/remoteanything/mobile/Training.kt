@@ -64,8 +64,9 @@ private fun MainActivity.board(s: Server,tr: Training) {
 
 fun MainActivity.training(body: LinearLayout,s: Server) = with(body) {
     row {
-        button("内置看板",!external,1f) { external=false; render(false) }
-        button("TensorBoard 链接",external,1f) { external=true; render(false) }
+        button("综合看板",true,1f) { presentBench(s,"training") }
+        button("标量",!external,0.7f) { external=false; render(false) }
+        button("TensorBoard",external,1f) { external=true; render(false) }
     }
     val tr=s.training
     if(tr==null) {

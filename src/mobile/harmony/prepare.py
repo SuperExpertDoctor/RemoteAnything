@@ -11,7 +11,10 @@ root = Path(__file__).resolve().parent
 main = root / "entry/src/main"
 assets = main / "resources/rawfile"
 assets.mkdir(parents=True, exist_ok=True)
-for script in (root.parent/"shared/probe.py", root.parent.parent/"training/events.py"):
+src = root.parent.parent
+for script in (root.parent/"shared/probe.py", root.parent/"shared/mobile_rpc.py",
+               root.parent/"shared/workbench.html", src/"training/events.py",
+               src/"tasks/agent.py", src/"gitgraph/worktree.py", src/"gitgraph/reader.py"):
     shutil.copyfile(script, assets/script.name)
 
 # Extract only the platform-neutral headers, arm64 library, CMake target and

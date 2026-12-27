@@ -152,13 +152,13 @@ final class MetricsModel: ObservableObject {
         if case .gpu = pin { updatePin() }
     }
 
-    func sample(_ remote: RemoteClient) async throws {
+    func sample(_ remote: RemoteClient, watches: String = "[]") async throws {
         guard !sampling, !remote.demo else { return }
         let token = session
         sampling = true
         defer { if session == token { sampling = false } }
         let start = Date()
-        let output = try await remote.exec(try MonitorScripts.command("probe"))
+        let output = try await remote.exec(try MonitorScripts.command("probe"), input:watches=="[]" ? "" : watches+"\n")
         let parsed = try await ProbeReading.decode(output)
         try Task.checkCancellation()
         guard session == token else { return }

@@ -1,0 +1,251 @@
+import SwiftUI
+import WebKit
+
+enum LabPage: String, Identifiable {
+    case training, process, git
+    var id: String { rawValue }
+    var title: String { self == .training ? "综合看板" : self == .process ? "进程管理" : "Git Graph" }
+    var guide: String { self == .training ? "tensorboard" : self == .process ? "processes" : "git-graph" }
+    var symbol: String { self == .training ? "chart.xyaxis.line" : self == .process ? "cpu" : "point.3.connected.trianglepath.dotted" }
+}
+
+struct HelpLink: View {
+    let slug: String
+    var body: some View {
+        if let url = URL(string: "https://superexpertdoctor.github.io/RemoteAnything.github.io/" + slug + ".html") {
+            Link(destination: url) { Image(systemName: "questionmark.circle") }.accessibilityLabel("本页帮助")
+        }
+    }
+}
+
+struct WorkbenchSheet: View {
+    @EnvironmentObject var workspace: Workspace
+    @Environment(\.scenePhase) private var phase
+    @ObservedObject var session: HostSession
+    let page: LabPage
+
+    var body: some View {
+        NavigationStack {
+            LocalPanel(session: session, workspace: workspace, page: page, active: phase == .active)
+                .navigationTitle(page.title)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("返回") { session.lab = nil }
+                    }
+                    ToolbarItem(placement: .topBarTrailing) { HelpLink(slug: page.guide) }
+                }
+        }
+        .overlay { if phase == .background { Rectangle().fill(.regularMaterial).ignoresSafeArea() } }
+    }
+}
+
+private struct Packet: Decodable, Sendable {
+    let id: Int
+    let kind, action, label, payload: String
+    let elevate: Bool
+    var path: String { (try? JSONDecoder().decode(PathValue.self, from: Data(payload.utf8)).path) ?? "" }
+    private struct PathValue: Decodable { let path: String }
+}
+
+// The SSH worker consumes only bundled programs. Elevated actions pass the
+// password once on stdin. Neither the web view nor the profile sees it.
+private extension RemoteClient {
+    func dispatch(_ request: Packet, scope: String, secret: String?) async throws -> (String, String?) {
+        func load(_ file: String) throws -> String {
+            guard let url = Bundle.main.url(forResource: file, withExtension: "py") else { throw ClientError("缺少内置脚本") }
+            return try String(contentsOf: url, encoding: .utf8)
+        }
+        let command: String
+        let isLog = request.kind == "events"
+        if isLog {
+            command = try MonitorScripts.command("events")
+        } else {
+            guard ["agent", "reader", "worktree"].contains(request.kind) else { throw ClientError("请求无效") }
+            let script = try "__name__='ra'\n" + load(request.kind) + "\n" + load("mobile_rpc")
+            let python = secret == nil ? "python3" : "sudo -k -S -p '' -- /usr/bin/python3"
+            var args = [script, request.action, scope]
+            if secret != nil { args.append(request.payload) }
+            command = python + " -I -B -u -c " + args.map(MonitorScripts.quote).joined(separator: " ")
+        }
+        let result = try await exec(command, input: (secret ?? request.payload) + "\n")
+        let bytes = try MonitorScripts.message(result, prefix: isLog ? "RA_EVENTS " : "RA_RESULT ", maximum: 9 * 1024 * 1024)
+        struct Root: Decodable { let root: String }
+        let repo = request.kind == "reader" && request.action == "page" ? (try? JSONDecoder().decode(Root.self, from: bytes).root) : nil
+        return (String(decoding: bytes, as: UTF8.self), repo)
+    }
+}
+
+@MainActor
+private struct LocalPanel: UIViewRepresentable {
+    let session: HostSession
+    let workspace: Workspace
+    let page: LabPage
+    let active: Bool
+
+    func makeCoordinator() -> Handler { Handler(owner: self) }
+    func makeUIView(context: Context) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        config.preferences.javaScriptCanOpenWindowsAutomatically = false
+        config.allowsInlineMediaPlayback = true
+        config.userContentController.add(context.coordinator, name: "Handset")
+        let view = WKWebView(frame: .zero, configuration: config)
+        view.allowsLinkPreview = false
+        view.scrollView.keyboardDismissMode = .interactive
+        view.navigationDelegate = context.coordinator
+        context.coordinator.web = view
+        context.coordinator.load()
+        return view
+    }
+    func updateUIView(_ web: WKWebView, context: Context) {
+        let handler = context.coordinator
+        guard handler.active != active else { return }
+        handler.active = active
+        web.evaluateJavaScript(active ? "window.RA&&RA.active(true)" : "window.RA&&RA.active(false)", completionHandler: nil)
+    }
+    static func dismantleUIView(_ web: WKWebView, coordinator: Handler) {
+        coordinator.invalidate()
+        web.configuration.userContentController.removeScriptMessageHandler(forName: "Handset")
+        web.navigationDelegate = nil
+        web.stopLoading()
+    }
+
+    @MainActor
+    final class Handler: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
+        weak var web: WKWebView?
+        weak var alert: UIAlertController?
+        let owner: LocalPanel
+        var active: Bool
+        private var allowed = ""
+        private var task: Task<Void, Never>?
+        private var pending = 0
+        private var loaded = false
+
+        init(owner: LocalPanel) { self.owner = owner; self.active = owner.active }
+        private var valid: Bool {
+            web != nil && owner.session.lab == owner.page && owner.workspace.sessions.contains { $0 === owner.session }
+        }
+        func invalidate() {
+            task?.cancel()
+            task = nil
+            alert?.dismiss(animated: false)
+            web = nil
+            allowed = ""
+        }
+        func load() {
+            guard let url = Bundle.main.url(forResource: "workbench", withExtension: "html"),
+                  let doc = try? String(contentsOf: url, encoding: .utf8) else {
+                owner.workspace.issue = "工作区资源加载失败"
+                owner.session.lab = nil
+                return
+            }
+            web?.loadHTMLString(doc, baseURL: nil)
+        }
+        func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+            decisionHandler(!loaded && action.request.url?.absoluteString == "about:blank" ? .allow : .cancel)
+        }
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            guard valid else { return }
+            owner.workspace.notify("工作区视图已关闭，请重新打开", host: owner.session.host)
+            owner.session.lab = nil
+        }
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            guard !loaded, valid else { return }
+            loaded = true
+            let s = owner.session
+            let path = owner.page == .training ? s.metrics.path : owner.page == .git ? s.repository : ""
+            let args = ["type":owner.page.rawValue, "host":s.host.name, "path":path, "jobs":s.watches]
+            webView.callAsyncJavaScript("RA.start(type,host,path,jobs)", arguments:args, in:nil, in:.page, completionHandler:nil)
+        }
+        private func reply(_ id: Int, _ value: String = "null", _ error: String = "") {
+            guard valid, id == pending else { return }
+            pending = 0
+            web?.callAsyncJavaScript("RA.receive(token,result,problem)", arguments:["token":id,"result":value,"problem":error],
+                                     in:nil, in:.page, completionHandler:nil)
+        }
+        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard valid, message.frameInfo.isMainFrame, message.webView === web,
+                  let text = message.body as? String, text.utf8.count <= 5_000_000,
+                  let req = try? JSONDecoder().decode(Packet.self, from: Data(text.utf8)) else { return }
+            let s = owner.session
+            if req.kind == "report" && req.id == 0 {
+                owner.workspace.notify(String(req.label.prefix(72)) + (req.action == "exit" ? "" : "失败"), host:s.host)
+                return
+            }
+            if req.kind == "watch" && req.id == 0 && owner.page == .process && req.payload.utf8.count <= 32768 {
+                s.watches = req.payload
+                return
+            }
+            guard pending == 0, req.id > 0 else { return }
+            pending = req.id
+            guard active else { reply(req.id, "null", "cancel"); return }
+            if owner.page == .git {
+                if req.kind == "access" {
+                    allowed = ""
+                    if req.action == "lock" { reply(req.id, "true"); return }
+                    guard req.action == "unlock", req.path.hasPrefix("/"), s.repository == req.path else {
+                        reply(req.id, "null", "请先打开仓库"); return
+                    }
+                    authorize(req)
+                    return
+                }
+                if req.kind == "terminal" && !allowed.isEmpty && req.path == allowed {
+                    s.console.text = "cd -- " + MonitorScripts.quote(allowed)
+                    s.lab = nil
+                    s.pane = .terminal
+                    return
+                }
+            }
+            guard (owner.page == .git && ["reader","worktree"].contains(req.kind)) ||
+                    (owner.page == .process && req.kind == "agent") ||
+                    (owner.page == .training && req.kind == "events") else {
+                reply(req.id, "null", "请求无效"); return
+            }
+            if req.elevate {
+                guard req.kind == "agent", ["inspect","end"].contains(req.action), req.payload.utf8.count <= 8192 else {
+                    reply(req.id, "null", "此操作无法授权"); return
+                }
+                authorize(req)
+            } else { execute(req) }
+        }
+        private func authorize(_ req: Packet) {
+            guard var root = web?.window?.rootViewController else { reply(req.id,"null","cancel"); return }
+            while let next = root.presentedViewController { root = next }
+            let sudo = req.elevate
+            let detail = sudo ? String(req.label.prefix(1600)) : req.path + "\nGit 可能运行仓库钩子。仅在信任该仓库时允许更改。"
+            let sheet = UIAlertController(title:sudo ? "本次操作需要 sudo" : "允许更改仓库？",
+                                          message:owner.session.host.name + "\n" + detail, preferredStyle:.alert)
+            if sudo { sheet.addTextField { field in
+                field.placeholder = "当前远程用户的 sudo 密码"
+                field.isSecureTextEntry = true
+                field.autocorrectionType = .no
+            }}
+            sheet.addAction(UIAlertAction(title:"取消",style:.cancel){ [weak self] _ in self?.reply(req.id,"null","cancel") })
+            sheet.addAction(UIAlertAction(title:"继续",style:.default){ [weak self, weak sheet] _ in
+                guard let self, valid, active else { self?.reply(req.id,"null","cancel"); return }
+                if !sudo { allowed = req.path; reply(req.id,"true"); return }
+                let password = sheet?.textFields?.first?.text ?? ""
+                sheet?.textFields?.first?.text = ""
+                guard !password.isEmpty, password.utf8.count <= 4096, !password.contains(where: { $0.isNewline || $0 == "\0" })
+                else { reply(req.id,"null","密码格式不正确"); return }
+                execute(req,password:password)
+            })
+            alert = sheet
+            root.present(sheet,animated:true)
+        }
+        private func execute(_ req: Packet, password: String? = nil) {
+            let remote = owner.session.remote, scope = allowed
+            task = Task { [weak self] in
+                do {
+                    let (result, root) = try await remote.dispatch(req,scope:scope,secret:password)
+                    guard !Task.isCancelled, let self, valid else { return }
+                    if let root { owner.session.repository = root }
+                    reply(req.id,result)
+                } catch {
+                    self?.reply(req.id,"null",req.elevate ? "sudo 授权失败，请检查密码和权限" : String(error.localizedDescription.prefix(250)))
+                }
+            }
+        }
+    }
+}

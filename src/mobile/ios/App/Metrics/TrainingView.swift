@@ -19,6 +19,7 @@ private struct TagSection: Identifiable {
 struct TrainingView: View {
     @ObservedObject var model: MetricsModel
     let remote: RemoteClient
+    var showLab: () -> Void = {}
     @State private var external = false
     @State private var panel: TrainingPanel?
     @State private var folded = Set<String>()
@@ -51,8 +52,18 @@ struct TrainingView: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
+                if !remote.demo {
+                    Button(action:showLab) {
+                        HStack {
+                            Label("综合看板", systemImage:"square.grid.2x2")
+                            Spacer()
+                            Image(systemName:"chevron.right")
+                        }
+                        .frame(maxWidth:.infinity,minHeight:32)
+                    }.buttonStyle(.borderedProminent)
+                }
                 Picker("显示方式", selection: $external) {
-                    Text("内置看板").tag(false)
+                    Text("标量曲线").tag(false)
                     Text("TensorBoard 链接").tag(true)
                 }
                 .pickerStyle(.segmented)

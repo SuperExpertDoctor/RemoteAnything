@@ -1,3 +1,4 @@
+import { Lab } from './Lab'
 import { common } from '@kit.AbilityKit'
 import { preferences } from '@kit.ArkData'
 import { picker, fileIo as fs } from '@kit.CoreFileKit'
@@ -65,6 +66,8 @@ function metricSection(tag: string): string {
 @Component
 struct Index {
   @State private page: string = '服务器'
+  @State private lab: string = ''
+  @State private foreground: boolean = true
   @State private small: boolean = false
   @State private host: string = ''
   @State private name: string = ''
@@ -99,7 +102,7 @@ struct Index {
   @State private env: string = ''
   @State private notificationsEnabled: boolean = false
   @State private info: string = ''
-  private tabs: string[] = ['服务器','资源','训练','终端','文件','消息']
+  private tabs: string[] = ['服务器','资源','训练','终端','文件','更多']
   private timer: number = -1
   private lifetime: number = 0
   private sessions: Map<string,Server> = new Map()
@@ -116,6 +119,31 @@ struct Index {
     this.probe = this.readAsset('probe.py')
     this.events = this.readAsset('events.py')
     this.timer = setInterval(() => this.poll(), 700)
+  }
+  onPageHide(): void {
+    this.foreground = false
+    if (this.terminal.length > 24000) this.terminal=this.terminal.slice(-24000)
+  }
+  onPageShow(): void {
+    this.foreground = true
+    if (this.timer !== -1) this.poll()
+  }
+  onBackPress(): boolean {
+    if (this.lab) { this.lab = ''; return true }
+    if (this.page !== '服务器') { this.page = '服务器'; this.pwd=''; this.privateKey=''; return true }
+    return false
+  }
+  private help(): void {
+    let slug = 'mobile'
+    if (this.lab==='training' || (!this.lab && this.page==='训练')) slug='tensorboard'
+    else if (this.lab==='process') slug='processes'
+    else if (this.lab==='git') slug='git-graph'
+    else if (this.page==='终端' || this.page==='文件') slug='files'
+    else if (this.page==='资源') slug='resources'
+    else if (this.page==='连接') slug='ssh'
+    this.ctx.startAbility({action:'ohos.want.action.viewData',
+      uri:'https://superexpertdoctor.github.io/RemoteAnything.github.io/'+slug+'.html'})
+      .catch(() => { this.event('没有可用的浏览器') })
   }
   aboutToDisappear(): void {
     this.lifetime++
@@ -153,6 +181,7 @@ struct Index {
     this.online = this.online.filter((id: string) => id !== s.address.id)
     this.sessions.delete(s.address.id)
     if (s === this.selected) {
+      this.lab = ''
       this.selected = undefined
       this.current = ''
       this.metrics = []
@@ -249,6 +278,7 @@ struct Index {
   }
 
   private poll(): void {
+    if (!this.foreground) return
     // Mark slow samples even when the previous SSH request has not returned.
     if (this.selected) {
       const network = this.selected.networkState()
@@ -265,7 +295,7 @@ struct Index {
       if (Date.now() > s.next) {
         s.next = Date.now()+5000
         measuring = true
-        await s.measure(this.probe)
+        await s.measure(this.probe,!(s===this.selected && this.lab==='process'))
         measuring = false
         if (!s.connected) return
         if (s === this.selected) {
@@ -283,7 +313,7 @@ struct Index {
         }
       }
       if (!s.connected) return
-      if (s.log.path && Date.now() >= s.nextLog) {
+      if (s.log.path && Date.now() >= s.nextLog && !(this.selected===s && this.lab==='training')) {
         await s.train(this.events)
         if (s === this.selected) {
           const previous = this.metrics[this.metric]
@@ -531,7 +561,8 @@ struct Index {
     if (!this.small) {
       TextInput({text:this.path,placeholder:'远程日志目录'}).onChange((v: string) => this.path=v)
       Row({space:8}) {
-        Button('内置看板').backgroundColor(this.external ? dim : blue).onClick(() => {
+        Button('综合看板').fontSize(14).layoutWeight(1).backgroundColor(blue).onClick(() => this.lab='training')
+        Button('标量').fontSize(14).layoutWeight(0.75).backgroundColor(this.external ? dim : blue).onClick(() => {
           this.external=false
           if (this.path.trim() && this.selected && this.selected.log.path !== this.path.trim()) {
             this.selected.changePath(this.path.trim())
@@ -542,7 +573,7 @@ struct Index {
             this.status='同步中'
           }
         })
-        Button('TensorBoard 链接').backgroundColor(this.external ? blue : dim).onClick(() => this.external=true)
+        Button('TensorBoard').fontSize(14).layoutWeight(1.2).backgroundColor(this.external ? blue : dim).onClick(() => this.external=true)
       }
     }
     if (this.external) {
@@ -688,13 +719,28 @@ struct Index {
   build() {
     Column() {
       Row({space:8}) {
-        Image($r('app.media.icon')).width(30).height(30)
-        Text(this.current || 'RemoteAnything').fontSize(18).fontWeight(700).fontColor(navy).layoutWeight(1)
-        if (this.small && this.selected && (this.page==='训练' || this.page==='资源')) {
+        if (this.lab) {
+          Button('‹').fontSize(24).width(40).height(40).accessibilityText('返回')
+            .backgroundColor('#EBF0FF').fontColor(blue).onClick(() => this.lab='')
+          Text(this.lab==='training'?'综合看板':this.lab==='git'?'Git Graph':'进程管理')
+            .fontSize(18).fontWeight(700).fontColor(navy).layoutWeight(1)
+        } else {
+          Image($r('app.media.icon')).width(30).height(30)
+          Text(this.current || 'RemoteAnything').fontSize(18).fontWeight(700).fontColor(navy).layoutWeight(1)
+            .maxLines(1).textOverflow({overflow:TextOverflow.Ellipsis})
+        }
+        Button('?').width(40).height(40).accessibilityText('本页帮助')
+          .backgroundColor('#EBF0FF').fontColor(blue).onClick(() => this.help())
+        if (!this.lab && this.small && this.selected && (this.page==='训练' || this.page==='资源')) {
           Button(this.page==='训练'?'CPU':'训练').onClick(() => this.page=this.page==='训练'?'资源':'训练')
         }
       }.padding(10).backgroundColor(Color.White).width('100%')
-      if (this.page==='终端') {
+      if (this.lab && this.selected) {
+        Lab({server:this.selected,kind:this.lab,foreground:this.foreground,
+          path:this.lab==='training'?this.path.trim():this.lab==='git'?this.selected.repository:'',
+          notify:(text:string) => { this.event(text) },
+          terminal:(text:string) => { this.command=text; this.lab=''; this.page='终端' }})
+      } else if (this.page==='终端') {
         this.terminalView()
       } else {
         Scroll() {
@@ -702,7 +748,16 @@ struct Index {
             if (this.info) { Text(this.info).fontColor('#AE3551').fontSize(13) }
             if (this.page==='服务器') { this.home() }
             else if (this.page==='连接') { this.loginForm() }
-            else if (this.page==='消息') {
+            else if (this.page==='更多') {
+              if (this.selected) {
+                Column({space:10}) {
+                  Text('工作区工具').width('100%').fontSize(18).fontWeight(700).fontColor(navy)
+                  Button('进程管理').width('100%').backgroundColor(blue).onClick(() => this.lab='process')
+                  Button('Git Graph').width('100%').backgroundColor('#EBF0FF').fontColor(blue).onClick(() => this.lab='git')
+                  Button('训练综合看板').width('100%').backgroundColor('#EBF0FF').fontColor(blue).onClick(() => this.lab='training')
+                }.panel()
+              }
+              Text('通知中心').fontSize(17).fontColor(navy).fontWeight(700)
               Button(this.notificationsEnabled?'关闭系统通知':'开启系统通知').onClick(() => this.alerts())
               ForEach(this.notices,(n: string) => { Text(n).fontColor(navy).panel() })
             } else if (this.page==='资源') { this.resourcesView() }
@@ -717,12 +772,12 @@ struct Index {
           }.padding(12).width('100%')
         }.layoutWeight(1).width('100%')
       }
-      if (!this.small || !this.current || (this.page!=='资源' && this.page!=='训练')) {
+      if (!this.lab && (!this.small || !this.current || (this.page!=='资源' && this.page!=='训练'))) {
         Row() {
           ForEach(this.tabs,(tab: string) => {
             Text(tab).fontSize(13).height(52).layoutWeight(1).textAlign(TextAlign.Center)
               .fontColor(this.page===tab?blue:dim).onClick(() => {
-                this.page = tab==='服务器' || tab==='消息' || this.selected ? tab : '服务器'
+                this.page = tab==='服务器' || tab==='更多' || this.selected ? tab : '服务器'
                 this.info = ''
                 this.privateKey = ''
                 this.pwd = ''

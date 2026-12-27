@@ -20,7 +20,12 @@ struct ToolsView: View {
             } footer: { Text("在 GPU 或训练指标旁点图钉，可在锁屏显示指标、趋势和采样时间。仅在应用可更新时同步。") }
             Section("服务器工具") {
                 NavigationLink { Radar(model:session.metrics) } label: { Label("GPU 资源雷达",systemImage:"scope") }
-                ForEach(Inspection.allCases,id:\.self) { tool in
+                if !session.remote.demo {
+                    ForEach([LabPage.process, .git, .training]) { page in
+                        Button { session.lab = page } label: { Label(page.title, systemImage:page.symbol) }
+                    }
+                }
+                ForEach(Inspection.allCases.filter { session.remote.demo || $0 == .gpu || $0 == .conda },id:\.self) { tool in
                     NavigationLink { InspectView(tool:tool,remote:session.remote) } label: {
                         Label(tool.rawValue,systemImage:tool.symbol)
                     }

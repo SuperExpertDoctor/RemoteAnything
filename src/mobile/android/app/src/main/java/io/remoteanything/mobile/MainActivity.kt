@@ -52,6 +52,31 @@ class MainActivity : Views() {
     var picker: ((Uri)->Unit)? = null
     lateinit var scroll: ScrollView
     private lateinit var frame: LinearLayout
+    private var bench: Workbench? = null
+    fun presentBench(server:Server,kind:String){
+        if(bench!=null || !server.online) return
+        bench=runCatching { Workbench(this,server,kind) }.getOrElse {
+            toast("请启用 Android 系统 WebView 后重试")
+            return
+        }
+        render()
+    }
+    fun leaveBench(target:Page?=null){
+        bench?.dispose()
+        bench=null
+        if(target!=null)open(target,current) else render()
+    }
+    @Deprecated("System memory hint")
+    override fun onTrimMemory(level:Int){
+        super.onTrimMemory(level)
+        if(!active && !isInPictureInPictureMode) {
+            if(level>=ComponentCallbacks2.TRIM_MEMORY_BACKGROUND){
+                bench?.dispose()
+                bench=null
+            }
+            servers.forEach { it.trimHistory() }
+        }
+    }
     private val events by lazy { assets.open("events.py").bufferedReader().use { it.readText() } }
     private val probe by lazy { assets.open("probe.py").bufferedReader().use { it.readText() } }
     private val tick = object: Runnable {
@@ -95,13 +120,17 @@ class MainActivity : Views() {
     override fun onStart() {
         super.onStart()
         active=true
+        bench?.foreground(true)
         if(terminalOwner==null && ::frame.isInitialized) refreshSoon()
     }
     override fun onStop() {
         active=false
+        bench?.foreground(false)
         super.onStop()
     }
     override fun onDestroy() {
+        bench?.dispose()
+        bench=null
         main.removeCallbacks(tick)
         main.removeCallbacks(redraw)
         picker=null
@@ -120,7 +149,7 @@ class MainActivity : Views() {
         render()
     }
     override fun onBackPressed() {
-        if(page!=Page.HOME) open(Page.HOME) else super.onBackPressed()
+        if(bench!=null)bench?.back() else if(page!=Page.HOME) open(Page.HOME) else super.onBackPressed()
     }
     override fun onActivityResult(code: Int, result: Int, data: Intent?) {
         super.onActivityResult(code,result,data)
@@ -156,6 +185,8 @@ class MainActivity : Views() {
         open(Page.MESSAGES)
     }
     fun open(p: Page, server: Server?=null) {
+        bench?.dispose()
+        bench=null
         page=p
         current=server
         if(page==Page.MESSAGES) unread=0
@@ -176,6 +207,9 @@ class MainActivity : Views() {
         prefs.edit().putString("servers",JSONArray(servers.map { it.address.json() }).toString()).apply()
     }
     fun disconnect(s: Server) {
+        if(bench?.server===s){ bench?.dispose();bench=null }
+        s.watches="[]"
+        s.terminalDraft=""
         val link=s.link
         s.link=null
         s.busy=false
@@ -331,14 +365,26 @@ class MainActivity : Views() {
         if(!s.sampling && now>=s.next) {
             s.sampling=true
             s.next=now+5000
+            val watches=if(bench?.server===s && bench?.page=="process")"[]" else s.watches
             samplingPool.execute {
-                val result=runCatching { link.python(probe,"RA_METRICS ") }
+                val result=runCatching {
+                    val request=if(watches=="[]")null else JSONObject().put("watches",JSONArray(watches))
+                    link.python(probe,"RA_METRICS ",request)
+                }
                 runOnUiThread {
                     if(link!==s.link) return@runOnUiThread
                     s.sampling=false
                     runCatching {
                         val cap = 2160 / maxOf(1,servers.count { it.online })
-                        s.append(result.getOrThrow(),System.currentTimeMillis()-now,cap)
+                        val data=result.getOrThrow()
+                        s.append(data,System.currentTimeMillis()-now,cap)
+                        if(s.watches==watches && data.has("watchState") && !(bench?.server===s&&bench?.page=="process")){
+                            val updated=data.getString("watchState")
+                            if(updated.length<=65536)s.watches=updated
+                            val exits=data.optJSONArray("exits")?:JSONArray()
+                            for(i in 0 until minOf(32,exits.length()))
+                                notice(s.address.name+" · 监视进程已退出 · PID "+exits.optInt(i))
+                        }
                         s.lastResponseMs=SystemClock.elapsedRealtime()
                         s.issue=""
                         val idle=s.latest!!.gpus.filter { idle(it) }.map { it.index }.toSet()
@@ -352,6 +398,7 @@ class MainActivity : Views() {
             }
         }
         val tr=s.training ?: return
+        if(bench?.server===s&&bench?.page=="training")return
         if(tr.busy || now<tr.next) return
         tr.busy=true
         val request=tr.request()
@@ -378,6 +425,17 @@ class MainActivity : Views() {
         if(isDestroyed) return
         main.removeCallbacks(redraw)
         refreshPending=false
+        bench?.let { sheet ->
+            if(!isInPictureInPictureMode){
+                if(frame.tag!==sheet){
+                    frame.removeAllViews()
+                    frame.tag=sheet
+                    sheet.show(frame)
+                }
+                return
+            }
+        }
+        frame.tag=null
         val y=if(keep && ::scroll.isInitialized) scroll.scrollY else 0
         frame.removeAllViews()
         frame.setBackgroundColor(BG)
@@ -455,6 +513,18 @@ class MainActivity : Views() {
                     setCompoundDrawables(headerIcon(HeaderIcon.PIP),null,null,null)
                 }
             }
+        }
+        val guide=when(page){
+            Page.STATUS,Page.RADAR->"resources"
+            Page.TRAIN->"tensorboard"
+            Page.FILES,Page.TERMINAL->"files"
+            Page.SETTINGS,Page.MESSAGES->"settings"
+            else->"mobile"
+        }
+        head.button("?"){openGuide(guide)}.apply{
+            minWidth=dp(38)
+            background=null
+            contentDescription="本页帮助"
         }
         frame.attach(head)
         val shell=page==Page.TERMINAL && s!=null

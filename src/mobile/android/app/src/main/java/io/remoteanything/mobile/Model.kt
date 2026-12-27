@@ -188,6 +188,14 @@ class Server(val address: Address) {
     var terminalBuffer: TerminalBuffer? = null
     val online get() = link?.connected == true
     var training: Training? = null
+    var terminalDraft = ""
+    var watches = "[]"
+    var repository = ""
+    fun trimHistory(){
+        while(history.size>60)history.removeFirst()
+        terminal=terminal.takeLast(24576)
+        if(!online) entries=emptyList()
+    }
     var terminal = ""
     var directory = "."
     var entries = emptyList<com.jcraft.jsch.ChannelSftp.LsEntry>()

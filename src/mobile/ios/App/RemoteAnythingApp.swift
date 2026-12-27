@@ -24,6 +24,7 @@ struct RootView: View {
         Group {
             if let selected = workspace.selected {
                 ServerView(session:selected).id(selected.id)
+                    .modifier(LabPresentation(session:selected))
             } else { Servers() }
         }
         .sheet(isPresented:$workspace.showServers) { Servers() }
@@ -62,6 +63,15 @@ struct RootView: View {
             Button("好",role:.cancel) {}
         } message: { Text(workspace.issue ?? "") }
         .overlay { if phase == .background { Rectangle().fill(.regularMaterial).ignoresSafeArea() } }
+    }
+}
+
+private struct LabPresentation: ViewModifier {
+    @ObservedObject var session: HostSession
+    func body(content: Content) -> some View {
+        content.fullScreenCover(item:$session.lab) { page in
+            WorkbenchSheet(session:session,page:page)
+        }
     }
 }
 
@@ -110,7 +120,8 @@ struct ServerView: View {
                         }
                     }.accessibilityLabel("切换服务器")
                 }
-                ToolbarItem(placement:.topBarTrailing) {
+                ToolbarItemGroup(placement:.topBarTrailing) {
+                    HelpLink(slug: ["resources","tensorboard","files","files","apple"][item.rawValue])
                     Button { workspace.showNotices = true } label: {
                         Image(systemName:"bell").overlay(alignment:.topTrailing) {
                             if workspace.notices.contains(where:\.unread) {
@@ -134,7 +145,7 @@ struct ServerView: View {
     @ViewBuilder private func screen(_ pane:Pane) -> some View {
         switch pane {
         case .resources: ResourceView(model:session.metrics, remote:session.remote, samplingFailed:session.stale)
-        case .training: TrainingView(model:session.metrics,remote:session.remote)
+        case .training: TrainingView(model:session.metrics,remote:session.remote,showLab:{ session.lab = .training })
         case .terminal: TerminalView(session:session,log:session.console)
         case .files: FilesView(session:session,browser:session.files)
         case .tools: ToolsView(session:session,live:workspace.live)

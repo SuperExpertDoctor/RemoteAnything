@@ -147,7 +147,13 @@ fun MainActivity.terminal(body: TerminalLayout,s: Server) = with(body) {
         setPadding(dp(8),dp(5),dp(8),dp(6))
     }
     val composer=stack(true)
-    val command=composer.field("输入命令",weight=1f).apply {
+    val command=composer.field("输入命令",value=s.terminalDraft,weight=1f).apply {
+        setSelection(text.length)
+        addTextChangedListener(object: android.text.TextWatcher {
+            override fun afterTextChanged(x:android.text.Editable?) { s.terminalDraft=x.toString().take(8192) }
+            override fun beforeTextChanged(t:CharSequence?,a:Int,b:Int,c:Int){}
+            override fun onTextChanged(t:CharSequence?,a:Int,b:Int,c:Int){}
+        })
         typeface=Typeface.MONOSPACE
         background=rounded(surface,12).apply { setStroke(dp(1),0xff395073.toInt()) }
         setTextColor(WHITE)
@@ -333,18 +339,11 @@ private fun MainActivity.inspect(s: Server,title: String,command: String) {
 fun MainActivity.tools(body: LinearLayout,s: Server) = with(body) {
     label("工作区工具",20,INK,true)
     card {
-        button("进程监视  ·  PID / CPU / RSS") { inspect(s,"进程监视","ps -u \"$(id -u)\" -o pid,%cpu,rss,stat,comm --sort=-rss | head -61") }
+        button("进程管理  ·  监督、脚本与端口",true) { presentBench(s,"process") }
+        button("Git Graph  ·  提交与更改") { presentBench(s,"git") }
+        button("训练综合看板") { presentBench(s,"training") }
         button("GPU 进程与显存") { inspect(s,"GPU 进程","nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv 2>&1") }
-        button("监听端口") { inspect(s,"监听端口","ss -lnt 2>&1 | head -100") }
         button("Conda 环境") { inspect(s,"Conda 环境","conda env list 2>&1") }
-        button("Git 提交图  ·  只读") {
-            val form=stack()
-            val path=form.field("仓库路径",s.directory)
-            dialog("Git 提交图",form,"查看") {
-                inspect(s,"Git 提交图","git -C "+quote(path.text.toString())+" log --graph --decorate --oneline -60 2>&1")
-                true
-            }
-        }
     }
     card {
         button("GPU 雷达") { open(Page.RADAR) }

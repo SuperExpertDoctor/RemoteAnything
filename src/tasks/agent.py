@@ -1,0 +1,504 @@
+"""Linux process helper. Executed over SSH without installing a service."""
+
+import os
+import pwd
+import time
+import signal
+import socket
+import subprocess
+import secrets
+import shlex
+import shutil
+import re
+import itertools
+from pathlib import Path
+
+uid = os.geteuid()
+user = pwd.getpwuid(uid).pw_name
+hz = os.sysconf("SC_CLK_TCK")
+uptime = float(Path("/proc/uptime").read_text().split()[0])
+
+
+def info(pid, others=False):
+    p = Path("/proc", str(pid))
+    owner = p.stat().st_uid
+    if pid <= 1 or pid == os.getpid() or (owner != uid and not others):
+        return
+    try:
+        username = pwd.getpwuid(owner).pw_name
+    except KeyError:
+        username = str(owner)
+    stat = (p / "stat").read_text(errors="replace")
+    parts = stat.rsplit(")", 1)[1].split()
+    if parts[0] in ("Z", "X", "x"):
+        return
+    name = stat[stat.index("(") + 1 : stat.rindex(")")][:128]
+    start = int(parts[19])
+    elapsed = max(0.01, uptime - start / hz)
+    cpu = round(100 * (int(parts[11]) + int(parts[12])) / hz / elapsed, 1)
+    try:
+        cwd = os.readlink(p / "cwd")
+    except OSError:
+        cwd = "—"
+    return dict(
+        pid=pid,
+        name=name,
+        user=username,
+        uid=owner,
+        foreign=owner != uid,
+        pgid=int(parts[2]),
+        start=start,
+        cwd=cwd,
+        rss=round(int(parts[21]) * os.sysconf("SC_PAGE_SIZE") / 1048576, 1),
+        cpu=cpu,
+        since=int(time.time() - elapsed),
+    )
+
+
+def processes(others=False):
+    for p in Path("/proc").iterdir():
+        if p.name.isdigit():
+            try:
+                row = info(int(p.name), others)
+                if row:
+                    yield row
+            except (ValueError, IndexError, OSError):
+                pass
+
+
+def available(port):
+    try:
+        with socket.socket() as s:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            s.bind(("127.0.0.1", port))
+            s.listen()
+            return True
+    except OSError:
+        return False
+
+
+def owns_socket(base, inodes):
+    for fd in (base / "fd").iterdir():
+        try:
+            if os.readlink(fd) in inodes:
+                return True
+        except OSError:
+            pass
+    return False
+
+
+def inspect_port(port):
+    inodes = set()
+    owners = set()
+    for f in ["/proc/net/tcp", "/proc/net/tcp6"]:
+        if not os.path.isfile(f):
+            continue
+        with open(f) as stream:
+            next(stream, None)
+            for line in stream:
+                parts = line.split()
+                if int(parts[1].split(":")[1], 16) == port and parts[3] == "0A":
+                    owners.add(int(parts[7]))
+                    inodes.add("socket:[" + parts[9] + "]")
+    if not inodes and available(port):
+        return dict(name="空闲", free=True)
+    found = []
+    for item in processes(others=uid == 0):
+        base = Path("/proc", str(item["pid"]))
+        try:
+            if owns_socket(base, inodes):
+                try:
+                    with (base / "cmdline").open("rb") as args:
+                        words = args.read(8192).decode(errors="replace").split("\0")
+                    item["board"] = any(
+                        os.path.basename(s) in ("tensorboard", "tensorboard.main")
+                        for s in words[:5]
+                    )
+                    if item["board"]:
+                        for i, s in enumerate(words[:-1]):
+                            if s == "--logdir":
+                                item["logdir"] = words[i + 1]
+                            if s.startswith("--logdir="):
+                                item["logdir"] = s[9:]
+                except OSError:
+                    pass
+                found.append(item)
+        except OSError:
+            pass
+    if uid != 0 and owners - {uid}:
+        return dict(name="占用或无权限", cwd="—", permission=True)
+    if len(found) == 1:
+        return found[0]
+    return dict(
+        name="多个进程共享" if found else "占用或无权限",
+        cwd="—",
+        permission=not found and uid != 0 and bool(inodes),
+    )
+
+
+PROTECTED = {
+    "systemd",
+    "init",
+    "sshd",
+    "sshd-session",
+    "sudo",
+    "dbus-daemon",
+    "tmux: server",
+}
+
+
+def ident(pid, others=False):
+    try:
+        return info(pid, others)
+    except (ValueError, IndexError, OSError):
+        return None
+
+
+def marked(pid, token):
+    if not token or not re.fullmatch("[a-f0-9]{24}", token):
+        return False
+    try:
+        with open("/proc/%d/environ" % pid, "rb") as env:
+            return ("RA_JOB=" + token).encode() in env.read(131072).split(b"\0")
+    except OSError:
+        return False
+
+
+def same(now, item):
+    return (
+        now
+        and now["start"] == item["start"]
+        and now["uid"] == item.get("uid", uid)
+        and (
+            marked(now["pid"], item["token"])
+            if item.get("token")
+            else now["name"] == item["name"]
+        )
+    )
+
+
+def act(item, port, force):
+    pid = int(item["pid"])
+    fd = None
+    try:
+        if pid <= 1 or pid in {os.getpid(), os.getppid()}:
+            return "受保护的进程"
+        if hasattr(os, "pidfd_open") and hasattr(signal, "pidfd_send_signal"):
+            try:
+                fd = os.pidfd_open(pid)
+            except OSError:
+                pass
+        now = ident(pid, uid == 0)
+        if not same(now, item):
+            return "身份已变化，已跳过"
+        if now["name"] in PROTECTED:
+            return "受保护的进程"
+        if port:
+            owner = inspect_port(port)
+            if owner.get("pid") != pid or not same(owner, item):
+                return "端口已变化，已跳过"
+        sig = signal.SIGKILL if force else signal.SIGTERM
+        if item.get("token") and now["pgid"] == pid and same(ident(pid), item):
+            # A detached process group we created, never the client's SSH group.
+            os.killpg(pid, sig)
+        elif fd is not None:
+            signal.pidfd_send_signal(fd, sig)
+        elif same(ident(pid, uid == 0), item):
+            os.kill(pid, sig)
+        else:
+            return "身份已变化，已跳过"
+        return "已发送退出请求"
+    except ProcessLookupError:
+        return "已退出"
+    except OSError:
+        return "无法操作，请检查权限"
+    finally:
+        if fd is not None:
+            os.close(fd)
+
+
+def capabilities(req):
+    """Read-only discovery. Never execute a workspace interpreter to list it."""
+    home = Path.home()
+    managers = {}
+    envs = []
+    seen = set()
+    workspace = req.get("workspace", "")
+    bases = [
+        home / name
+        for name in (
+            "miniconda3",
+            "anaconda3",
+            "miniforge3",
+            "mambaforge",
+            "micromamba",
+        )
+    ]
+    bases += [
+        Path("/opt") / name
+        for name in ("conda", "miniconda3", "anaconda3", "miniforge3")
+    ]
+    for v in ("CONDA_PREFIX", "MAMBA_ROOT_PREFIX"):
+        if os.getenv(v):
+            bases.insert(0, Path(os.environ[v]))
+    search = [home / ".local/bin", home / ".pyenv/bin", home / ".cargo/bin"] + [
+        b / "bin" for b in bases
+    ]
+    for key in (
+        "tmux",
+        "nohup",
+        "bash",
+        "python3",
+        "python",
+        "conda",
+        "mamba",
+        "micromamba",
+        "uv",
+        "poetry",
+        "pipenv",
+        "pyenv",
+        "virtualenv",
+        "pip",
+        "pip3",
+    ):
+        exe = shutil.which(key)
+        if not exe and key not in ("tmux", "nohup", "bash"):
+            exe = shutil.which(key, path=os.pathsep.join(map(str, search)))
+        if exe and os.path.isabs(exe):
+            managers[key] = exe
+    if managers.get("conda"):
+        bases.insert(0, Path(managers["conda"]).parent.parent)
+
+    def add(exe, kind, name):
+        path = str(exe)
+        if len(envs) >= 96 or path in seen or len(path) > 4096:
+            return
+        if os.path.isabs(path) and os.path.isfile(path) and os.access(path, os.X_OK):
+            seen.add(path)
+            envs.append(dict(source=kind, name=name, path=path))
+
+    def env(prefix, kind):
+        add(prefix / "bin/python", kind, prefix.name)
+
+    def scan(parent, kind):
+        try:
+            for p in sorted(itertools.islice(parent.iterdir(), 128)):
+                if len(envs) >= 96:
+                    return
+                env(p, kind)
+        except OSError:
+            pass
+
+    for key in ("python3", "python"):
+        if key in managers:
+            add(managers[key], "PATH", key)
+    if workspace and len(workspace) < 4096:
+        root = Path(workspace).expanduser().absolute()
+        for name in (".venv", "venv", "env"):
+            env(root / name, "venv")
+    if os.getenv("VIRTUAL_ENV"):
+        env(Path(os.environ["VIRTUAL_ENV"]), "venv")
+    try:
+        with (home / ".conda/environments.txt").open() as stream:
+            for line in stream.read(32768).splitlines()[:128]:
+                if line.startswith("/"):
+                    env(Path(line), "Conda")
+    except (OSError, UnicodeError):
+        pass
+    for base in dict.fromkeys(bases):
+        env(base, "Conda")
+        scan(base / "envs", "Conda")
+    for path, kind in [
+        (home / ".conda/envs", "Conda"),
+        (home / ".pyenv/versions", "pyenv"),
+        (home / ".cache/pypoetry/virtualenvs", "Poetry"),
+        (home / ".local/share/virtualenvs", "Pipenv"),
+        (home / ".virtualenvs", "venv"),
+        (home / ".local/share/uv/python", "uv"),
+    ]:
+        scan(path, kind)
+    return {"tools": managers, "envs": envs}
+
+
+def launch(d):
+    path = Path(d["script"]).expanduser().absolute()
+    if path.suffix.lower() not in (".sh", ".py") or not path.is_file():
+        raise ValueError("找不到 .py 或 .sh 文件")
+    if not os.access(path, os.R_OK):
+        raise ValueError("脚本不可读")
+    cwd = Path(d["cwd"]).expanduser().absolute() if d.get("cwd") else path.parent
+    if not cwd.is_dir():
+        raise ValueError("工作目录不存在")
+    argv = d.get("args", [])
+    if (
+        not isinstance(argv, list)
+        or len(argv) > 256
+        or any(not isinstance(x, str) or "\0" in x for x in argv)
+        or sum(map(len, argv)) > 16384
+    ):
+        raise ValueError("脚本参数无效或过长")
+    py = path.suffix.lower() == ".py"
+    interpreter = (d.get("interpreter") or "python3") if py else "bash"
+    interpreter = os.path.expanduser(interpreter)
+    if not interpreter.startswith("/") and interpreter not in (
+        "python",
+        "python3",
+        "bash",
+    ):
+        raise ValueError("请提供解释器的绝对路径")
+    exe = shutil.which(interpreter)
+    if not exe or not os.path.isabs(exe):
+        raise ValueError("找不到解释器")
+    token = secrets.token_hex(12)
+    session = ""
+    if py and not re.fullmatch(r"python(?:\d+(?:\.\d+)*)?(?:t)?", Path(exe).name):
+        raise ValueError("请指定 Python 解释器")
+    extra = {}
+    if py:
+        prefix = Path(exe).parent.parent
+        extra["PATH"] = (
+            str(Path(exe).parent) + os.pathsep + os.environ.get("PATH", "/usr/bin:/bin")
+        )
+        if (prefix / "conda-meta").is_dir():
+            extra.update(CONDA_PREFIX=str(prefix), CONDA_DEFAULT_ENV=prefix.name)
+        elif (prefix / "pyvenv.cfg").is_file():
+            extra["VIRTUAL_ENV"] = str(prefix)
+    cmd = [exe, str(path)] + argv
+    mode = d["mode"]
+    null = subprocess.DEVNULL
+    env = dict(os.environ, RA_JOB=token)
+    env.update(extra)
+    code = None
+    if mode == "tmux":
+        tmux = shutil.which("tmux")
+        if not tmux:
+            raise ValueError("未安装 tmux，请改用 nohup")
+        session = "ra-job-" + token
+        # Use a single quoted shell command; legacy tmux does not support -e.
+        command = (
+            "exec env RA_JOB="
+            + token
+            + " "
+            + " ".join(
+                shlex.quote(v) for v in [k + "=" + v for k, v in extra.items()] + cmd
+            )
+        )
+        result = subprocess.run(
+            [
+                tmux,
+                "new-session",
+                "-d",
+                "-s",
+                session,
+                "-c",
+                str(cwd),
+                "-P",
+                "-F",
+                "#{pane_pid}",
+                command,
+            ],
+            stdin=null,
+            stdout=subprocess.PIPE,
+            stderr=null,
+            timeout=5,
+        )
+        if result.returncode or not result.stdout.strip().isdigit():
+            raise ValueError("tmux 启动失败，请检查版本或改用 nohup")
+        pid = int(result.stdout)
+    elif mode == "nohup":
+        if not shutil.which("nohup"):
+            raise ValueError("未安装 nohup")
+        # The fixed wrapper never interprets data from argv as shell code.
+        child = [
+            "sh",
+            "-c",
+            'cd -- "$1" && shift && exec nohup "$@"',
+            "ra",
+            str(cwd),
+        ] + cmd
+        pid = os.posix_spawn(
+            "/bin/sh",
+            child,
+            env,
+            setsid=True,
+            file_actions=[
+                (os.POSIX_SPAWN_OPEN, i, os.devnull, os.O_RDWR, 0) for i in range(3)
+            ],
+        )
+    else:
+        raise ValueError("启动方式无效")
+    time.sleep(0.16)
+    row = None
+    for _ in range(25):
+        if mode == "nohup":
+            done, status = os.waitpid(pid, os.WNOHANG)
+            if done:
+                code = (
+                    os.waitstatus_to_exitcode(status)
+                    if hasattr(os, "waitstatus_to_exitcode")
+                    else status >> 8
+                )
+                break
+        row = ident(pid)
+        if not row or marked(pid, token):
+            break
+        time.sleep(0.04)
+    if row and not marked(pid, token):
+        raise ValueError("已发出启动请求，无法验证进程，请刷新列表")
+    return dict(
+        pid=pid,
+        script=str(path),
+        cwd=str(cwd),
+        session=session,
+        mode=mode,
+        token=token,
+        name=row["name"] if row else path.name,
+        start=row["start"] if row else -1,
+        uid=uid,
+        running=bool(row),
+        code=code,
+    )
+
+
+def dispatch(req):
+    action = req["action"]
+    port = int(req.get("port", 0))
+    if not 0 <= port <= 65535:
+        raise ValueError("端口无效")
+    items = req.get("items", [])
+    if len(items) > 64:
+        raise ValueError("一次最多操作 64 个进程")
+    if action == "capabilities":
+        return capabilities(req)
+    if action == "launch":
+        return launch(req)
+    if action == "status":
+        return [same(ident(int(x["pid"])), x) is True for x in items]
+    if action == "list":
+        return list(itertools.islice(processes(bool(req.get("others"))), 4096))
+    if action == "inspect" and port:
+        row = inspect_port(port)
+        if not row.get("free"):
+            row["suggest"] = next((i for i in range(6006, 6134) if available(i)), None)
+        return row
+    if action == "end" and items and (not port or len(items) == 1):
+        result = [
+            str(x["pid"]) + " " + act(x, port, bool(req.get("force"))) for x in items
+        ]
+        pending = {
+            i for i, line in enumerate(result) if line.endswith("已发送退出请求")
+        }
+        until = time.monotonic() + 1.8
+        while pending and time.monotonic() < until:
+            time.sleep(0.10)
+            pending = {
+                i
+                for i in pending
+                if same(ident(int(items[i]["pid"]), uid == 0), items[i])
+            }
+        for i in pending:
+            result[i] += " · 仍在运行"
+        if port and not pending and not inspect_port(port).get("free"):
+            result[0] += " · 端口未释放"
+        return result
+    raise ValueError("操作无效")
