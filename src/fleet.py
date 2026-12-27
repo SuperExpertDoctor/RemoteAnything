@@ -255,6 +255,8 @@ class Connection:
                         missed += 1
                         if missed >= 2:
                             raise ConnectionError("连续两次 SSH 探测无响应。") from e
+                        # The first missed heartbeat is a warning, not a disconnect.
+                        self.emit("latency", None)
                         probe = time.monotonic() + 3
                         continue
                     self.emit("latency", 1000 * (time.monotonic() - begin))

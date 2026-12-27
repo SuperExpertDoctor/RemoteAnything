@@ -4,7 +4,7 @@ import { picker, fileIo as fs } from '@kit.CoreFileKit'
 import { util } from '@kit.ArkTS'
 import { notificationManager } from '@kit.NotificationKit'
 import { call } from 'libmetrics.so'
-import { Server, Host, GPU, Snapshot, Trace, quoted } from './Monitor'
+import { Server, Host, GPU, Snapshot, Trace, quoted, NetworkState } from './Monitor'
 
 const navy = '#14223E'
 const blue = '#315AE7'
@@ -78,6 +78,7 @@ struct Index {
   @State private current: string = ''
   @State private online: string[] = []
   @State private state: Snapshot = new Snapshot()
+  @State private network: NetworkState = NetworkState.Offline
   @State private notices: string[] = []
   @State private command: string = ''
   @State private terminal: string = ''
@@ -155,6 +156,7 @@ struct Index {
       this.metrics = []
       this.metric = 0
       this.state = new Snapshot()
+      this.network = NetworkState.Offline
       this.command = ''
       this.path = ''
       this.terminal = ''
@@ -167,6 +169,7 @@ struct Index {
     this.selected = s
     this.current = s.address.name
     this.state = s.snapshot
+    this.network = s.networkState()
     this.terminal = s.terminal
     this.path = s.log.path
     this.metrics = s.trace.slice()
@@ -243,18 +246,29 @@ struct Index {
   }
 
   private poll(): void {
+    // Mark slow samples even when the previous SSH request has not returned.
+    if (this.selected) {
+      const network = this.selected.networkState()
+      if (this.network !== network) this.network = network
+    }
     this.sessions.forEach((s: Server) => {
       if (!s.busy && s.connected) this.sample(s)
     })
   }
   private async sample(s: Server): Promise<void> {
     s.busy = true
+    let measuring = false
     try {
       if (Date.now() > s.next) {
         s.next = Date.now()+5000
+        measuring = true
         await s.measure(this.probe)
+        measuring = false
         if (!s.connected) return
-        if (s === this.selected) this.state = s.snapshot
+        if (s === this.selected) {
+          this.state = s.snapshot
+          this.network = s.networkState()
+        }
         s.notices.splice(0).forEach((note: string) => this.event(s.address.name+' · '+note))
         if (s.link && await call(s.sessionId,'serving',[]) === 'no') {
           if (!s.connected) return
@@ -282,8 +296,13 @@ struct Index {
     } catch (err) {
       if (!s.connected) return
       const reason = (err as Error).message
-      if (s === this.selected) this.info = reason
-      if (reason.includes('SSH 通道') || reason.includes('超时')) {
+      const disconnected = reason.includes('SSH 通道') || reason.includes('超时')
+      if (measuring) {
+        s.sampleFailed = true
+        if (s === this.selected) this.network = s.networkState()
+      }
+      if (s === this.selected && (!measuring || disconnected)) this.info = reason
+      if (disconnected) {
         this.event(s.address.name+' · SSH 连接异常')
         await this.close(s)
       }
@@ -415,19 +434,60 @@ struct Index {
     Button('＋  添加 SSH 连接').backgroundColor(blue).onClick(() => this.form())
   }
 
+  private stateColor(): string {
+    if (this.network === NetworkState.Healthy) return '#00725F'
+    if (this.network === NetworkState.Offline) return '#B0334E'
+    return this.network === NetworkState.Waiting ? dim : '#925500'
+  }
+  private stateTint(): string {
+    if (this.network === NetworkState.Healthy) return '#E0F6EE'
+    if (this.network === NetworkState.Offline) return '#FFEAF0'
+    return this.network === NetworkState.Waiting ? '#F3F6FC' : '#FFF1D7'
+  }
+  @Builder
+  private rateTile(label: string, rate: string, upload: boolean) {
+    Column({space:6}) {
+      Text(label).fontColor(upload ? blue : '#007A68').fontSize(13).fontWeight(600)
+      Text(this.network === NetworkState.Healthy ? rate : '—')
+        .fontColor(navy).fontWeight(700).minFontSize(11).maxFontSize(17).maxLines(1)
+    }.layoutWeight(1).padding(11).borderRadius(12).alignItems(HorizontalAlign.Start)
+      .backgroundColor(upload ? '#F3F6FC' : '#EEF9F6')
+  }
+  @Builder
+  private networkCard() {
+    Column({space:10}) {
+      Row({space:8}) {
+        Text('网络速率').fontSize(17).fontWeight(700).fontColor(navy).layoutWeight(1)
+        Row({space:5}) {
+          Circle().width(7).height(7).fill(this.stateColor())
+          Text(this.network).fontSize(12).fontColor(this.stateColor()).fontWeight(600)
+        }.padding({left:10,right:10,top:5,bottom:5}).borderRadius(18).backgroundColor(this.stateTint())
+      }.width('100%')
+      Row({space:8}) {
+        this.rateTile('↓ 接收',this.state.receive,false)
+        this.rateTile('↑ 上传',this.state.upload,true)
+      }.width('100%')
+      if (this.network === NetworkState.Failed) {
+        Text('资源采集失败，请检查远端 Python 3 和目录权限。').fontSize(12).fontColor(this.stateColor())
+      }
+      if (this.state.time) {
+        Text(this.state.time + ' 采样   ·   耗时 ' + this.state.latency + ' ms').fontSize(12).fontColor(dim)
+      }
+    }.panel().alignItems(HorizontalAlign.Start)
+  }
   @Builder
   private resourcesView() {
     Column({space:8}) {
       Text('CPU   '+this.state.cpu).fontColor(blue).fontWeight(700).fontSize(22)
       Canvas(this.drawing).width('100%').height(this.small ? 56 : 124).onReady(() => this.draw())
-      Text(this.state.time + ' 更新').fontSize(12).fontColor(dim)
+      if (this.state.time) { Text(this.state.time + ' 更新').fontSize(12).fontColor(dim) }
       if (!this.small) {
         Text('内存  '+this.state.memory).fontColor(navy)
-        Text(this.state.network).fontColor(green)
         ForEach(this.state.disks,(s: string) => { Text(s).fontColor(dim).fontSize(14) })
       }
     }.panel()
     if (!this.small) {
+      this.networkCard()
       ForEach(this.state.cards,(g: GPU) => {
         Column({space:6}) {
           Text(g.label).fontWeight(700).fontColor(navy)

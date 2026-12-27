@@ -10,6 +10,7 @@ import uuid
 from PySide6.QtWidgets import QDialog, QMessageBox, QScrollArea, QWidget
 
 from host_charts import HostCharts
+from telemetry import NetworkStatus
 from visual import (
     BLUE,
     GRAY,
@@ -34,11 +35,13 @@ def snapshot(nodes, title, seconds):
     for n in nodes:
         if not n.active:
             continue
+        link = n.host.network_status(n.server.interval, bool(n.error))
         entries.append(
             dict(
                 name=n.server.name,
                 interval=n.server.interval,
-                connection=n.host.summary(),
+                connection=n.host.summary(link),
+                network_current=link.show_speed,
                 network=series(n.host.network),
                 disks=list(n.host.disks),
                 cpu=series(n.cpu.samples),
@@ -151,7 +154,11 @@ def detail(w, path):
                 charts.refresh(
                     entry["network"],
                     entry["disks"],
-                    tr("采样时 · ") + entry["connection"][0],
+                    NetworkStatus(
+                        tr("采样时 · ") + entry["connection"][0],
+                        "neutral",
+                        entry.get("network_current", True),
+                    ),
                     entry["interval"],
                     obj["window"],
                     obj["time"],

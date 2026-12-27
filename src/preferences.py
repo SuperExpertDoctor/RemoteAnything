@@ -19,7 +19,7 @@ from desktop import autorun
 from titlebar import TitleBar
 from visual import GRAY, INK, button, frame, label, layout, line
 
-VERSION = "1.5.0"
+VERSION = "1.5.1"
 MODES = {
     "ask": "每次询问",
     "tray": "最小化到系统托盘",

@@ -25,6 +25,7 @@ class MainActivity : Views() {
     private val samplingPool = Executors.newFixedThreadPool(3)
     private val cleanup = Executors.newSingleThreadExecutor()
     private var refreshPending = false
+    private var displayedNetwork: NetworkState? = null
     private val redraw = Runnable {
         refreshPending = false
         if(active || isInPictureInPictureMode) render()
@@ -57,6 +58,11 @@ class MainActivity : Views() {
         override fun run() {
             if (active || isInPictureInPictureMode) {
                 for(s in servers) poll(s)
+                // A stalled request has no callback to change the badge. Reuse the
+                // existing tick and redraw once when crossing the freshness limit.
+                val host=current
+                if(page==Page.STATUS && host!=null && !isInPictureInPictureMode &&
+                    host.networkState(SystemClock.elapsedRealtime())!=displayedNetwork) refreshSoon()
             }
             main.postDelayed(this,1000)
         }
@@ -294,6 +300,7 @@ class MainActivity : Views() {
                 s.busy=false
                 result.onSuccess {
                     s.history.clear()
+                    s.lastResponseMs=SystemClock.elapsedRealtime()
                     s.idle=emptySet()
                     s.alerted=emptySet()
                     saveServers()
@@ -332,6 +339,7 @@ class MainActivity : Views() {
                     runCatching {
                         val cap = 2160 / maxOf(1,servers.count { it.online })
                         s.append(result.getOrThrow(),System.currentTimeMillis()-now,cap)
+                        s.lastResponseMs=SystemClock.elapsedRealtime()
                         s.issue=""
                         val idle=s.latest!!.gpus.filter { idle(it) }.map { it.index }.toSet()
                         val stable=s.idle.intersect(idle)
@@ -572,8 +580,11 @@ class MainActivity : Views() {
     }
     private fun LinearLayout.status(s: Server) {
         label("资源监视",22,INK,true)
-        if(s.issue.isNotBlank()) label(s.issue+(if(s.latest!=null) " · 显示上次采集" else ""),13,RED)
-        val latest=s.latest ?: run { if(s.online) label("等待服务器数据…"); return }
+        val state=s.networkState(SystemClock.elapsedRealtime())
+        displayedNetwork=state
+        if(s.issue.isNotBlank() && state!=NetworkState.OFFLINE)
+            label(s.issue+(if(s.latest!=null) " · 显示上次采集" else ""),13,RED)
+        val latest=s.latest ?: run { network(state,emptyList()); return }
         row { for(n in listOf(5,30,60)) button("$n 分钟",minutes==n,1f) { minutes=n; render() } }
         val records=s.history.filter { latest.time-it.time<minutes*60000 }
         card {
@@ -582,12 +593,7 @@ class MainActivity : Views() {
             label("系统内存    "+size(latest.memory[0]*1024)+" / "+size(latest.memory[1]*1024),15,INK,true)
             attach(Plot(context,listOf(indexed(records.map { 100*it.memory[0]/it.memory[1] }))),h=110)
         }
-        card {
-            label("网络速率",17,INK,true)
-            label("↓ "+size(latest.rates[1])+"/s     ↑ "+size(latest.rates[2])+"/s",14,BLUE)
-            attach(Plot(context,listOf(1,2).map { n -> indexed(records.map { it.rates[n] }) }),h=145)
-            label(stamp(latest.time)+" 更新   ·   采集耗时 "+latest.latency+" ms",12,SUB)
-        }
+        network(state,records)
         card {
             label("存储空间",17,INK,true)
             for(row in s.disks.rows()) {
@@ -597,6 +603,61 @@ class MainActivity : Views() {
         }
         for(g in latest.gpus) gpu(s,g)
     }
+    private fun LinearLayout.network(state: NetworkState, records: List<Snapshot>) = card {
+        val latest=records.lastOrNull()
+        val (ink,fill)=when(state) {
+            NetworkState.HEALTHY -> 0xff00725f.toInt() to 0xffe0f6ee.toInt()
+            NetworkState.OFFLINE -> RED to 0xffffeaf0.toInt()
+            NetworkState.DELAYED,NetworkState.FAILED -> 0xff925500.toInt() to 0xfffff1d7.toInt()
+            else -> SUB to BG
+        }
+        row {
+            label("网络速率",17,INK,true,1f)
+            label(state.title,12,ink,true).apply {
+                background=rounded(fill,18)
+                compoundDrawablePadding=dp(5)
+                setCompoundDrawables(rounded(ink,4).apply { setBounds(0,0,dp(7),dp(7)) },null,null,null)
+                setPadding(dp(10),dp(5),dp(10),dp(5))
+            }
+        }
+        val colors=intArrayOf(0xff007a68.toInt(),BLUE)
+        row {
+            for(n in 1..2) {
+                val rate=latest?.rates?.get(n) ?: -1.0
+                val value=if(state==NetworkState.HEALTHY && rate.isFinite() && rate>=0) size(rate)+"/s" else "—"
+                attach(stack().apply {
+                    background=rounded(if(n==1) 0xffeef9f6.toInt() else BG,12)
+                    setPadding(dp(7),dp(2),dp(7),dp(3))
+                    label(if(n==1) "↓ 接收" else "↑ 上传",13,colors[n-1],true)
+                    label(value,17,INK,true).apply {
+                        maxLines=1
+                        setAutoSizeTextTypeUniformWithConfiguration(11,17,1,android.util.TypedValue.COMPLEX_UNIT_SP)
+                    }
+                },1f,margin=3)
+            }
+        }
+        if(latest==null) return@card
+        val peaks=(1..2).map { n ->
+            records.maxOf { row -> row.rates[n].takeIf { it.isFinite() } ?: -1.0 }
+        }
+        val valid=(1..2).filter { n -> peaks[n-1]>=0 }
+        if(valid.isNotEmpty()) {
+            val max=peaks.max()
+            val unit=when {
+                max>=1_073_741_824 -> 1_073_741_824.0 to "GiB/s"
+                max>=1_048_576 -> 1_048_576.0 to "MiB/s"
+                max>=1024 -> 1024.0 to "KiB/s"
+                else -> 1.0 to "B/s"
+            }
+            val inkByLine=valid.map { colors[it-1] }.toIntArray()
+            attach(Plot(context,emptyList(),colors=inkByLine,zeroFloor=true,
+                supply={ valid.map { n -> indexed(records.map { it.rates[n]/unit.first }) } }),h=138)
+            label("单位 "+unit.second+"   ·   "+stamp(latest.time)+" 采样   ·   耗时 "+latest.latency+" ms",12,SUB)
+        } else {
+            label("等待两次有效的网卡计数",12,SUB)
+        }
+    }
+
     private fun thresholds() {
         val contents=stack()
         val load=contents.field("利用率上限 %",maxLoad.toString())
@@ -634,5 +695,5 @@ class MainActivity : Views() {
     }
 }
 fun indexed(points: List<Double>) = points.flatMapIndexed { i,y ->
-    if(y<0) emptyList() else listOf(i.toDouble(),y)
+    if(y<0 || !y.isFinite()) emptyList() else listOf(i.toDouble(),y)
 }.toDoubleArray()

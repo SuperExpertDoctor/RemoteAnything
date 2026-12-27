@@ -41,7 +41,9 @@ export class Snapshot {
   cpu: string = '—'
   cpuSeries: number[] = []
   memory: string = '—'
-  network: string = '—'
+  receive: string = '—'
+  upload: string = '—'
+  latency: number = 0
   disks: string[] = []
   cards: GPU[] = []
   time: string = ''
@@ -75,12 +77,27 @@ function capacity(bytes: number): string {
   return (bytes / 1073741824).toFixed(1) + ' GiB'
 }
 
+export enum NetworkState {
+  Waiting = '等待采样',
+  Healthy = 'SSH 在线',
+  Delayed = '采样延迟',
+  Failed = '采样异常',
+  Offline = 'SSH 已断开'
+}
+
+function speed(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return '—'
+  return bytes < 1024 ? bytes.toFixed(0) + ' B/s' : capacity(bytes) + '/s'
+}
+
 export class Server {
   address: Host
   sessionId: string
   connected: boolean = true
   snapshot: Snapshot = new Snapshot()
   previous: number[] = []
+  private lastResponse: number = Date.now()
+  sampleFailed: boolean = false
   trace: Trace[] = []
   log: Request = new Request()
   terminal: string = ''
@@ -104,10 +121,18 @@ export class Server {
     if (start < 0) throw new Error('请检查服务器 Python 3 和目录权限')
     return text.slice(start + prefix.length).split('\n')[0]
   }
+  // Transport and freshness are independent of RX/TX. A quiescent NIC or a
+  // first sample without a measurement interval is still a valid SSH reply.
+  networkState(): NetworkState {
+    if (!this.connected) return NetworkState.Offline
+    if (this.sampleFailed) return NetworkState.Failed
+    if (Date.now() - this.lastResponse >= 15000) return NetworkState.Delayed
+    return this.snapshot.time ? NetworkState.Healthy : NetworkState.Waiting
+  }
   async measure(probe: string): Promise<void> {
+    const started = Date.now()
     const data = JSON.parse(await this.python(probe, 'RA_METRICS ')) as Probe
     const diff = rates(this.previous, data.counters)
-    this.previous = data.counters
     const state = new Snapshot()
     state.cpuSeries = this.snapshot.cpuSeries.slice(-718)
     if (diff[0] >= 0) {
@@ -115,7 +140,8 @@ export class Server {
       state.cpuSeries.push(Date.now(), diff[0])
     }
     state.memory = capacity(data.memory[0] * 1024) + ' / ' + capacity(data.memory[1] * 1024)
-    state.network = '↓ ' + capacity(diff[1]) + '/s      ↑ ' + capacity(diff[2]) + '/s'
+    state.receive = speed(diff[1])
+    state.upload = speed(diff[2])
     data.disks.forEach((disk: Array<number|string>) => {
       state.disks.push(String(disk[0]) + '   ' + capacity(Number(disk[1])) + ' / ' + capacity(Number(disk[2])))
     })
@@ -134,7 +160,11 @@ export class Server {
       state.cards.push(g)
     })
     this.stable = stable
-    state.time = new Date().toLocaleTimeString()
+    this.previous = data.counters
+    this.sampleFailed = false
+    this.lastResponse = Date.now()
+    state.latency = Math.max(0,this.lastResponse-started)
+    state.time = new Date(this.lastResponse).toLocaleTimeString()
     this.snapshot = state
   }
   changePath(path: string): void {

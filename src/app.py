@@ -1697,7 +1697,7 @@ class Window(QMainWindow):
             event.set()
             return
         if kind == "latency":
-            n.host.latency = v
+            n.host.probe(v)
             return
         if kind == "offline":
             cancelled = n.state == "断开中"

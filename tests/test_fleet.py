@@ -52,6 +52,33 @@ class Fleet(unittest.TestCase):
         self.s2 = Server("二", "server-b", "bob", boards=[Board("新组", 16008, 6006)])
         self.servers = [self.s1, self.s2]
 
+    def test_first_probe_timeout_reports_retry_then_recovers(self):
+        from unittest.mock import MagicMock, Mock, call
+
+        from fleet import Connection
+
+        emit = Mock()
+        link = Connection(self.s1, None, emit, None)
+        transport = Mock()
+        transport.open_session.side_effect = [TimeoutError(), MagicMock()]
+        with (
+            patch("fleet.connect", return_value=transport),
+            patch("fleet.background"),
+            patch.object(link.stop, "wait", side_effect=[False, False, True]),
+            patch("fleet.time") as clock,
+        ):
+            clock.monotonic.side_effect = [0, 12, 12, 18, 21, 21, 21.125, 21.125, 22]
+            link.run("")
+        self.assertEqual(
+            emit.call_args_list,
+            [
+                call("connected", None),
+                call("latency", None),
+                call("latency", 125.0),
+                call("offline", None),
+            ],
+        )
+
     def test_port_scopes(self):
         local, remote = ports(self.servers, self.s2)
         self.assertEqual(available_port(16006, local), 16009)

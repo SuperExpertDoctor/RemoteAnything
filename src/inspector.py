@@ -34,11 +34,7 @@ def host_panel(w, n, card):
 def refresh_host(w, n):
     if n in w.host_fields and w.screens.currentWidget() is w.root and n.active:
         h = n.host
-        status = tr("SSH 在线")
-        if h.latency is not None:
-            status += f"  ·  {h.latency:.0f} ms"
-        if not h.network:
-            status += tr("  ·  正在采样")
+        status = h.network_status(n.server.interval, bool(n.error))
         w.host_fields[n].refresh(
             h.network, h.disks, status, n.server.interval, w.seconds
         )

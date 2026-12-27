@@ -493,6 +493,10 @@ def monitoring(w, n, card):
     if w.page == 0:
         if n.active:
             host_panel(w, n, card)
+        elif n is w.filter:
+            from host_charts import offline_network
+
+            offline_network(card, n.state)
         if n.cpu.samples:
             cpu_card(w, n, card)
         elif n.proc_error:

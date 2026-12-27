@@ -140,10 +140,30 @@ class Training(val path: String) {
     }
 }
 
+// Status describes the SSH transport and freshness of the remote probe.
+// A zero speed or a missing counter is not a connection failure.
+enum class NetworkState(val title: String) {
+    OFFLINE("SSH 已断开"), CONNECTING("SSH 连接中"), WAITING("等待采样"),
+    HEALTHY("SSH 在线"), DELAYED("采样延迟"), FAILED("采样异常");
+
+    companion object {
+        fun from(online: Boolean, connecting: Boolean, failed: Boolean, sampled: Boolean, ageMs: Long) = when {
+            connecting -> CONNECTING
+            !online -> OFFLINE
+            failed -> FAILED
+            ageMs >= 15_000 -> DELAYED
+            !sampled -> WAITING
+            else -> HEALTHY
+        }
+    }
+}
+
 class Server(val address: Address) {
     var link: Remote? = null
     var busy = false
     var sampling = false
+    var lastResponseMs = 0L
+    fun networkState(nowMs: Long) = NetworkState.from(online, busy, issue.isNotEmpty(), latest != null, nowMs-lastResponseMs)
     var next = 0L
     var issue = ""
     val history = ArrayDeque<Snapshot>()
@@ -163,6 +183,7 @@ class Server(val address: Address) {
     var alerted = emptySet<String>()
     fun releaseSamples() {
         history.clear()
+        lastResponseMs = 0
         counters = doubleArrayOf()
         disks = JSONArray()
         cores = 0

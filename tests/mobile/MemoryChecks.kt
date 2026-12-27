@@ -7,8 +7,21 @@ import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 import kotlin.random.Random
 
+private fun networkChecks() {
+    fun checkAt(age: Long, sampled: Boolean=true) = NetworkState.from(true,false,false,sampled,age)
+    check(checkAt(0,false)==NetworkState.WAITING)
+    check(checkAt(15_000,false)==NetworkState.DELAYED)
+    check(checkAt(14_999)==NetworkState.HEALTHY)
+    check(checkAt(15_000)==NetworkState.DELAYED)
+    check(NetworkState.from(true,false,true,true,50)==NetworkState.FAILED)
+    check(NetworkState.from(false,false,true,true,20_000)==NetworkState.OFFLINE)
+    check(NetworkState.from(false,true,false,false,0)==NetworkState.CONNECTING)
+    check(checkAt(0)==NetworkState.HEALTHY)
+}
+
 // JVM smoke tests. Compile with the Android model, org.json and the JSch dependency.
 fun main() {
+    networkChecks()
     val training = Training("/logs")
     fun batch(a: String, b: String = "", purge: String = "{}", reset: Boolean = false): Training.Batch {
         val tags = JSONObject().put("loss",JSONArray(a))

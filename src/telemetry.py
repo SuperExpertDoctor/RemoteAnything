@@ -5,6 +5,7 @@ from i18n import tr
 import json
 import time
 from collections import deque
+from dataclasses import dataclass
 
 from curves import number
 
@@ -116,6 +117,13 @@ def rate(value):
         value /= 1024
 
 
+@dataclass(frozen=True)
+class NetworkStatus:
+    text: str
+    kind: str
+    show_speed: bool = False
+
+
 class Host:
     def __init__(self):
         self.net = None
@@ -123,6 +131,7 @@ class Host:
         self.speed = (None, None)
         self.disks = []
         self.latency = None
+        self.probe_missed = False
         self.tracked = {}
         self.complete = True
         self.updated = None
@@ -201,18 +210,45 @@ class Host:
         self.tracked = next_items
         return list(dict.fromkeys(ended))
 
-    def summary(self):
-        speed = tr("接收 ↓ {0}     发送 ↑ {1}").format(
-            rate(self.speed[0]), rate(self.speed[1])
+    def probe(self, latency):
+        self.latency = latency
+        self.probe_missed = latency is None
+
+    def network_status(self, interval, failed=False):
+        """SSH liveness and readable interface counters are independent."""
+        if failed:
+            return NetworkStatus(tr("SSH 连接异常"), "offline")
+        stale = (
+            self.updated is not None
+            and time.monotonic() - self.updated > max(15, interval * 3)
         )
+        has_rate = bool(self.network) and any(
+            value is not None for value in self.network[-1][1:]
+        )
+        if self.probe_missed:
+            return NetworkStatus(
+                tr("SSH 探测超时 · 重试中"), "warning", has_rate and not stale
+            )
+        if stale:
+            return NetworkStatus(tr("SSH 在线 · 采样延迟"), "warning")
+        if not has_rate:
+            if self.network and self.net is None:
+                return NetworkStatus(tr("SSH 在线 · 速率不可用"), "warning")
+            return NetworkStatus(tr("SSH 在线 · 采样中"), "waiting")
+        status = tr("SSH 已连接")
+        if self.latency is not None:
+            status += f"  ·  {self.latency:.0f} ms"
+        return NetworkStatus(status, "online", True)
+
+    def summary(self, status=None):
+        status = status or self.network_status(3)
+        rx, tx = self.speed if status.show_speed else (None, None)
+        speed = tr("接收 ↓ {0}     发送 ↑ {1}").format(rate(rx), rate(tx))
         disk = "    ".join(
             f"{d}   {avail / 2**30:.1f} / {total / 2**30:.1f} GiB"
             for d, avail, total, *_ in self.disks
         )
-        status = tr("SSH 在线")
-        if self.latency is not None:
-            status += f"  ·  {self.latency:.0f} ms"
-        return status, speed, disk or "—"
+        return status.text, speed, disk or "—"
 
     def detail(self, i):
         items = [

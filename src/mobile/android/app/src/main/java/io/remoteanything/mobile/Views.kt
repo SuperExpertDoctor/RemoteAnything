@@ -161,7 +161,7 @@ open class Views : Activity() {
 }
 
 class Plot(context: Context, series: List<DoubleArray>, smooth: Double = 0.0,
-           val mini: Boolean=false, private val colors: IntArray=palette,
+           val mini: Boolean=false, private val colors: IntArray=palette, private val zeroFloor: Boolean=false,
            supply: () -> List<DoubleArray> = { series }): View(context) {
     // Off-screen cards allocate no sample arrays and perform no JNI resampling.
     private val raw by lazy(LazyThreadSafetyMode.NONE) { supply().filter { it.size>=2 } }
@@ -205,6 +205,7 @@ class Plot(context: Context, series: List<DoubleArray>, smooth: Double = 0.0,
             ymin=minOf(ymin,line[i+1]); ymax=maxOf(ymax,line[i+1])
         }
         if(ymin==ymax) { ymin-=.5; ymax+=.5 }
+        if(zeroFloor && ymin<0) ymin=0.0
         fun x(t: Double)=left+((t-xmin)/(xmax-xmin)).toFloat()*(right-left)
         fun y(v: Double)=bottom-((v-ymin)/(ymax-ymin)).toFloat()*(bottom-top)
         paint.textSize=10*scale
@@ -242,7 +243,8 @@ class Plot(context: Context, series: List<DoubleArray>, smooth: Double = 0.0,
             c.drawCircle(end,y(line.last()),2.5f*scale,paint)
             if(j==0 && !mini) {
                 path.lineTo(end,bottom); path.lineTo(x(line[0]),bottom); path.close()
-                paint.shader=LinearGradient(0f,top,0f,bottom,0x33315ae7,0x03315ae7,Shader.TileMode.CLAMP)
+                val rgb=paint.color and 0x00ffffff
+                paint.shader=LinearGradient(0f,top,0f,bottom,0x33000000 or rgb,0x03000000 or rgb,Shader.TileMode.CLAMP)
                 c.drawPath(path,paint)
                 paint.shader=null
             }

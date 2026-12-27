@@ -865,6 +865,60 @@ class WorkspaceTests(unittest.TestCase):
         w.activate(b, 0)
         self.assertNotIn(a, w.host_fields)
 
+    def test_network_status_distinguishes_sampling_timeout_and_disconnect(self):
+        from PySide6.QtWidgets import QLabel
+
+        w = self.w
+        n = self.sample_nodes()[0]
+        n.conn = Mock()
+        n.state = "在线"
+        w.activate(n, 0)
+        self.app.processEvents()
+        charts = w.host_fields[n]
+        tx = charts.series[1][2]
+        stamp = time.time() - 3
+
+        def sample(counters):
+            nonlocal stamp
+            stamp += 0.01
+            n.host.update([counters, [], [], [], [], True], [], stamp)
+            w.tick()
+
+        self.assertIn("采样中", charts.status.text())
+        sample([1, 100, 110])
+        self.assertIn("采样中", charts.status.text())
+        self.assertEqual(tx.text(), "—")
+        w.node_event(n, "latency", 12)
+        sample([2, 100, 110])
+        self.assertIn("SSH 已连接", charts.status.text())
+        self.assertIn("12 ms", charts.status.text())
+        self.assertEqual(tx.text(), "0.0 B/s")
+        w.node_event(n, "latency", None)
+        w.tick()
+        self.assertIn("探测超时", charts.status.text())
+        self.assertNotIn("12 ms", charts.status.text())
+        self.assertTrue(n.active)
+        w.node_event(n, "latency", 5)
+        sample([3, 350, 112])
+        self.assertIn("5 ms", charts.status.text())
+        self.assertEqual(tx.text(), "2.0 B/s")
+        n.host.updated -= 16
+        w.tick()
+        self.assertIn("采样延迟", charts.status.text())
+        self.assertEqual(tx.text(), "—")
+        record = snapshot([n], "network", 60)["servers"][0]
+        self.assertFalse(record["network_current"])
+        self.assertIn("采样延迟", record["connection"][0])
+        self.assertNotIn("B/s", record["connection"][1])
+        sample(None)
+        self.assertIn("速率不可用", charts.status.text())
+        self.assertEqual(tx.text(), "—")
+        n.state = "重连中"
+        w.render()
+        self.app.processEvents()
+        states = [x.text() for x in w.findChildren(QLabel, "networkStatus") if x.isVisible()]
+        self.assertEqual(states, ["●  SSH 重连中"])
+
     def test_snapshot_only_current_samples(self):
         self.submit(QMessageBox.No)
         n = self.w.nodes[0]

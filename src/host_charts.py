@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QScrollArea, QWidget
 
 import visual
 from preferences import split_layout
-from telemetry import rate
+from telemetry import NetworkStatus, rate
 from visual import BLUE, GRAY, INK, TEAL, VIOLET, Plot, badge, frame, label, line
 
 
@@ -90,20 +90,68 @@ class DiskBars(QWidget):
         p.end()
 
 
+def network_header(card):
+    line(card)
+    head = frame(card, gap=10)
+    badge(head, tr("网络"), 2)
+    label(head, tr("非回环网卡合计"), 12, GRAY, stretch=1, wrap=True)
+    indicator = label(head, "")
+    indicator.setObjectName("networkStatus")
+    indicator.setAlignment(Qt.AlignCenter)
+    indicator.setMinimumHeight(26)
+    return indicator
+
+
+def set_network_status(indicator, status):
+    # Theme is part of the key so switching appearance repaints a persistent card.
+    key = (status.kind, visual.DARK)
+    if indicator.property("statusTheme") != key:
+        fg, bg = {
+            "online": ("#58E3C8", "#143E3B") if visual.DARK else ("#006B5C", "#DFF7EF"),
+            "waiting": ("#A7C2FF", "#233958") if visual.DARK else ("#3459BD", "#E8EFFF"),
+            "warning": ("#FFD385", "#473721") if visual.DARK else ("#915006", "#FFF1D9"),
+            "offline": ("#FFADAB", "#492C36") if visual.DARK else ("#A12B36", "#FFE9EB"),
+            "neutral": ("#BDCEE9", "#283752") if visual.DARK else ("#50627E", "#EEF2F7"),
+        }[status.kind]
+        indicator.setStyleSheet(
+            f"font-size:12px;font-weight:600;color:{fg};background:{bg};"
+            "border-radius:13px;padding:4px 11px"
+        )
+        indicator.setProperty("statusTheme", key)
+    indicator.setText("●  " + status.text)
+    indicator.setAccessibleName(status.text)
+
+
+def offline_network(card, state):
+    tone = {
+        "连接中": "waiting",
+        "重连中": "warning",
+        "连接失败": "offline",
+    }.get(state, "neutral")
+    set_network_status(network_header(card), NetworkStatus("SSH " + tr(state), tone))
+
+
 class HostCharts:
     def __init__(self, card, w=None):
-        line(card)
-        head = frame(card)
-        badge(head, tr("网络"), 2)
-        self.status = label(head, "", 13, TEAL, 600, 1)
-        label(head, tr("服务器所有非回环网卡合计"), 12, GRAY)
+        self.status = network_header(card)
         charts = frame(card, gap=16)
         self.series = []
-        for text, color in [(tr("接收 ↓"), TEAL), (tr("发送 ↑"), VIOLET)]:
-            side = frame(charts, vertical=True, stretch=1)
-            header = frame(side, gap=5)
-            name = label(header, text, 13, GRAY, 600, 1)
-            speed = label(header, "—", 16, color, 650)
+        for text, arrow, color in [
+            (tr("接收"), "down", TEAL),
+            (tr("发送"), "up", VIOLET),
+        ]:
+            inset = (0, 0, 10, 0) if arrow == "down" else (10, 0, 0, 0)
+            side = frame(charts, vertical=True, pad=inset, stretch=1)
+            header = frame(side, gap=7)
+            glyph = label(header, "")
+            glyph.setPixmap(visual.icon(arrow, color).pixmap(17, 17))
+            glyph.setFixedSize(24, 24)
+            glyph.setAlignment(Qt.AlignCenter)
+            tint = visual.tone(color)
+            glyph.setStyleSheet(f"background:#24{tint[1:]};border-radius:7px")
+            name = label(header, text, 13, GRAY, 600)
+            header.addStretch()
+            speed = label(header, "—", 17, color, 650)
             plot = Plot(color)
             plot.setFixedHeight(118)
             side.addWidget(plot)
@@ -125,7 +173,7 @@ class HostCharts:
         card.addWidget(self.viewport)
 
     def refresh(self, network, disks, status, interval, seconds, when=None):
-        self.status.setText(status)
+        set_network_status(self.status, status)
         end = time.time() if when is None else when
         visible = [r for r in network if end - seconds <= r[0] <= end]
         for idx, (title, name, speed, plot) in enumerate(self.series, 1):
@@ -136,7 +184,8 @@ class HostCharts:
                     break
                 scale *= 1024
             name.setText(title + "  ·  " + unit)
-            speed.setText(rate(visible[-1][idx] if visible else None))
+            value = visible[-1][idx] if visible and status.show_speed else None
+            speed.setText(rate(value))
             values = [
                 (s[0], None if s[idx] is None else s[idx] / scale) for s in visible
             ]
