@@ -37,7 +37,7 @@ from visual import (
     tone,
 )
 
-from . import cache, controls
+from . import controls
 from .chart import Chart, num, when
 from .filters import Filters, check_style, chip
 from .model import stats
@@ -224,9 +224,7 @@ class Studio(Service):
 
     def select(self, n, j):
         self.selected[self.w.filter] = j
-        self.manager.picked = {cache.key(n, j)}
-        self.manager.save()
-        self.manager.compare()
+        self.manager.open_board([(n, j)])
 
     def switch(self, use_link):
         self.prefs.setValue(self.mode_key + "list", use_link)

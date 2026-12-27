@@ -173,6 +173,9 @@ class Instances:
                 self.w, "TensorBoard", tr("一次最多对比 8 个日志目录。")
             )
             return
+        self.open_board(chosen)
+
+    def open_board(self, chosen):
         self.picked = {key(n, j) for n, j in chosen}
         self.save()
         now = time.time()
