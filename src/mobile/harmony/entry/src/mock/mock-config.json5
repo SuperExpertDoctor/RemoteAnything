@@ -1,0 +1,4 @@
+{
+  "@ohos.data.preferences": { "source": "src/mock/Preferences.mock.ets" },
+  "libmetrics.so": { "source": "src/mock/Metrics.mock.ets" }
+}

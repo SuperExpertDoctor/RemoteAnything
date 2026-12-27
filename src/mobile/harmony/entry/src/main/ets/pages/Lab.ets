@@ -48,10 +48,14 @@ export struct Lab {
 
   aboutToAppear(): void {
     this.ended = false
+    this.loaded = false
     this.bridge.dispatch = (message: string) => { this.accept(message) }
   }
   aboutToDisappear(): void {
     this.ended = true
+    this.loaded = false
+    this.approval = false
+    this.pending = new Packet()
     this.secret = ''
     this.scope = ''
     this.bridge.dispatch = () => {}
@@ -79,8 +83,14 @@ export struct Lab {
     if (!this.ended && id>0) this.invoke('RA.receive('+id+','+JSON.stringify(value)+','+JSON.stringify(error)+')')
   }
   private asset(file: string): string {
-    const data = this.getUIContext().getHostContext()!.resourceManager.getRawFileContentSync(file)
-    return util.TextDecoder.create('utf-8').decodeToString(data)
+    try {
+      const context = this.getUIContext().getHostContext()
+      if (!context) throw new Error('No host context')
+      const data = context.resourceManager.getRawFileContentSync(file)
+      return util.TextDecoder.create('utf-8').decodeToString(data)
+    } catch {
+      throw new Error('无法读取内置资源 ' + file + '，请检查安装包是否完整')
+    }
   }
   private cancel(): void {
     this.approval = false

@@ -73,8 +73,18 @@ struct Work {
     shared_ptr<ra::Sessions> sessions;
     string id,op,result,error;
     ra::Args args;
-    napi_deferred promise;
-    napi_async_work item;
+    napi_deferred promise = nullptr;
+    napi_async_work item = nullptr;
+
+    void wipeArgs() noexcept {
+        for(auto& s:args) {
+            volatile char* p=s.data();
+            for(size_t i=0;i<s.size();i++) p[i]=0;
+        }
+        args.clear();
+    }
+    // Also cover setup failures and cancellation before the worker runs.
+    ~Work() { wipeArgs(); }
     static void worker(napi_env,void* ptr) {
         auto& self=*static_cast<Work*>(ptr);
         try {
@@ -83,10 +93,7 @@ struct Work {
         } catch(const exception& ex) {
             self.error=ex.what();
         }
-        for(auto& s:self.args) {
-            volatile char* p=s.data();
-            for(size_t i=0;i<s.size();i++) p[i]=0;
-        }
+        self.wipeArgs();
     }
     static void done(napi_env env,napi_status status,void* ptr) {
         unique_ptr<Work> data(static_cast<Work*>(ptr));
@@ -97,7 +104,7 @@ struct Work {
             napi_create_error(env,nullptr,stringValue(env,data->error),&error);
             napi_reject_deferred(env,data->promise,error);
         }
-        napi_delete_async_work(env,data->item);
+        if(data->item) napi_delete_async_work(env,data->item);
     }
 };
 napi_value call(napi_env env,napi_callback_info info) {
@@ -116,9 +123,13 @@ napi_value call(napi_env env,napi_callback_info info) {
         napi_get_element(env,a[2],i,&v);
         data->args.push_back(text(env,v));
     }
-    napi_create_promise(env,&data->promise,&promise);
-    napi_create_async_work(env,nullptr,stringValue(env,"RA SSH"),Work::worker,Work::done,data.get(),&data->item);
-    if(data->item && napi_queue_async_work(env,data->item)==napi_ok) data.release();
+    if(napi_create_promise(env,&data->promise,&promise)!=napi_ok) {
+        napi_throw_error(env,nullptr,"无法创建 SSH 异步操作");
+        return nullptr;
+    }
+    auto status=napi_create_async_work(env,nullptr,stringValue(env,"RA SSH"),
+                                       Work::worker,Work::done,data.get(),&data->item);
+    if(status==napi_ok && data->item && napi_queue_async_work(env,data->item)==napi_ok) data.release();
     else Work::done(env,napi_cancelled,data.release());
     return promise;
 }

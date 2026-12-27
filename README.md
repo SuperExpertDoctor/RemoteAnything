@@ -32,9 +32,9 @@
 | **Linux x86_64** | [便携版 tar.gz][linux-tar] · [DEB][linux-deb] · [AppImage][linux-appimage] · [单文件程序][linux-bin] |
 | **Android 9+** | [调试版 APK][android-apk] · [校验值][android-sha] · [安装说明](https://superexpertdoctor.github.io/RemoteAnything.github.io/mobile.html#install) |
 | **iPhone / iPad** | [ARM64 未签名 IPA][ios-ipa] · [通用模拟器 ZIP][ios-sim] · [Xcode 签名说明](src/mobile/ios/README.md) · iOS 17 / iPadOS 17 起 |
-| **HarmonyOS** | [可签名工程和双包][harmony-project] · [未签名 APP（ZIP）][harmony-app] · [未签名 HAP][harmony-hap] · [ARM64 / API 18 构建说明](src/mobile/README.md#构建-harmonyos) |
+| **HarmonyOS 手机 / 平板** | [DevEco 26 工程][harmony-project] · [未签名 APP（ZIP）][harmony-app] · [未签名 HAP][harmony-hap] · [校验值][harmony-check] · [构建与签名](src/mobile/README.md#构建-harmonyos) |
 
-IPA、APP 和 HAP 需要先配置对应平台的签名。Android 提供调试签名包。[移动端校验值][mobile-check]
+IPA、APP 和 HAP 需要完成对应平台的签名。Android 提供调试签名包。[Android 和 iOS 校验值][mobile-check]
 
 [全部下载](https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest) · [校验值][desktop-sha] · [安装与升级](https://superexpertdoctor.github.io/RemoteAnything.github.io/install.html)
 
@@ -386,7 +386,7 @@ python src/examples/training_log.py ./demo/tf-logs
 </p>
 
 - **Android** 支持多实验曲线对比、SSH 终端、SFTP 和画中画。发行页提供调试签名 APK，尚未完成真机验证。不同构建的调试签名可能不同，升级前请保留连接资料。
-- **HarmonyOS** 提供 [DevEco 工程、APP 和 HAP][harmony-project]。解压后打开 `DevEcoProject`，按照包内说明核对应用标识并配置自己的发布签名。
+- **HarmonyOS** 的[独立工程][harmony-project]支持手机和平板，包含 ARM64 发行包和支持 x86_64 模拟器的调试包。解压后在 DevEco Studio 打开 `DevEcoProject`。预览器可以检查 SSH 登录表单和小窗布局。连接真实服务器前，请按[调试签名说明](src/mobile/README.md#构建-harmonyos)配置设备。
 - **iPhone 与 iPad** 支持 SSH、GPU 资源雷达、内置看板、TensorBoard 端口转发、终端和 SFTP。可将指标固定到锁屏实时活动。在支持的机型上可查看灵动岛读数，iPad 可用 Apple Pencil 标注并分享曲线。发行页提供模拟器构建和未签名 IPA。真机需签名主应用和实时活动扩展。
 
 三个移动端都可通过 **训练 → 综合看板** 对齐多种指标。**更多** 中可启动脚本、监视进程和检查 Git 变动。原版 TensorBoard 链接支持 SSH 直连和 tmux，停止当前服务后再切换。
@@ -530,9 +530,10 @@ python src/build.py --installers
 [linux-bin]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-linux-x86_64
 [ios-ipa]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-iOS-arm64-unsigned.ipa
 [ios-sim]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-iOS-Simulator-universal.zip
-[harmony-app]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-HarmonyOS-arm64-unsigned-APP.zip
-[harmony-project]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/Harmony-RemoteAything.zip
-[harmony-hap]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-HarmonyOS-arm64-unsigned.hap
+[harmony-app]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.8.0/RemoteAnything-HarmonyOS-DevEco26-arm64-unsigned-APP.zip
+[harmony-project]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.8.0/RemoteAnything-HarmonyOS-DevEco26-project.zip
+[harmony-hap]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.8.0/RemoteAnything-HarmonyOS-DevEco26-arm64-unsigned.hap
+[harmony-check]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.8.0/SHA256SUMS-HarmonyOS-DevEco26.txt
 [mobile-check]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/SHA256SUMS-mobile.txt
 [android-apk]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-Android-debug.apk
 [android-sha]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-Android-debug.apk.sha256

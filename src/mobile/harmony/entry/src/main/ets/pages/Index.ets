@@ -75,7 +75,9 @@ struct Index {
   @State private user: string = ''
   @State private pwd: string = ''
   @State private privateKey: string = ''
-  @State private useKey: boolean = false
+  @State private authMode: string = 'password'
+  @State private connecting: boolean = false
+  private formRevision: number = 0
   @State private busy: boolean = false
   @State private hosts: Host[] = []
   @State private current: string = ''
@@ -112,30 +114,76 @@ struct Index {
   private sessions: Map<string,Server> = new Map()
   private selected?: Server
   private ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext
-  private prefs: preferences.Preferences = preferences.getPreferencesSync(this.ctx, {name:'profiles'})
+  private prefs?: preferences.Preferences
+  @State private startupProblem: string = ''
   private probe: string = ''
   private events: string = ''
   private drawing: CanvasRenderingContext2D = new CanvasRenderingContext2D(new RenderingContextSettings(true))
 
   aboutToAppear(): void {
     this.lifetime++
-    this.hosts = JSON.parse(this.prefs.getSync('servers','[]') as string) as Host[]
-    this.probe = this.readAsset('probe.py')
-    this.events = this.readAsset('events.py')
+    this.loadLocalState()
+  }
+
+  private loadLocalState(): void {
+    this.startupProblem = ''
+    try {
+      this.probe = this.readAsset('probe.py')
+      this.events = this.readAsset('events.py')
+    } catch (error) {
+      this.startupProblem = (error as Error).message
+      return
+    }
+    try {
+      const store = preferences.getPreferencesSync(this.ctx, {name:'profiles'})
+      const raw = store.getSync('servers','[]')
+      if (typeof raw !== 'string') throw new Error('Invalid profiles')
+      const saved = JSON.parse(raw) as Host[]
+      if (!Array.isArray(saved) || !saved.every((h: Host) => h !== null &&
+        typeof h.id === 'string' && typeof h.name === 'string' && typeof h.host === 'string' &&
+        typeof h.port === 'string' && typeof h.user === 'string')) throw new Error('Invalid profiles')
+      this.hosts = saved
+      this.prefs = store
+    } catch {
+      // Never write a blank list over an existing store or silently forget host pins.
+      this.prefs = undefined
+      this.startupProblem = '无法读取本机连接记录，已保留原数据。请重试或重启应用。'
+    }
+  }
+
+  private startPolling(): void {
+    if (!this.foreground || !this.sessions.size || this.timer !== -1) return
     this.timer = setInterval(() => this.poll(), 700)
+    this.poll()
+  }
+  private stopPolling(): void {
+    if (this.timer !== -1) clearInterval(this.timer)
+    this.timer = -1
   }
   onPageHide(): void {
     this.foreground = false
+    this.stopPolling()
     if (this.terminal.length > 24000) this.terminal=this.terminal.slice(-24000)
   }
   onPageShow(): void {
     this.foreground = true
-    if (this.timer !== -1) this.poll()
+    this.startPolling()
   }
   onBackPress(): boolean {
     if (this.lab) { this.lab = ''; return true }
-    if (this.page !== '服务器') { this.page = '服务器'; this.pwd=''; this.privateKey=''; return true }
+    if (this.page !== '服务器') { this.changePage('服务器'); return true }
     return false
+  }
+  private isLoginPage(): boolean {
+    return this.page === '连接' || (this.page === '服务器' && !this.hosts.length && !this.startupProblem)
+  }
+  private changePage(page: string): void {
+    if (page === this.page) return
+    this.formRevision++
+    this.privateKey = ''
+    this.pwd = ''
+    this.info = ''
+    this.page = page
   }
   private help(): void {
     let slug = 'mobile'
@@ -144,22 +192,28 @@ struct Index {
     else if (this.lab==='git') slug='git-graph'
     else if (this.page==='终端' || this.page==='文件') slug='files'
     else if (this.page==='资源') slug='resources'
-    else if (this.page==='连接') slug='ssh'
+    else if (this.isLoginPage()) slug='ssh'
     this.ctx.startAbility({action:'ohos.want.action.viewData',
       uri:'https://superexpertdoctor.github.io/RemoteAnything.github.io/'+slug+'.html'})
       .catch(() => { this.event('没有可用的浏览器') })
   }
   aboutToDisappear(): void {
     this.lifetime++
+    this.formRevision++
+    this.connecting = false
     this.busy = false
     this.privateKey = ''
     this.pwd = ''
-    clearInterval(this.timer)
+    this.stopPolling()
     this.sessions.forEach((s:Server) => { this.close(s) })
   }
   private readAsset(name: string): string {
-    const bytes = this.ctx.resourceManager.getRawFileContentSync(name)
-    return util.TextDecoder.create('utf-8').decodeToString(bytes)
+    try {
+      const bytes = this.ctx.resourceManager.getRawFileContentSync(name)
+      return util.TextDecoder.create('utf-8').decodeToString(bytes)
+    } catch {
+      throw new Error('无法读取内置资源 ' + name + '，请检查安装包是否完整')
+    }
   }
   private async event(message: string): Promise<void> {
     this.notices = [new Date().toLocaleTimeString() + '    ' + message].concat(this.notices).slice(0,100)
@@ -184,6 +238,7 @@ struct Index {
     s.connected = false
     this.online = this.online.filter((id: string) => id !== s.address.id)
     this.sessions.delete(s.address.id)
+    if (!this.sessions.size) this.stopPolling()
     if (s === this.selected) {
       this.lab = ''
       this.selected = undefined
@@ -214,14 +269,21 @@ struct Index {
     this.follow = true
     this.command = ''
     this.link = s.link
-    this.persistentBoard = s.link ? s.boardTmux : this.prefs.getSync('tmux:'+s.address.id,false) as boolean
     this.boardNote = s.boardNote
-    this.env = this.prefs.getSync('env:'+s.address.id,'') as string
+    this.info = ''
+    this.persistentBoard = s.link ? s.boardTmux : false
+    this.env = ''
+    try {
+      if (!s.link) this.persistentBoard = this.prefs?.getSync('tmux:'+s.address.id,false) === true
+      const env = this.prefs?.getSync('env:'+s.address.id,'')
+      if (typeof env === 'string') this.env = env
+    } catch {
+      this.info = '未能读取 TensorBoard 偏好，请核对启动方式和环境。'
+    }
     this.remotePort = ''
     this.localPort = ''
     this.status = s.status
     this.page = '资源'
-    this.info = ''
   }
   private form(h?: Host): void {
     if (h) {
@@ -234,15 +296,21 @@ struct Index {
     this.user = h?.user ?? ''
     this.privateKey = ''
     this.pwd = ''
-    this.page = '连接'
+    this.authMode = 'password'
+    this.changePage('连接')
   }
   private async login(): Promise<void> {
+    const prefs = this.prefs
+    if (this.busy || !prefs || this.startupProblem || !this.isLoginPage()) return
+    const formRevision = this.formRevision
     if (!this.host.trim() || !this.user.trim() || !/^\d{1,5}$/.test(this.port) ||
-      Number(this.port) < 1 || Number(this.port) > 65535 || (this.useKey ? !this.privateKey : !this.pwd)) {
+      Number(this.port) < 1 || Number(this.port) > 65535 || (this.authMode !== 'password' ? !this.privateKey.trim() : !this.pwd)) {
       this.info = '请检查地址、端口和登录凭据'
       return
     }
+    this.info = ''
     this.busy = true
+    this.connecting = true
     const lifetime = this.lifetime
     // The endpoint is stable for saved profiles. Each login owns a distinct native handle.
     const sessionId = util.generateRandomUUID()
@@ -254,19 +322,20 @@ struct Index {
     try {
       const old = this.sessions.get(h.id)
       if (old) { this.select(old); return }
-      let pin = this.prefs.getSync('pin:'+endpoint,'') as string
+      let pin = prefs.getSync('pin:'+endpoint,'')
+      if (typeof pin !== 'string') throw new Error('SSH 主机指纹记录无效，请检查本机连接记录')
       if (!pin) {
         pin = await call(sessionId,'fingerprint',[address,addressPort])
-        if (lifetime !== this.lifetime) return
+        if (lifetime !== this.lifetime || formRevision !== this.formRevision) return
         const choice = await this.getUIContext().getPromptAction().showDialog({
           title:'核对 SSH 主机指纹', message:endpoint+'\n'+pin+'\n请向管理员核对，一致后再信任。',
           buttons:[{text:'取消',color:dim},{text:'信任',color:blue}]
         })
-        if (choice.index !== 1 || lifetime !== this.lifetime) return
-        this.prefs.putSync('pin:'+endpoint,pin)
+        if (choice.index !== 1 || lifetime !== this.lifetime || formRevision !== this.formRevision) return
+        prefs.putSync('pin:'+endpoint,pin)
       }
-      await call(sessionId,'login',[address,addressPort,pin,user,this.pwd,this.useKey ? this.privateKey.trim()+'\n' : ''])
-      if (lifetime !== this.lifetime || this.sessions.has(h.id)) {
+      await call(sessionId,'login',[address,addressPort,pin,user,this.pwd,this.authMode !== 'password' ? this.privateKey.trim()+'\n' : ''])
+      if (lifetime !== this.lifetime || formRevision !== this.formRevision || this.sessions.has(h.id)) {
         await call(sessionId,'close',[])
         return
       }
@@ -274,15 +343,22 @@ struct Index {
       this.sessions.set(h.id,machine)
       this.online = Array.from(this.sessions.keys())
       this.hosts = [h].concat(this.hosts.filter((v: Host) => v.id !== h.id))
-      this.prefs.putSync('servers',JSON.stringify(this.hosts))
-      await this.prefs.flush()
-      if (lifetime !== this.lifetime || this.sessions.get(h.id) !== machine) return
       this.select(machine)
+      this.startPolling()
       this.event(h.name+' · SSH 已连接')
+      try {
+        prefs.putSync('servers',JSON.stringify(this.hosts))
+        await prefs.flush()
+      } catch {
+        if (this.selected === machine && lifetime === this.lifetime) {
+          this.info = 'SSH 已连接，但未能保存连接记录或主机指纹。'
+          this.event(h.name+' · 未能保存连接记录或主机指纹')
+        }
+      }
     } catch (err) {
-      if (lifetime === this.lifetime) this.info = (err as Error).message
+      if (lifetime === this.lifetime && formRevision === this.formRevision) this.info = (err as Error).message
     } finally {
-      if (lifetime === this.lifetime) { this.pwd = ''; this.privateKey = ''; this.busy = false }
+      if (lifetime === this.lifetime) { this.pwd = ''; this.privateKey = ''; this.connecting = false; this.busy = false }
     }
   }
 
@@ -389,14 +465,17 @@ struct Index {
         finally { s.link = '' }
         s.boardNote = '成功 · 已停止服务和转发'
       } else {
-        let owner = this.prefs.getSync('tensorboard-owner','') as string
+        const prefs = this.prefs
+        if (!prefs) throw new Error('无法读取本机连接记录')
+        let owner = prefs.getSync('tensorboard-owner','') as string
         if (!owner) {
           owner=util.generateRandomUUID()
-          this.prefs.putSync('tensorboard-owner',owner)
+          prefs.putSync('tensorboard-owner',owner)
         }
-        this.prefs.putSync('tmux:'+s.address.id,persistent)
-        this.prefs.putSync('env:'+s.address.id,env)
-        await this.prefs.flush()
+        prefs.putSync('tmux:'+s.address.id,persistent)
+        prefs.putSync('env:'+s.address.id,env)
+        await prefs.flush()
+        if (!s.connected) return
         const script = this.readAsset('worker.py')+'\n'+this.readAsset('mobile_board.py')
         const args: string[] = ['import sys;ra_source=sys.argv.pop(1);exec(ra_source)',script,path,
           remote,persistent?'tmux':'direct',owner,env,'']
@@ -431,6 +510,8 @@ struct Index {
     }
   }
   private async transfer(op: string): Promise<void> {
+    if (this.busy) return
+    const revision = this.formRevision
     const s = this.selected
     const path = this.remoteFile.trim()
     if (op !== 'key' && (!s || !path)) { this.info = '填写服务器上的完整文件名'; return }
@@ -439,7 +520,7 @@ struct Index {
       const p = new picker.DocumentViewPicker(this.ctx)
       const uris = op === 'download' ? await p.save({newFileNames:[path.split('/').pop() || 'file']}) :
         await p.select({maxSelectNumber:1})
-      if (!uris.length) return
+      if (!uris.length || (op === 'key' && (revision !== this.formRevision || this.authMode !== 'file'))) return
       const file = fs.openSync(uris[0],op === 'download' ? fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC : fs.OpenMode.READ_ONLY)
       try {
         if (op === 'key') {
@@ -448,7 +529,7 @@ struct Index {
           const bytes = new ArrayBuffer(size)
           if (fs.readSync(file.fd,bytes) !== size) throw new Error('文件读取不完整')
           this.privateKey = util.TextDecoder.create('utf-8').decodeToString(new Uint8Array(bytes))
-          this.useKey = true
+          this.info = ''
         } else if (s) {
           await call(s.sessionId,op,[path,String(file.fd)])
           this.event(s.address.name+' · 文件传输完成')
@@ -509,43 +590,93 @@ struct Index {
     }
   }
 
+  private chooseAuth(mode: string): void {
+    if (this.busy || this.authMode === mode) return
+    this.privateKey = ''
+    this.pwd = ''
+    this.info = ''
+    this.authMode = mode
+  }
+
+  @Builder
+  private method(label: string, mode: string) {
+    Button(label, {type:ButtonType.Normal})
+      .height(38).layoutWeight(mode==='password' ? 0.8 : 1.1)
+      .fontSize(13).fontWeight(this.authMode===mode ? 600 : 400)
+      .padding({left:1,right:1}).borderRadius(9)
+      .backgroundColor(this.authMode===mode ? blue : '#EDF2FC')
+      .fontColor(this.authMode===mode ? Color.White : navy)
+      .accessibilityText(label + (this.authMode===mode ? '，已选择' : ''))
+      .onClick(() => this.chooseAuth(mode))
+  }
+
   @Builder
   private loginForm() {
-    Column({space:10}) {
-      Text('新建 SSH 连接').fontSize(21).fontWeight(700).fontColor(navy)
-      TextInput({placeholder:'名称',text:this.name}).onChange((v: string) => this.name=v)
-      TextInput({placeholder:'地址',text:this.host}).onChange((v: string) => this.host=v)
-      TextInput({placeholder:'端口',text:this.port}).type(InputType.Number).onChange((v: string) => this.port=v)
-      TextInput({placeholder:'用户名',text:this.user}).onChange((v: string) => this.user=v)
-      Row({space:6}) {
-        Button('密码').onClick(() => this.useKey=false)
-        Button('密钥文件').onClick(() => this.transfer('key'))
-        Button('粘贴密钥').onClick(() => this.useKey=true)
-      }
-      if (this.useKey) {
-        TextArea({placeholder:'粘贴 PEM 或 OpenSSH 私钥',text:this.privateKey}).height(92)
+    Column({space:11}) {
+      Text('连接服务器').width('100%').fontSize(21).fontWeight(700).fontColor(navy)
+      Text('SSH 地址').width('100%').fontColor(dim).fontSize(13)
+      Row({space:8}) {
+        TextInput({placeholder:'IP 或主机名',text:this.host}).layoutWeight(1).borderRadius(11)
+          .onChange((v: string) => this.host=v)
+        TextInput({placeholder:'端口',text:this.port}).type(InputType.Number).width(78).borderRadius(11)
+          .accessibilityText('SSH 端口').maxLength(5).onChange((v: string) => this.port=v)
+      }.width('100%')
+      TextInput({placeholder:'用户名',text:this.user}).borderRadius(11).onChange((v: string) => this.user=v)
+      TextInput({placeholder:'服务器名称（选填）',text:this.name}).borderRadius(11)
+        .onChange((v: string) => this.name=v)
+      Text('登录方式').width('100%').fontColor(dim).fontSize(13).margin({top:4})
+      Row({space:4}) {
+        this.method('密码','password')
+        this.method('密钥文件','file')
+        this.method('粘贴密钥','paste')
+      }.width('100%').padding(3).borderRadius(12).backgroundColor('#EDF2FC')
+      if (this.authMode==='file') {
+        Button(this.privateKey ? '已载入密钥 · 重新选择' : '选择密钥文件')
+          .width('100%').height(44).borderRadius(11).fontColor(blue).fontSize(14)
+          .backgroundColor('#EDF2FC').onClick(() => this.transfer('key'))
+      } else if (this.authMode==='paste') {
+        TextArea({placeholder:'粘贴 PEM 或 OpenSSH 私钥',text:this.privateKey})
+          .height(92).fontSize(14).borderRadius(11).maxLength(262144)
           .onChange((v: string) => this.privateKey=v)
       }
-      TextInput({placeholder:this.useKey ? '私钥口令（如有）' : '密码',text:this.pwd})
-        .type(InputType.Password).onChange((v: string) => this.pwd=v)
-      Text('仅保存连接信息与指纹。长按输入框使用系统编辑菜单。').fontSize(13).fontColor(dim)
-      Button('连接服务器').width('100%').backgroundColor(blue).enabled(!this.busy).onClick(() => this.login())
-    }.panel()
+      TextInput({placeholder:this.authMode==='password' ? 'SSH 登录密码' : '私钥口令（选填）',text:this.pwd})
+        .type(InputType.Password).enableAutoFill(false).borderRadius(11).onChange((v: string) => this.pwd=v)
+      if (this.info) {
+        Text(this.info).fontColor('#AE3551').fontSize(13).width('100%').wordBreak(WordBreak.BREAK_ALL)
+      }
+      Button(this.connecting ? '正在连接…' : '连接服务器').width('100%').height(46)
+        .borderRadius(12).fontWeight(600).backgroundColor(blue).onClick(() => this.login())
+    }.panel().enabled(!this.busy)
   }
 
   @Builder
   private home() {
-    Column({space:10}) {
-      Text('在线服务器').fontColor(Color.White).fontSize(14)
-      Text(this.online.length+' / '+this.hosts.length+' 台').fontColor(Color.White).fontWeight(700).fontSize(30)
-    }.width('100%').padding(22).backgroundColor(blue).borderRadius(18)
-    ForEach(this.hosts,(h: Host) => {
-      Column({space:8}) {
-        Text(h.name+(this.online.includes(h.id) ? '   ● 在线' : '    连接')).fontColor(navy).fontWeight(700)
-        Text(h.id).fontSize(13).fontColor(dim)
-      }.panel().onClick(() => this.form(h))
-    }, (h: Host) => h.id+this.online.includes(h.id))
-    Button('＋  添加 SSH 连接').backgroundColor(blue).onClick(() => this.form())
+    if (this.startupProblem) {
+      Column({space:10}) {
+        Text(this.startupProblem).fontSize(14).fontColor('#AE3551')
+        Button('重新读取').backgroundColor(blue).onClick(() => this.loadLocalState())
+      }.panel()
+    } else if (this.hosts.length===0) {
+      this.loginForm()
+    } else {
+      Row({space:12}) {
+        Text('我的服务器').fontSize(20).fontWeight(700).fontColor(navy).layoutWeight(1)
+        Text(this.online.length+' / '+this.hosts.length+' 在线').fontColor(blue).fontSize(14)
+      }.width('100%').padding({top:6,bottom:2})
+      ForEach(this.hosts,(h: Host) => {
+        Column({space:7}) {
+          Row({space:10}) {
+            Text(h.name).fontColor(navy).fontWeight(700).layoutWeight(1)
+              .maxLines(1).textOverflow({overflow:TextOverflow.Ellipsis})
+            Text(this.online.includes(h.id) ? '● 在线' : '连接')
+              .fontColor(this.online.includes(h.id) ? green : blue).fontSize(14)
+          }.width('100%')
+          Text(h.id).width('100%').fontSize(13).fontColor(dim).wordBreak(WordBreak.BREAK_ALL)
+        }.panel().onClick(() => this.form(h))
+      }, (h: Host) => h.id+'|'+h.name+'|'+this.online.includes(h.id))
+      Button('＋  添加 SSH 连接').width('100%').height(46).borderRadius(12)
+        .backgroundColor(blue).onClick(() => this.form())
+    }
   }
 
   private stateColor(): string {
@@ -573,7 +704,7 @@ struct Index {
       Row({space:8}) {
         Text('网络速率').fontSize(17).fontWeight(700).fontColor(navy).layoutWeight(1)
         Row({space:5}) {
-          Circle().width(7).height(7).fill(this.stateColor())
+          Row().width(7).height(7).borderRadius(4).backgroundColor(this.stateColor())
           Text(this.network).fontSize(12).fontColor(this.stateColor()).fontWeight(600)
         }.padding({left:10,right:10,top:5,bottom:5}).borderRadius(18).backgroundColor(this.stateTint())
       }.width('100%')
@@ -769,7 +900,7 @@ struct Index {
             if (this.follow) this.transcript.scrollEdge(Edge.Bottom)
           })
       }.layoutWeight(1).width('100%').align(Alignment.TopStart)
-        .onScroll(() => { this.follow=this.transcript.isAtEnd() })
+        .onDidScroll(() => { this.follow=this.transcript.isAtEnd() })
       Column({space:8}) {
         Scroll() {
           Row({space:6}) {
@@ -820,7 +951,7 @@ struct Index {
       } else {
         Scroll() {
           Column({space:12}) {
-            if (this.info) { Text(this.info).fontColor('#AE3551').fontSize(13) }
+            if (this.info && !this.isLoginPage()) { Text(this.info).fontColor('#AE3551').fontSize(13) }
             if (this.page==='服务器') { this.home() }
             else if (this.page==='连接') { this.loginForm() }
             else if (this.page==='更多') {
@@ -844,19 +975,15 @@ struct Index {
               Button('远端 → 手机').enabled(!this.busy).onClick(() => this.transfer('download'))
               Text('上传时不会覆盖已有文件。').fontColor(dim)
             }
-          }.padding(12).width('100%')
-        }.layoutWeight(1).width('100%')
+          }.padding(this.small ? 8 : 12).width('100%').constraintSize({maxWidth: this.isLoginPage() ? 580 : '100%'})
+        }.layoutWeight(1).width('100%').align(Alignment.Top)
       }
       if (!this.lab && (!this.small || !this.current || (this.page!=='资源' && this.page!=='训练'))) {
         Row() {
-          ForEach(this.tabs,(tab: string) => {
+          ForEach(this.current ? this.tabs : ['服务器','更多'],(tab: string) => {
             Text(tab).fontSize(13).height(52).layoutWeight(1).textAlign(TextAlign.Center)
-              .fontColor(this.page===tab?blue:dim).onClick(() => {
-                this.page = tab==='服务器' || tab==='更多' || this.selected ? tab : '服务器'
-                this.info = ''
-                this.privateKey = ''
-                this.pwd = ''
-              })
+              .fontColor(this.page===tab || (this.page==='连接' && tab==='服务器') ? blue : dim)
+              .onClick(() => this.changePage(tab))
           })
         }.width('100%').backgroundColor(Color.White)
       }

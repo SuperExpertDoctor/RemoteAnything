@@ -54,7 +54,12 @@ gradle -p src/mobile/android :app:assembleDebug
 
 ## 构建 HarmonyOS
 
-**准备签名**　从[发行页](https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest)下载 `Harmony-RemoteAything.zip`。解压后用 DevEco Studio 打开 `DevEcoProject`，按根目录 README 核对应用标识、版本及签名配置。这个可独立构建的工程采用下方发行目标，附带未签名 APP 和 HAP。请使用自己的发布签名生成正式 APP，上传步骤见[华为软件包指南](https://developer.huawei.com/consumer/cn/doc/doccenter-submission/agc-help-release-app-upload-pkg-0000002277983368)。
+**手机和平板**　RemoteAnything 1.8.0 的鸿蒙包名为 `io.github.superexpertdoctor.remoteanything`。下载[独立工程](https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.8.0/RemoteAnything-HarmonyOS-DevEco26-project.zip)并对照[鸿蒙校验清单](https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.8.0/SHA256SUMS-HarmonyOS-DevEco26.txt)。公开下载的 APP 和 HAP 均未签名。
+
+1. 解压到短英文路径，用 DevEco Studio 打开 `Harmony-RemoteAything/DevEcoProject`。独立工程已用 DevEco Studio 26.0.1 验证，目标和兼容版本均为 HarmonyOS 5.1（API 18）。Release 支持 ARM64，Debug 还包含 x86_64 模拟器库。
+2. 用 Previewer 打开 `entry/src/main/ets/pages/Index.ets`，可查看密码、密钥文件和粘贴密钥三种 SSH 登录方式。预览器使用模拟存储和原生接口，不连接服务器。调试包和发行包均使用真实接口。
+3. 真机调试时，在 **File → Project Structure → Project → Signing Configs** 配置[调试签名](https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/ide-signing-auto/)，选择匹配的设备并运行 `entry`。自行分发时，先将 `AppScope/app.json5` 改为自己注册的包名并重新构建。
+4. 发布时，DevEco Studio 26.0.0 及以上正式版可通过 **Build → Upload Product** 选择 Release APP 和云管理签名。该操作会上传软件包，提交审核需另行操作。详见[华为发布应用指南](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-Guides/ide-publish-app/)。
 
 从主仓库开发时可按以下步骤准备较新 SDK 的工程。
 
@@ -64,7 +69,7 @@ gradle -p src/mobile/android :app:assembleDebug
 
 ### Linux 命令行构建未签名 APP 和 HAP
 
-发行包使用 HarmonyOS 5.1.0 命令行工具、API 18 和 ARM64 Native SDK。使用以下命令单独生成发行文件。脚本在临时副本里切换构建目标，不更改 DevEco Studio 工程签名配置。
+Linux 构建脚本使用 HarmonyOS 5.1.0 命令行工具、API 18 和 ARM64 Native SDK。使用以下命令单独生成发行文件。脚本在临时副本里切换构建目标，不更改 DevEco Studio 工程签名配置。
 
 ```sh
 export DEVECO_SDK_HOME=/opt/command-line-tools/sdk
