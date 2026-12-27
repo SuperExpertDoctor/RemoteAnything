@@ -6,6 +6,7 @@ import codecs
 import queue
 import shlex
 import threading
+from functools import cache
 from pathlib import Path
 
 from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal, Slot
@@ -40,6 +41,18 @@ CMD = "bash -c " + shlex.quote(
 
 
 PTY_READY = object()
+
+
+@cache
+def _terminal_page_type():
+    # Register one Qt type on first use. Each terminal still has its own page.
+    from PySide6.QtWebEngineCore import QWebEnginePage
+
+    class TerminalPage(QWebEnginePage):
+        def acceptNavigationRequest(self, url, kind, main):
+            return main and url == QUrl.fromLocalFile(str(TERMINAL))
+
+    return TerminalPage
 
 
 class Bridge(QObject):
@@ -171,13 +184,10 @@ class ShellView(QFrame):
 
     def make_web(self):
         from PySide6.QtWebChannel import QWebChannel
-        from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineSettings
+        from PySide6.QtWebEngineCore import QWebEngineSettings
         from PySide6.QtWebEngineWidgets import QWebEngineView
 
-        class TerminalPage(QWebEnginePage):
-            def acceptNavigationRequest(self, url, kind, main):
-                return main and url == QUrl.fromLocalFile(str(TERMINAL))
-
+        TerminalPage = _terminal_page_type()
         self.web = QWebEngineView()
         self.web.setPage(TerminalPage(self.web))
         self.web.page().setBackgroundColor(QColor("#0F192E"))

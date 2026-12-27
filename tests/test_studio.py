@@ -308,6 +308,25 @@ class StudioTests(unittest.TestCase):
         ):
             self.assertFalse(local_url(QUrl(address), 16333))
 
+    def test_web_types_are_reused_without_sharing_tunnel_authority(self):
+        from PySide6.QtCore import QObject, QUrl
+        from shell_view import _terminal_page_type
+        from training.browser import _tunnel_type
+
+        self.assertIs(_terminal_page_type(), _terminal_page_type())
+        guard_type = _tunnel_type()
+        self.assertIs(guard_type, _tunnel_type())
+        parent = QObject()
+        first, second = guard_type(16006, parent), guard_type(16007, parent)
+        for guard, blocked in ((first, False), (second, True), (first, False)):
+            request = Mock()
+            request.requestUrl.return_value = QUrl("http://127.0.0.1:16006/data/runs")
+            guard.interceptRequest(request)
+            if blocked:
+                request.block.assert_called_once_with(True)
+            else:
+                request.block.assert_not_called()
+
     def test_oversized_tag_groups_do_not_hide_late_matches(self):
         self.w.timer.stop()
         self.w.clock.stop()

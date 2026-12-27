@@ -1,5 +1,7 @@
 """Ephemeral web view for one live SSH tunnel. Never share the terminal's bridge."""
 
+from functools import cache
+
 from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtWidgets import QApplication, QFrame, QStackedWidget, QLineEdit
 
@@ -16,6 +18,27 @@ def local_url(url, port):
         and url.port() == port
         and not url.userInfo()
     )
+
+
+@cache
+def _tunnel_type():
+    # PySide retains meta-object data for every registered subclass. Share the
+    # type, never the profile or port, and keep WebEngine off the startup path.
+    from PySide6.QtWebEngineCore import QWebEngineUrlRequestInterceptor
+
+    class OnlyTunnel(QWebEngineUrlRequestInterceptor):
+        def __init__(self, port, profile):
+            super().__init__(profile)
+            self.port = port
+
+        def interceptRequest(self, request):
+            url = request.requestUrl()
+            if url.scheme() not in ("data", "blob", "about") and not local_url(
+                url, self.port
+            ):
+                request.block(True)
+
+    return OnlyTunnel
 
 
 class Website(QFrame):
@@ -103,25 +126,12 @@ class Website(QFrame):
         self.view.load(url)
 
     def create_view(self):
-        from PySide6.QtWebEngineCore import (
-            QWebEngineProfile,
-            QWebEngineSettings,
-            QWebEngineUrlRequestInterceptor,
-        )
+        from PySide6.QtWebEngineCore import QWebEngineProfile, QWebEngineSettings
         from PySide6.QtWebEngineWidgets import QWebEngineView
 
-        port = self.port
-
-        class OnlyTunnel(QWebEngineUrlRequestInterceptor):
-            def interceptRequest(self, request):
-                url = request.requestUrl()
-                if url.scheme() not in ("data", "blob", "about") and not local_url(
-                    url, port
-                ):
-                    request.block(True)
-
+        OnlyTunnel = _tunnel_type()
         self.profile = QWebEngineProfile(QApplication.instance())
-        self.guard = OnlyTunnel(self.profile)
+        self.guard = OnlyTunnel(self.port, self.profile)
         self.profile.setUrlRequestInterceptor(self.guard)
         self.profile.setHttpCacheMaximumSize(8 * 1024 * 1024)
         self.profile.downloadRequested.connect(lambda request: request.cancel())
