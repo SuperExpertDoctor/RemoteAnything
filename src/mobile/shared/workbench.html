@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-TEdGjq2vw3EgwP9IcRlSDoPGJfys6AjQTnRaWpajIIg='; img-src blob: data:; media-src blob: data:; base-uri 'none'; form-action 'none'; frame-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-SuVnRfR0zBFyIifiNskNhDrWt5gGwrwSIuYj7mYLDPU='; img-src blob: data:; media-src blob: data:; base-uri 'none'; form-action 'none'; frame-src 'none'">
 <title>RemoteAnything</title>
 <style>
 :root{color-scheme:light dark;--bg:#f3f6fc;--paper:#fff;--ink:#162949;--muted:#566987;--rule:#dce4f2;--brand:#3058e3;--tint:#ebf0ff;--ok:#037768;--bad:#ba2740;--soft:#e3f7f1;--danger:#ffedf1;--dark:#121e35;--f:15px}
@@ -508,7 +508,7 @@ function trim(){
         }
         pointCount+=xs.length;
       }else{
-        xs=xs.slice(-96);
+        xs=xs.slice(d.type==='hparams'?-1:-96);
         while(xs.length&&(mediaBytes+xs.at(-1)[2]>1250000)){xs.pop();truncated=true}
         let count=0;
         for(let i=xs.length-1;i>=0;i--){
@@ -654,7 +654,9 @@ function runLabel(run,value=''){
 }
 function metricsTable(d,full){
   const runs=linesOf(d),table=node('table'),wrap=box('tableBox',table);
-  const data=()=>runs.map(l=>[l.run,before(l.values,step())?.[1]||{}]);
+  // HParams describes a run, even if SummaryWriter logged it with the final score.
+  // Only the comparison metric below is constrained by the selected step.
+  const data=()=>runs.map(l=>[l.run,l.values.at(-1)?.[1]||{}]);
   const fields=[...new Set(data().flatMap(([,p])=>Object.keys(p)))].slice(0,full?48:4);
   if(!full){
     for(const key of fields)table.append(node('tr','',node('th','',key),...data().map(([,p])=>node('td','',String(p[key]??'—')))));

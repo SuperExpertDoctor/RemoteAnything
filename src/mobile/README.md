@@ -2,6 +2,18 @@
 
 Android 使用 Kotlin 和原生 View。HarmonyOS 使用 ArkTS、ArkUI 和 N-API。[iPhone 和 iPad](ios/README.md) 使用 SwiftUI、Swift Charts 和 ActivityKit。三个平台共用同一个 [C++ 核心](shared/metrics.hpp)，计算 CPU 与网络差分、判定 GPU 空闲、平滑与压缩曲线。远程快照用 [probe.py](shared/probe.py)，训练指标复用桌面端的 [events.py](../training/events.py)。应用不启动示例服务器，不向第三方发送服务器数据。
 
+## 先选使用场景
+
+| 想做的事 | 操作 |
+|---|---|
+| 看一眼训练趋势 | 打开原生训练页。小窗或锁屏读数优先使用这条路径。 |
+| 对照多种指标 | 打开 **训练 → 综合看板**，选择实验、Tag 和 Step。支持标量、直方图与分布、图片、GIF 回放、文本、WAV 和超参数。[示例日志生成器](../examples/training_log.py) |
+| 使用原版 TensorBoard | 打开链接页，选择 **SSH 直连** 或 **tmux 常驻**，启动后访问本机回环地址。切换前先停止服务。 |
+| 管理脚本和端口 | 在 **更多 → 进程管理** 检测目标机上的 tmux、nohup、Bash 与 Python 环境，选择脚本、参数和是否监视。停止、释放端口和额外授权均需确认。 |
+| 检查仓库 | 在 **更多 → Git Graph** 打开远端仓库。默认只读，确认解锁后才可暂存、提交、管理分支和同步。移动端终端会预填切换目录的命令，先检查当前会话再发送。 |
+
+原生界面负责连接、授权、通知和窗口生命周期。综合看板、进程管理和 Git Graph 使用应用包内的 [本地页面](shared/workbench.html)。凭据由原生层处理。页面禁止加载外部脚本，修改脚本后需同步更新内联脚本的 CSP 摘要并运行 `tests/test_mobile_workbench.py`。综合看板把媒体按需载入内存，最多缓存 10 项、8 MiB。退到后台会暂停新请求，返回前台再刷新。
+
 ## iPhone 与 iPad
 
 [从源码构建](ios/README.md) · [在线手册与截图](https://superexpertdoctor.github.io/RemoteAnything.github.io/apple.html)
@@ -13,7 +25,7 @@ Android 使用 Kotlin 和原生 View。HarmonyOS 使用 ArkTS、ArkUI 和 N-API�
 1. 添加 SSH 主机。支持密码、选择私钥文件或粘贴 OpenSSH / PEM 文本。私钥有口令时一并填写。首次连接先通过独立渠道向管理员核对 SHA256 主机指纹。指纹不符会拒绝连接。仅保存连接资料与指纹，Android 还会保存日志路径和提醒偏好。密码和私钥不写入应用持久化存储。粘贴操作受手机剪贴板和输入法自身策略影响。
 2. 资源页每约 5 秒读取远程 Linux 的 CPU、内存、网络、常用挂载点及 NVIDIA GPU 指标。网络区在上传速率上方标明 SSH 连接和采样状态。首个差分样本显示破折号，采样失败或 15 秒未收到新数据时隐藏旧速率，零流量仍可正常在线。服务器需能在非交互 SSH 环境执行 Python 3，GPU 另需可用的 nvidia-smi。连续两次满足条件才发送空闲提醒。系统通知默认关闭，需主动开启。
 3. 训练页输入服务器上的日志目录或单个事件文件。指标区按 `/` 分层。点 `collect` 再点 `rollout` 查看其子指标，点叶子名称只看一项。使用上一级返回父分支。内置看板以约 10 秒为周期读取新增标量，不启动 TensorBoard。已被替换、截断或重启的记录按读取器返回的游标重新合并。图表仅保留内存中的有限历史，关闭应用会清空缓存。Android 每台服务器最多 128 条序列、8 万个指标点和 720 份资源快照。多台服务器同时监视时，每次成功同步会按在线数据源分配额度，训练指标合计按 16 万点、资源快照合计按 2160 份计算。断开 SSH 后释放采样数据，保留目录，重连后重新同步。HarmonyOS 最多 40 条序列，每条最多 2000 点。
-   - 看板按 Tag 的第一个斜杠分组。例如 `train/loss` 和 `train/lr` 在 `train` 组，`val/accuracy` 在 `val` 组。没有分隔符的指标归入“未分组”。轻触组名可展开或折叠。
+4. 在 TensorBoard 链接页填写远端目录、环境和端口。直连模式随会话结束，tmux 模式断开后保留已验证的后台服务。回到同一服务器、目录和模式可重新建立隧道。主动点停止会结束当前托管实例。服务只转发到手机回环地址，使用完毕后请停止。
    - Android 可在指标卡片中展开“原始记录”查看极值，或点“设为小窗”选择画中画指标。长列表按每次 3 个指标展开。
 4. 查看完整 TensorBoard 时切换到链接页，启动远程服务并等待服务就绪。SSH 将服务器回环端口转发到手机的 127.0.0.1。浏览器和本机其他应用都可能访问此端口，使用后请停止服务。服务器需要可执行的 tensorboard 或可执行的 conda 及已安装 TensorBoard 的环境。链接模式请指定目录。端口冲突时先检查远端监听进程。
 5. 终端使用 SSH PTY 和逐行输入。上方滚动查看历史，输入框固定在底部。Android 的常用命令按钮会立即发送命令，下一排为 Esc、Tab、Ctrl+C 和方向键。Android 每个终端分批显示输出，待显示缓冲上限为 32,768 个字符。缓冲满时暂停读取，显示历史最多保留 65,536 个字符。上滑阅读时暂停跟随，点“最新”回到底部。可用高度较小时自动收起部分快捷键。它只展示文本，不支持完整 VT 仿真或全屏编辑器。SFTP 使用系统文件选择器，不要求全盘存储权限。传输中断后请检查残留文件。
@@ -22,10 +34,10 @@ Android 使用 Kotlin 和原生 View。HarmonyOS 使用 ArkTS、ArkUI 和 N-API�
 |---|---|---|
 | 多台服务器、资源监测 | 跨主机 GPU 雷达、阈值设置、单卡曲线 | 可切换服务器，GPU 默认上限 5% 与 1024 MiB |
 | 训练看板 | 同指标最多 5 组曲线对比，滑动取值、双指缩放、平滑与极值 | 按 Tag 分组，每个指标显示单个实验的曲线，可切换实验 |
-| TensorBoard | 可选远程端口和本机端口，浏览器打开 | 远程 6006，本机自动分配，浏览器打开 |
+| TensorBoard | 直连或 tmux，远端与本机端口支持自动或手动选择 | 直连或 tmux，远端与本机端口支持自动或手动选择 |
 | 小窗 | 资源和训练页点“小窗”进入系统画中画，保留数值、趋势和缓存时间 | 系统自由窗口变窄时自动精简显示，依赖设备的窗口能力 |
 | 文件 | 浏览目录、上传下载，长按路径用于看板 | 输入完整远程路径，选择本地文件上传或保存下载 |
-| 消息与工具 | 连接、空闲、传输通知。进程、端口、Conda、只读 Git 提交图 | 连接、空闲、传输通知，终端快捷键 |
+| 消息与工具 | 连接、任务、传输提醒，Conda 与终端快捷键 | 连接、任务、传输提醒与终端快捷键 |
 | 编辑 | 原生输入框的长按、鼠标和系统选择菜单 | 原生输入框与系统选择菜单 |
 
 Android 在应用可见或画中画期间轮询。后台进程可能被系统暂停或回收，两端均不保证锁屏或退出应用后持续告警，不会自动重放登录凭据。没有集成桌面 IDE。Android 主机管理入口在服务器卡片长按菜单，重置指纹前应确认主机更换原因。
@@ -42,11 +54,15 @@ gradle -p src/mobile/android :app:assembleDebug
 
 ## 构建 HarmonyOS
 
+**准备签名**　从[发行页](https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest)下载 `Harmony-RemoteAything.zip`。解压后用 DevEco Studio 打开 `DevEcoProject`，按根目录 README 核对应用标识、版本及签名配置。这个可独立构建的工程采用下方发行目标，附带未签名 APP 和 HAP。请使用自己的发布签名生成正式 APP，上传步骤见[华为软件包指南](https://developer.huawei.com/consumer/cn/doc/doccenter-submission/agc-help-release-app-upload-pkg-0000002277983368)。
+
+从主仓库开发时可按以下步骤准备较新 SDK 的工程。
+
 1. 在仓库根目录运行 `python src/mobile/harmony/prepare.py`。该脚本复制共享探针和事件读取器，下载 [libssh2-oh 0.1.1](https://github.com/DreamistW/libssh2-oh) 并核对 OHPM 发布物的 SHA-512。只解出 ARM64 静态库、头文件、构建目标和许可证。更新共享脚本或重新检出后需重新运行。
 2. 在 DevEco Studio 打开 `src/mobile/harmony`，同步工程并安装目标 SDK 26.0.0、对应 Native SDK。兼容版本声明为 6.1.0 API 23。使用自己的开发者证书和真机配置签名，再构建 entry。
 3. 上游原生库只提供 arm64-v8a，原模块标注 2in1。手机工程直接链接其原生库，手机上的系统加密组件和运行兼容性仍需实测。
 
-### Linux 命令行构建未签名 HAP
+### Linux 命令行构建未签名 APP 和 HAP
 
 发行包使用 HarmonyOS 5.1.0 命令行工具、API 18 和 ARM64 Native SDK。使用以下命令单独生成发行文件。脚本在临时副本里切换构建目标，不更改 DevEco Studio 工程签名配置。
 
@@ -56,7 +72,7 @@ export RA_HAP_OUT="$HOME/RemoteAnything-hap"
 bash src/mobile/harmony/build-api18.sh
 ```
 
-主机需有 Bash、Git、Python 3、Perl、curl、tar、make 和命令行工具所需的 JDK。脚本会验证 libssh2、OpenSSL 源码下载的 SHA-256，交叉编译静态库，打包许可证并检查资源。产物位于 `$RA_HAP_OUT/RemoteAnything-HarmonyOS-arm64-unsigned.hap`。真机安装前请使用自己的开发者证书和设备配置签名。
+主机需有 Bash、Git、Python 3、Perl、curl、tar、make 和命令行工具所需的 JDK。脚本会验证 libssh2、OpenSSL 源码下载的 SHA-256，交叉编译静态库，打包许可证并检查资源。在 `$RA_HAP_OUT` 查看 `RemoteAnything-HarmonyOS-arm64-unsigned.app` 和 `RemoteAnything-HarmonyOS-arm64-unsigned.hap`。真机安装前请使用自己的开发者证书和设备配置签名。
 
 ## 验证范围
 
@@ -76,4 +92,4 @@ kotlinc -cp "$MODEL_CP" "$model/Model.kt" "$model/Remote.kt" "$model/TerminalBuf
 kotlin -cp "/tmp/ra-checks.jar:$MODEL_CP" io.remoteanything.mobile.MemoryChecksKt
 ```
 
-共享核心已在 MSVC 和 Linux g++ 运行测试，主机探针已在 Linux 运行。Android Kotlin 代码已通过本地 JVM 编译检查，JSch 已对本机临时 SSH 服务验证拒绝错误指纹、密码认证和命令收发。鸿蒙桥接层已通过 Linux Node N-API 与系统 libssh2 的本地 SSH 回环测试，包括同一服务器新旧会话独立关闭、主机信任、命令、PTY、SFTP 收发与同名保护、SSH 端口转发。在已运行 prepare.py 的 Linux 环境中安装 g++、Node 开发头文件、libssh2.so.1 与 Paramiko 5 后，可在 src/mobile 运行 `python3 harmony/tests/loopback.py` 复测。已用 5.1.0 SDK 编译 ArkTS 和 ARM64 原生模块，生成未签名 HAP。真机界面、签名、权限、后台策略和不同私钥格式仍需在设备上验证。
+共享核心已在 MSVC 和 Linux g++ 运行测试，主机探针已在 Linux 运行。Android Kotlin 代码已通过本地 JVM 编译检查，JSch 已对本机临时 SSH 服务验证拒绝错误指纹、密码认证和命令收发。鸿蒙桥接层已通过 Linux Node N-API 与系统 libssh2 的本地 SSH 回环测试，包括同一服务器新旧会话独立关闭、主机信任、命令、PTY、SFTP 收发与同名保护、SSH 端口转发。在已运行 prepare.py 的 Linux 环境中安装 g++、Node 开发头文件、libssh2.so.1 与 Paramiko 5 后，可在 src/mobile 运行 `python3 harmony/tests/loopback.py` 复测。已用 5.1.0 SDK 编译 ArkTS 和 ARM64 原生模块，生成未签名 APP 和 HAP。真机界面、签名、权限、后台策略和不同私钥格式仍需在设备上验证。
