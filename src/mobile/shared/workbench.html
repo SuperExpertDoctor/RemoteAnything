@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-O9BC4EMG+DfJH7nG9gM3cF4epOCoCeAWujgaYQNPtGM='; img-src blob: data:; media-src blob: data:; base-uri 'none'; form-action 'none'; frame-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-ire0goX6bTS9wQUXEKx0hIt7ndw3yo5Da34XFbCFcLU='; img-src blob: data:; media-src blob: data:; base-uri 'none'; form-action 'none'; frame-src 'none'">
 <title>RemoteAnything</title>
 <style>
 :root{color-scheme:light dark;--bg:#f3f6fc;--paper:#fff;--ink:#162949;--muted:#566987;--rule:#dce4f2;--brand:#3058e3;--tint:#ebf0ff;--ok:#037768;--bad:#ba2740;--soft:#e3f7f1;--danger:#ffedf1;--dark:#121e35;--f:15px}
@@ -126,7 +126,6 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-vis
 .opsMeasure{color:var(--brand);font-size:13px;font-weight:650;flex-shrink:0}
 .opsCard .spread{min-width:0}
 .opsCards{max-height:clamp(130px,29dvh,221px);overflow-y:auto;scrollbar-width:thin}
-@media(min-width:720px){.opsCards{max-height:calc(100dvh - 246px)}}
 .opsNav{display:grid;grid-template-columns:minmax(0,1fr) 43px;gap:8px;align-items:center}
 .opsNav>button{padding:6px;background:var(--paper)}
 .opsBar{padding:3px;background:var(--paper);border:1px solid var(--rule);border-radius:13px}
@@ -159,7 +158,91 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-vis
 .opsStatus{background:var(--bg);padding:10px;border-radius:10px;white-space:pre-wrap}
 .opsStatus.failure{background:var(--danger);color:var(--bad)}
 button.opsIcon{padding:8px;min-width:43px}
-@media(min-width:720px){.opsWide{grid-template-columns:minmax(245px,.87fr) minmax(320px,1.33fr)}.opsWide .pin{position:sticky;top:56px}.opsTools{grid-template-columns:repeat(4,1fr)}}
+.opsMember .opsMetrics{display:grid;gap:8px}
+.opsMember .opsContext{display:none;color:var(--muted);font-size:13px}
+.opsMember .opsContext .clip{flex:1}
+.opsMember .opsOwner .pill{flex-shrink:0}
+.opsMetric{display:grid;gap:5px;font-variant-numeric:tabular-nums}
+.opsMetric .spread{gap:2px 6px}
+.opsMetric b{font-size:14px}
+.opsMetric .opsGauge{height:5px}
+.opsMember>.spread>.opsDevices{flex:0 1 auto;font-size:13px;color:var(--muted);max-width:50%}
+.opsMember .opsDevices svg{width:15px;height:15px}
+.opsPeople .opsMember{padding:15px 4px;gap:12px}
+.opsPeople .opsMember:first-child{padding-top:4px}
+.opsPeople .opsMember:last-child{padding-bottom:4px}
+.opsPeople .opsSort{max-width:148px;flex:none;font-size:14px}
+.opsHeading{display:grid;gap:10px;grid-template-columns:1fr auto;align-items:center}
+.opsHeading>small{grid-column:1/-1}
+.opsHeading h2{white-space:nowrap}
+.opsSpark{display:none}
+.opsQueue .opsCard .opsMeasure{max-width:50%;white-space:normal}
+.opsQueue .opsCard .clip{flex:1}
+.opsQueue .opsCard>.spread{flex-wrap:nowrap}
+.opsResponse .opsTrail{grid-template-columns:minmax(0,1fr) auto;gap:6px}
+.opsResponse .opsTrail small{font-size:12px}
+.opsResponse .flow button{flex:1;white-space:nowrap}
+.opsProof .opsPlot{position:relative}
+@media(min-width:560px){
+  .opsMember .opsMetrics{grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(16px,3vw,44px)}
+}
+@media(min-width:560px) and (min-height:640px){
+  .opsPeople.opsShort .opsContext{display:flex}
+}
+@media(min-width:560px) and (min-height:780px){
+  .opsMember .opsContext{display:flex}
+}
+@media(min-width:560px) and (min-height:860px) and (orientation:portrait){
+  .opsMember .opsMetrics{grid-template-columns:1fr;gap:14px}
+  .opsMember .opsMetric{grid-template-columns:8em minmax(0,1fr) 8em;align-items:center}
+  .opsMember .opsMetric .spread{display:contents}
+  .opsMember .opsMetric b{grid-column:3;text-align:right}
+  .opsMember .opsGauge{grid-area:1/2}
+}
+@media(min-width:720px){
+  .opsWide{grid-template-columns:minmax(245px,.87fr) minmax(320px,1.33fr)}
+  .opsTools{grid-template-columns:repeat(4,1fr)}
+  /* Keep the queue and decisions alongside the selected evidence. */
+  .opsReview{grid-template-areas:"queue proof" "response advice";grid-template-rows:1fr auto;
+    min-height:calc(100dvh - 124px);align-items:stretch}
+  .opsReview>.pin{display:contents}
+  .opsReview .opsQueue{grid-area:queue;grid-template-rows:auto auto minmax(0,1fr)}
+  .opsReview .opsCards{max-height:none;min-height:166px;contain:size;overscroll-behavior:auto}
+  .opsReview .opsResponse{grid-area:response;display:flex;flex-direction:column;gap:10px}
+  .opsReview .opsResponse .flow{margin-top:auto}
+  .opsReview .opsTrigger{grid-area:proof;display:flex;flex-direction:column;gap:9px}
+  .opsReview .opsProof{flex:1;grid-template-rows:auto minmax(116px,1fr)}
+  .opsReview .opsPlot .chart{position:absolute;inset:0;height:100%}
+  .opsReview .opsAdvice{grid-area:advice;gap:8px}
+  .opsReview .opsInsight{gap:7px 10px;line-height:1.5}
+  .opsReview .opsAdvice .on{min-height:38px;padding-block:5px}
+  .opsReview .opsSignal{padding:9px 11px;gap:5px}
+  .opsReview .opsSimple{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;font-size:14px}
+  .opsReview .opsSimple .opsRedundant{display:none}
+  .opsReview .opsFew{display:flex;flex-direction:column;gap:5px}
+  .opsReview .opsFew .opsCard{flex:1 0 auto;align-content:center;gap:6px;padding-block:7px}
+  .opsReview .opsFew .opsSpark{display:block;width:100%;height:clamp(20px,calc(32dvh - 204px),105px);color:var(--brand)}
+  .opsReview.opsSingle{grid-template-areas:"queue proof" "response proof" "advice advice";grid-template-rows:1fr auto auto}
+  .opsReview.opsSingle .opsInsight{grid-template-columns:4.6em minmax(0,1fr) 4.6em minmax(0,1fr)}
+  .opsReview.opsSingle .opsCards{min-height:115px}
+  .opsReview .opsTimeline{display:grid;gap:10px;max-height:clamp(90px,16dvh,180px);overflow:auto}
+  .opsReview .opsResponse,.opsReview .opsQueue{min-height:0}
+  .opsReview.noSelection{grid-template-columns:minmax(0,1fr);grid-template-areas:none;grid-template-rows:auto;min-height:0}
+  .opsReview.noSelection .opsQueue{grid-area:auto;grid-template-rows:auto}
+  .opsReview.noSelection .opsCards{contain:none;min-height:0}
+  .opsHeading{grid-template-columns:auto 1fr auto;gap:14px}
+  .opsHeading>small{grid-area:1/2}
+  .opsHeading>.row,.opsHeading>.opsSort{grid-area:1/3}
+  .opsPeople .card{padding:14px 17px}
+  .opsPeople .opsStats .stat{padding:11px 15px}
+  .opsPeople .opsMember{padding:clamp(14px,2.4dvh,26px) 4px;gap:12px}
+  .opsPeople .opsMetric b{font-size:16px}
+  .opsPeople .opsMetric .opsGauge{height:7px}
+  .opsPeople .opsMetric{gap:8px}
+}
+@media(min-width:720px) and (max-width:869px){
+  .opsReview .opsTrail{grid-template-columns:minmax(0,1fr);gap:2px}
+}
 @media(max-width:365px){.opsStats{gap:4px}.opsStats .stat{padding:7px}.opsStats small{font-size:11px}.opsBar button{padding:5px 9px}.opsSignal{padding:9px}}
 </style>
 </head>
@@ -1202,24 +1285,51 @@ const control=(()=>{
    const bar=box('opsGauge'),fill=node('i');fill.style.width=Math.min(100,100*value/Math.max(total,.001))+'%';fill.style.background=col;
    if(value>0)bar.append(fill);return bar;
  }
- function resourceCard(r,i,person,peak){
-   const b=btn('',()=>person?showPerson(r):showTask(r),'opsCard');
-   b.append(spread(row(dot(colors[i%colors.length]),txt(person?r.member:keyOf(r),'ink clip')),badge(person?new Set(r.children.map(x=>x.job)).size+' 任务':mode(r))),
-     spread(note(person?'目录空间 '+units('disk',r.disk):r.member+' · PID '+r.pid),note('GPU '+(r.cardIds?.join('/')||'—'))),
+ function resourceCard(r,i,peak){
+   const b=btn('',()=>showTask(r),'opsCard');
+   b.append(spread(row(dot(colors[i%colors.length]),txt(keyOf(r),'ink clip')),badge(mode(r))),
+     spread(note(r.member+' · PID '+r.pid),note('GPU '+(r.cardIds?.join('/')||'—'))),
      gauge(r.rss,peak,colors[i%colors.length]),
      spread(note('RSS '+units('rss',r.rss)),note('显存 '+units('vram',r.vram))));
    return b;
  }
+ const memberMetrics=[['rss','运行内存 RSS',colors[0]],['vram','GPU 显存',colors[1]],['disk','目录空间',colors[2]]];
+ let memberSort='rss';
+ function memberCard(person,peaks){
+   const b=btn('',()=>showPerson(person),'opsCard opsMember');
+   const count=new Set(person.children.map(p=>p.job)).size;
+   const owner=box('row opsOwner',txt(person.member,'ink clip'),badge(count+' 任务'));
+   const gpu=person.cardIds==null?'GPU 未知':person.cardIds.length?'GPU '+person.cardIds.join(' / '):'未占用 GPU';
+   const metrics=memberMetrics.map(([key,label,col])=>{
+     const v=person[key];
+     return box('opsMetric',spread(note(label),node('b','ink',v==null?'—':units(key,v))),
+       gauge(v,peaks[key],col));
+   });
+   b.append(spread(owner,box('row opsDevices',txt(gpu),icon('right'))));
+   if(members.length<=3){
+     const dirs=cfg.members.filter(d=>d.name===person.member);
+     const path=dirs.length?dirs[0].path+(dirs.length>1?' 等 '+dirs.length+' 个目录':''):'未匹配登记目录';
+     b.append(box('row opsContext',txt(path,'clip'),txt(person.children.length+' 个进程'),txt('CPU '+units('cpu',person.cpu))));
+   }
+   b.append(box('opsMetrics',metrics));
+   return b;
+ }
  function renderPeople(){
-   const people=members.slice().sort((a,b)=>b.rss-a.rss);
+   const people=members.slice().sort((a,b)=>(b[memberSort]??-1)-(a[memberSort]??-1));
    const available=cfg.members.filter(m=>m.size!=null);
-   const top=card(spread(h('用户管理'),btn('登记目录',register,'main')),note('按工作目录归属 · 仅使用当前 SSH 账号权限'),
-     cols(stat('已登记',new Set(cfg.members.map(x=>x.name)).size),stat('目录',cfg.members.length),stat('已测 GiB',available.length?compact(valueSum(available,'size')/2**30):'—')),
-     note('目录为磁盘占用，RSS 为运行内存。目录每 30 分钟单独统计。'));
-   const peak=Math.max(...people.map(r=>r.rss),1);
-   const detail=card(spread(h('成员资源'),ib('reload','刷新成员',()=>poll())),
-     people.length?box('',people.map((p,i)=>resourceCard(p,i,true,peak))):blank('登记目录后查看任务归属'));
-   content(procContent,box('opsWide',top,detail));
+   const top=card(box('opsHeading',h('用户管理'),row(ib('reload','刷新成员',()=>poll()),btn('登记目录',register,'main')),
+     note('按工作目录归属 · 仅统计当前 SSH 账号可见的数据 · 目录空间每 30 分钟更新')),
+     cols(stat('已登记成员',new Set(cfg.members.map(x=>x.name)).size),stat('项目目录',cfg.members.length),
+       stat('已测空间 GiB',available.length?compact(valueSum(available,'size')/2**30):'—')));
+   const peaks=Object.fromEntries(memberMetrics.map(([key])=>[key,Math.max(0,...people.map(r=>r[key]??0))]));
+   const sort=select(memberMetrics.map(([k,t])=>[k,t+' ↓']),memberSort,k=>{
+     memberSort=k;renderPeople();
+   },'成员资源排序');
+   sort.classList.add('opsSort');
+   const detail=card(box('opsHeading',h('成员资源'),people.length>1?sort:null,
+     people.length?note('各项分别以当前最高用量为基准。点击成员查看目录和关联进程。'):null),
+     people.length?box('',people.map(p=>memberCard(p,peaks))):blank('登记目录后查看任务归属'));
+   content(procContent,box('stack opsPeople'+(people.length<=2?' opsShort':''),top,detail));
  }
  let jobFilter='',jobMode='';
  function renderJobs(){
@@ -1233,7 +1343,7 @@ const control=(()=>{
    function fill(){
      const active=tasks.filter(r=>(!jobMode||r.origin===jobMode)&&r.children.some(v=>[v.pid,v.cwd,v.script,v.name,v.member,v.user].join(' ').toLowerCase().includes(jobFilter.toLowerCase())));
      const peak=Math.max(...active.map(r=>r.rss),1);
-     content(result,...active.slice(0,batchLimit).map((r,i)=>resourceCard(r,i,false,peak)));
+     content(result,...active.slice(0,batchLimit).map((r,i)=>resourceCard(r,i,peak)));
      if(!active.length)result.append(blank(inFlight&&!stamp?'正在采样…':'暂无匹配任务'));
      if(batchLimit<active.length)result.append(btn('显示更多',()=>{batchLimit+=24;fill()},'flat'));
    }
@@ -1271,23 +1381,60 @@ const control=(()=>{
      segment([[1,'近 24 小时'],[7,'近 7 天'],[30,'近 30 天']],days,d=>{days=d;renderRecords()}),
      filter,note('按 UTC 日汇总，最多保存 340 条。仅统计可见期间采到的样本。')),card(table));
  }
+ // Small queues have room for the captured trend. Reuse evidence, never poll per card.
+ function caseSpark(e){
+   const points=e.points.filter(([sec,v])=>Number.isFinite(sec)&&Number.isFinite(v));
+   if(points.length<2)return null;
+   const start=points[0][0],duration=points.at(-1)[0]-start;
+   if(duration<=0)return null;
+   const values=points.map(p=>p[1]);
+   const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg'),line=document.createElementNS(ns,'polyline');
+   const low=Math.min(...values),span=Math.max(...values)-low;
+   svg.setAttribute('class','opsSpark');
+   svg.setAttribute('viewBox','0 0 160 26');
+   svg.setAttribute('preserveAspectRatio','none');
+   svg.setAttribute('aria-hidden','true');
+   line.setAttribute('points',points.map(([t,v])=>[160*(t-start)/duration,span?24-22*(v-low)/span:13].join(',')).join(' '));
+   line.setAttribute('stroke','currentColor');
+   line.setAttribute('stroke-width','1.7');
+   line.setAttribute('vector-effect','non-scaling-stroke');
+   line.setAttribute('fill','none');svg.append(line);return svg;
+ }
+ function ruleSummary(r){
+   const conditions=r.conds.map(([k,s,v])=>measures[k][0]+' '+s+' '+units(k,v)).join(r.all?' 且 ':' 或 ');
+   return note([scopes[r.who],conditions,r.hold+' 秒'].join(' · '));
+ }
  function renderCases(){
    const entries=cfg.cases.slice().sort((a,b)=>Number(['待复核','待核实'].includes(b.status))-Number(['待复核','待核实'].includes(a.status))).filter(e=>scope==='all'||(scope==='open')===['待核实','待复核'].includes(e.status));
    let chosen=entries.find(e=>e.id===selected)||entries[0];
-   const list=box('opsCards'),details=box('stack pin');
-   function paint(){
-     content(list,...entries.map(e=>{
-       const b=btn('',()=>{chosen=e;selected=e.id;selectedRule=0;paint();if(innerWidth<720)details.scrollIntoView({block:'start',behavior:'smooth'})},'opsCard'+(e===chosen?' active':''));
+   const few=entries.length>0&&entries.length<=2;
+   const list=box('opsCards'+(few?' opsFew':'')),details=box('stack pin');
+   const previous=procContent.querySelector('.opsReview .opsCards');
+   const offset=previous?.dataset.scope===scope?previous.scrollTop:null;
+   list.dataset.scope=scope;
+   const buttons=entries.map(e=>{
+       const b=btn('',()=>{chosen=e;selected=e.id;selectedRule=0;paint();if(innerWidth<720)details.scrollIntoView({block:'start',behavior:'smooth'})},'opsCard');
        const k=e.conds[e.index||0][0];
        b.append(spread(txt(e.title,'ink clip'),badge(e.status,e.status==='待复核'?'bad':e.status==='待核实'?'':'ok')),
          spread(txt(e.task+' · '+e.member,'clip'),txt(units(k,e.values[k]),'opsMeasure')),
          spread(note(when(e.t)),note(e.extra?.length?(e.extra.length+1)+' 条规则':measures[k][0])));
+       const spark=few&&caseSpark(e);
+       if(spark)b.insertBefore(spark,b.lastChild);
        return b;
-     }));
+   });
+   content(list,...buttons);
+   function paint(){
+     buttons.forEach((b,i)=>{
+       b.classList.toggle('active',entries[i]===chosen);
+       b.setAttribute('aria-pressed',entries[i]===chosen);
+     });
      if(chosen&&chosen.id!==selected){selectedRule=0;selected=chosen.id}
      if(!chosen){
-       content(list,blank('暂无匹配的异常。'));
-       content(details,card(h('复核依据'),note('连续采样达到规则的持续时间后生成异常。中断或缺失会重新计时。'),btn('管理规则',settings,'on')));
+       const enabled=cfg.rules.filter(r=>r.enabled);
+       content(list,blank(scope==='closed'?'暂无已处理的事件。':scope==='open'?'暂无待复核的事件。':'暂无异常事件。'));
+       content(details,card(spread(h('复核依据'),btn('管理规则',settings,'on')),
+         enabled.length?note('每 '+cfg.interval+' 秒采样，连续满足下列规则的条件后生成事件。中断或缺失会重新计时。'):note('没有启用的规则。请在管理规则中选择需要监测的指标。'),
+         ...enabled.map(r=>box('opsSignal stack',txt(r.name,'ink'),ruleSummary(r)))));
        return;
      }
      const e=chosen,evidence=[e,...(e.extra||[])];
@@ -1298,28 +1445,40 @@ const control=(()=>{
        cols(stat(measures[k][0],units(k,e.values[k])),stat('阈值',op+' '+units(k,n)),stat('已持续',item.duration+' s')),
        points.length>1?box('opsProof',
          spread(note('持续时间（秒）'),box('opsKey',row(dot(color('brand')),txt('观测值')),row(dot(colors[3]),txt('阈值')))),
-         seriesPlot([{col:color('brand'),values:points,fill:true},{col:colors[3],values:[[points[0][0],n],[points.at(-1)[0],n]],threshold:true}],points.at(-1)[0],null,measures[k][0]+'与阈值对比，横轴为秒')):note('仅有触发快照'),
-       box('opsSignal stack',spread(txt(item.name||e.title,'ink'),note(item.all===false?'任一满足':'全部满足')),
-         ...item.conds.map(([metric,s,v])=>spread(note(measures[metric][0]+' '+s+' '+units(metric,v)),txt(units(metric,e.values[metric]))))));
+         box('opsPlot',seriesPlot([{col:color('brand'),values:points,fill:true},{col:colors[3],values:[[points[0][0],n],[points.at(-1)[0],n]],threshold:true}],points.at(-1)[0],null,measures[k][0]+'与阈值对比，横轴为秒'))):note('仅有触发快照'),
+       box('opsSignal stack'+(item.conds.length===1?' opsSimple':''),
+         spread(txt(item.name||e.title,'ink'),txt(item.all===false?'任一满足':'全部满足','note opsRedundant')),
+         ...item.conds.map(([metric,s,v])=>spread(note(measures[metric][0]+' '+s+' '+units(metric,v)),txt(units(metric,e.values[metric]),'opsRedundant')))));
      const action=btn('分析事件',async()=>{
        feedback('正在检查并分析…','busy');
        await analyse(e);paint();feedback('分析完成','ok');
      },'on',!llm.on||!e.ai||analysing);
      const ai=card(spread(h('AI 分析'),action),e.analysis?box('opsInsight',...e.analysis.flatMap((line,i)=>[note(['现象','依据','不确定项','下一步'][i]),txt(line)])):note(!e.ai?'该规则未开启 AI 分析':llm.on?'仅使用触发时的数值证据。':'在管理设置中启用 AI。'));
-     const foot=card(h('处置进度'),...cfg.audit.filter(a=>a.id===e.id).slice(0,8).map(a=>box('opsTrail',txt(a.text),note(when(a.t)))));
+     const steps=cfg.audit.filter(a=>a.id===e.id).slice(0,8);
+     const foot=card(h('处置进度'),box('opsTimeline stack',
+       steps.length?steps.map(a=>box('opsTrail',txt(a.text),note(when(a.t)))):note('暂无处置记录')));
      if(['待核实','待复核'].includes(e.status)){
        const target=listFor(e);
        foot.append(flow(btn('继续观察',()=>{e.status='观察中';audit('人工复核 · 继续观察',e.id);renderCases()},'on'),
          btn('检查进程',()=>detail(target),'',!target)));
      }
+     trigger.classList.add('opsTrigger');
+     ai.classList.add('opsAdvice');
+     foot.classList.add('opsResponse');
      content(details,trigger,ai,foot);
    }
    paint();
    const opened=cfg.cases.filter(e=>['待复核','待核实'].includes(e.status)).length;
    const boxList=card(spread(h('异常事件'),note('共 '+cfg.cases.length+' 条')),segment([['all','全部'],['open','待复核 '+opened],['closed','已处理']],scope,v=>{scope=v;renderCases()}),list);
-   if(chosen)requestAnimationFrame(()=>{const b=list.querySelector('.active');if(b&&!list.scrollTop)list.scrollTop=b.offsetTop-list.firstChild.offsetTop});
+   if(chosen)requestAnimationFrame(()=>{
+     if(!list.isConnected)return;
+     const b=list.querySelector('.active');
+     if(offset!=null)list.scrollTop=offset;
+     else if(b)list.scrollTop=b.offsetTop-list.firstChild.offsetTop;
+   });
    details.style.scrollMarginTop=boxList.style.scrollMarginTop='58px';
-   content(procContent,box('opsWide',boxList,details));
+   boxList.classList.add('opsQueue');
+   content(procContent,box('opsWide opsReview'+(!chosen?' noSelection':entries.length===1?' opsSingle':''),boxList,details));
  }
  function listFor(e){
    if(!last||!e.pid)return;
@@ -1364,8 +1523,7 @@ const control=(()=>{
    const go=fn=>()=>{pop.close();fn()};
    const rules=stack(...cfg.rules.map((r,i)=>{
      const b=btn('',go(()=>ruleEditor(r,i)),'opsCard');
-     b.append(spread(txt(r.name,'ink'),badge(r.enabled?'启用':'暂停',r.enabled?'ok':'')),
-       note([scopes[r.who],r.conds.map(([k,s,v])=>measures[k][0]+s+units(k,v)).join(r.all?' 且 ':' 或 '),r.hold+' 秒'].join(' · ')));return b;
+     b.append(spread(txt(r.name,'ink'),badge(r.enabled?'启用':'暂停',r.enabled?'ok':'')),ruleSummary(r));return b;
    }));
    const pop=modal('管理设置',[box('opsSetting',h('采样与存储'),
      check('在本机保留采样摘要',cfg.collect,v=>{cfg.collect=v;persist();timerOn(300)}),
