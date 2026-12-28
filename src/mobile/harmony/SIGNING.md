@@ -1,6 +1,6 @@
 # Harmony-RemoteAything · RemoteAnything @VERSION@
 
-这套交付物适用于 HarmonyOS 手机和平板，目标为 ARM64 和 HarmonyOS 5.1.0（API 18）。包名是 `@BUNDLE@`，版本号为 `@CODE@`。
+这套交付物适用于 HarmonyOS 手机和平板，面向 ARM64，目标 SDK 为 @SDK@，最低兼容版本为 @MIN_SDK@。包名是 `@BUNDLE@`，版本号为 `@CODE@`。
 
 | 文件 | 用途 |
 | --- | --- |
@@ -13,7 +13,7 @@
 
 ## 配置、构建与自检
 
-1. 用 DevEco Studio 打开 `DevEcoProject`，安装 HarmonyOS SDK 5.1.0（API 18）并完成项目同步。建议把工程复制到本机短路径下进行编辑。工程内已包含依赖头文件与 ARM64 库，无需引用原 Git 仓库。
+1. 用 DevEco Studio 打开 `DevEcoProject`，安装 HarmonyOS SDK @SDK@ 和对应的 Native SDK 并完成项目同步。建议把工程复制到本机短路径下进行编辑。工程内已包含依赖头文件与 ARM64 库，无需引用原 Git 仓库。
 2. 核对 `AppScope/app.json5` 中的包名与应用记录。更新已有应用时，还需核对签名身份和版本号是否符合升级要求。修改包名或版本后务必重新构建。
 3. 真机调试或手动签名时，在项目结构的签名配置（Signing Configs）中为 default 产品关联与包名匹配的调试或发布签名。仅在本机配置凭据，切勿把签名信息提交到公开仓库。
 4. 选择 release 构建模式，查看 `build/outputs/default/` 中的应用包和 `entry/build/default/outputs/default/` 中的 HAP。文件名包含 `unsigned` 表示本地包尚未签名。

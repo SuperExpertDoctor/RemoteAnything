@@ -1,7 +1,5 @@
 """Connection entry, theme switching and live resource cards."""
 
-from i18n import tr
-
 import ipaddress
 import time
 from pathlib import Path
@@ -23,9 +21,10 @@ from PySide6.QtWidgets import (
 
 import visual
 from dialogs import ServerEditor
+from i18n import tr
 from inspector import host_panel
-from tasks.process_watch import WatchPanel, add_rule
 from preferences import split_layout
+from tasks.process_watch import WatchPanel, add_rule
 from visual import (
     BLUE,
     GRAY,
@@ -43,11 +42,15 @@ PAGES = {
     0: ("资源监视", "gpu"),
     1: ("TensorBoard", "chart"),
     10: ("科研工具", "research"),
+    6: ("GPU 资源雷达", "radar"),
     2: ("进程管理", "tasks"),
+    11: ("用户管理", "user"),
+    12: ("进程历史", "clock"),
+    13: ("异常事件", "bell"),
+    14: ("处置记录", "log"),
     3: ("终端", "terminal"),
     4: ("文件传输助手", "files"),
     9: ("Git Graph", "git"),
-    6: ("GPU 资源雷达", "radar"),
     8: ("Prompt Template", "copy"),
 }
 EXTRA_CSS = """
@@ -165,12 +168,14 @@ def theme(mode, prefs=None):
         (QPalette.Highlight, BLUE),
     ]:
         palette.setColor(role, QColor(col))
-    app.setPalette(palette)
     arrow = Path(__file__).with_name("arrow.svg").as_posix()
-    app.setStyleSheet(
-        css
-        + f'QComboBox::down-arrow,QDateTimeEdit#researchTime::down-arrow {{image:url("{arrow}"); width:16px;height:16px;}}'
-    )
+    css += f'QComboBox::down-arrow,QDateTimeEdit#researchTime::down-arrow {{image:url("{arrow}"); width:16px;height:16px;}}'
+    if app.styleSheet() == css and app.palette().color(
+        QPalette.Window
+    ) == palette.color(QPalette.Window):
+        return
+    app.setPalette(palette)
+    app.setStyleSheet(css)
     for w in app.allWidgets():
         if (
             isinstance(w, QLabel)
@@ -233,6 +238,24 @@ class ProfileCompleter(QCompleter):
 
 
 class EntryForm(ServerEditor):
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if not hasattr(self, "form"):
+            return
+        tight = self.width() < 465 or self.height() < 625
+        self.compact(tight)
+
+    def compact(self, tight):
+        if getattr(self, "dense", None) == tight:
+            return
+        self.dense = tight
+        pad = 12 if tight else 21
+        self.box.setContentsMargins(pad, pad, pad, pad)
+        self.box.setSpacing(6 if tight else 10)
+        self.form.setVerticalSpacing(5 if tight else 8)
+        self.form.setHorizontalSpacing(10 if tight else 18)
+        self.box.itemAt(1).widget().setVisible(not tight)
+
     def __init__(self, w):
         super().__init__(w, [])
         self.w = w
@@ -249,7 +272,7 @@ class EntryForm(ServerEditor):
         action = self.box.itemAt(self.box.count() - 1).layout()
         action.itemAt(1).widget().setText(tr("清空"))
         action.itemAt(2).widget().setText(tr("连接服务器"))
-        self.setMinimumWidth(440)
+        self.setMinimumWidth(316)
         self.model = QStringListModel(self)
         self.suggestions = {}
         self.paths = QStringListModel(self)
@@ -436,6 +459,7 @@ class ProcessTable(QTreeWidget):
     def __init__(self, box, w, node):
         super().__init__()
         self.node = node
+        self.ops = getattr(w, "ops", None)
         self.items = {}
         self.processes = {}
         self.setAccessibleName(tr("GPU 进程"))
@@ -475,13 +499,14 @@ class ProcessTable(QTreeWidget):
                 tr("GPU 编号"),
                 tr("显存占用 (MiB)"),
                 tr("内存 RSS (MiB)"),
+                tr("启动方式"),
             ]
         )
         self.setTextElideMode(Qt.ElideMiddle)
         header = self.header()
         header.setStretchLastSection(False)
         header.setMinimumSectionSize(76)
-        for col in (0, 2, 3, 4):
+        for col in (0, 2, 3, 4, 5):
             header.setSectionResizeMode(col, QHeaderView.ResizeToContents)
         header.setSectionResizeMode(1, QHeaderView.Stretch)
         self.setStyleSheet(
@@ -568,6 +593,19 @@ class ProcessTable(QTreeWidget):
                         item.setTextAlignment(col, Qt.AlignRight | Qt.AlignVCenter)
                     item.setTextAlignment(2, Qt.AlignCenter)
                     item.setForeground(2, QColor(visual.tone(BLUE)))
+                if self.ops:
+                    from ops.views import origin
+
+                    row = next(
+                        (
+                            v
+                            for v in self.ops.state(self.node).last.values()
+                            if v["pid"] == pid
+                        ),
+                        None,
+                    )
+                    item.setText(5, origin(row) if row else "—")
+                    item.setForeground(5, QColor(visual.tone(TEAL if row else GRAY)))
                 for col, text in enumerate(proc.cells()):
                     if col in (3, 4):
                         text = text.replace(" MiB", "").replace("/", " / ")

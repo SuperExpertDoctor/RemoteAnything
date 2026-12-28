@@ -36,3 +36,7 @@ open RemoteAnything.xcodeproj
 - 终端显示上限为 64 KiB，待发送输入上限为 16 KiB。通知最多 80 条。SFTP 以 32 KiB 块传输。内存警告会压缩历史并丢弃非活动文件列表。断线后释放该连接的采样、终端和转发。
 - Linux 下安装 g++、libssh2 开发包、Paramiko 5 后可用 `python3 Native/bridge_test.py` 验证临时 SSH 服务上的指纹拒绝、登录、PTY、SFTP 和回环转发。测试不会使用存档或真实服务器。
 - [Apple client 工作流](../../../.github/workflows/apple.yml) 在 macOS 编译 Swift 模型测试、模拟器应用和 ARM64 未签名 IPA，启动演示并保存截图。使用 `-check-session-lifetimes` 的调试模拟器重复创建和关闭会话，检查模型是否释放。实际 iPhone 与 iPad 的生物识别、设备签名、后台行为和系统通知需在设备上验证。
+
+## 进程采样与异常复核
+
+在 **更多 → 进程管理** 中点齿轮设置规则、采样和可选的 AI 分析。iPhone 使用纵向详情，宽屏 iPad 可并排查看事件与阈值证据。进入后台会暂停本工作区采样并取消进行中的 AI 分析。密钥只用于当前工作区的 HTTPS 请求。[配置和使用说明](https://superexpertdoctor.github.io/RemoteAnything.github.io/mobile.html#review)

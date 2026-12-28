@@ -254,7 +254,7 @@ class ConnectionSwitch(QAbstractButton):
         )
         self.setText(tr(state))
         self.setFixedWidth(
-            max(110, self.fontMetrics().horizontalAdvance(self.text()) + 64)
+            max(88, self.fontMetrics().horizontalAdvance(self.text()) + 64)
         )
         pending = bool(n.conn or n.retry_at) and not n.active
         goal = 1.0 if n.active else 0.0
@@ -309,6 +309,24 @@ class ConnectionSwitch(QAbstractButton):
         p.end()
 
 
+class EndpointText(QPushButton):
+    def __init__(self, text, endpoint):
+        super().__init__()
+        self.full = text
+        self.endpoint = endpoint
+        self.setObjectName("link")
+        self.setAccessibleName(text)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setText(text.replace("&", "&&"))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        size = max(20, event.size().width() - 9)
+        fm = self.fontMetrics()
+        s = self.full if fm.horizontalAdvance(self.full) <= size else self.endpoint
+        self.setText(fm.elidedText(s, Qt.ElideMiddle, size).replace("&", "&&"))
+
+
 class Login(QWidget):
     """One clickable row per endpoint. Grouping lives only in the manager."""
 
@@ -356,8 +374,19 @@ class Login(QWidget):
         scroll.setWidgetResizable(True)
         w.form = EntryForm(w)
         scroll.setWidget(w.form)
+        self.form_area = scroll
         panel.addWidget(scroll, 1)
         w.entry_split = split_layout(w, "login", row, [565, 635])
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        tight = self.width() < 1060 or self.height() < 650
+        pad = 12 if tight else 26
+        self.layout().setContentsMargins(
+            pad, 10 if tight else 16, pad, 10 if tight else 18
+        )
+        if hasattr(self.w, "form") and tight:
+            self.w.form.compact(True)
 
     def keyboard_open(self, item, col):
         if self.listing.hasFocus() and not QApplication.mouseButtons():
@@ -401,16 +430,12 @@ class Login(QWidget):
                 key = label(box, s.name, 14, INK, 650, 1)
                 key.setProperty("verbatim", True)
                 key.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-                details = button(
-                    box,
-                    text.replace("&", "&&"),
-                    lambda item=item: self.open_row(item, 0),
-                    "link",
-                    tip=text,
+                details = EndpointText(text, f"{s.user}@{s.host}:{s.ssh}")
+                details.clicked.connect(
+                    lambda checked=False, item=item: self.open_row(item, 0)
                 )
-                details.setStyleSheet(
-                    "text-align:left;padding-left:2px;min-height:25px;"
-                )
+                box.addWidget(details)
+                details.setStyleSheet("text-align:left;padding:0 2px;min-height:25px;")
                 details.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
                 self.switches[n] = ConnectionSwitch(w, n)
                 strip.addWidget(self.switches[n])

@@ -1,12 +1,12 @@
 """Bounded, session-only notification inbox shared by all workspace screens."""
 
+import time
 from collections import deque
 from dataclasses import dataclass
 from enum import Enum
-import time
 
-from PySide6.QtCore import Qt, QPoint, QSize, QRect, QRectF
-from PySide6.QtGui import QColor, QPainter, QPen, QFont, QFontMetrics
+from PySide6.QtCore import QPoint, QRect, QRectF, QSize, Qt
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import (
     QFrame,
     QListWidget,
@@ -16,8 +16,8 @@ from PySide6.QtWidgets import (
     QSystemTrayIcon,
 )
 
-from i18n import tr
 import visual
+from i18n import tr
 from visual import BLUE, GRAY, INK, button, frame, icon, label, layout, line, tone
 
 
@@ -56,10 +56,12 @@ class Event(Enum):
     VRAM = "显存占用过高"
     OOM = "CUDA 显存不足"
     FINISH = "训练完成"
+    POLICY = "资源规范异常"
+    ANALYSIS = "AI 分析完成"
 
     @property
     def success(self):
-        return self in (self.GPU, self.TRANSFER, self.THRESHOLD, self.BEST, self.FINISH)
+        return self in (self.ANALYSIS, self.GPU, self.TRANSFER, self.THRESHOLD, self.BEST, self.FINISH)
 
     @property
     def category(self):
@@ -73,6 +75,8 @@ class Event(Enum):
                 self.DISK,
                 self.VRAM,
                 self.OPERATION,
+                self.POLICY,
+                self.ANALYSIS,
             )
             else "training"
         )
@@ -88,6 +92,8 @@ class Message:
 
     repository: str = ""
     detail: str = ""
+    event_id: str = ""
+    endpoint: str = ""
 
     def fields(self):
         if isinstance(self.status, Event):
@@ -270,7 +276,7 @@ class Inbox:
             self.panel.all.setEnabled(bool(count))
             self.panel.sweep.setEnabled(bool(self.entries))
 
-    def post(self, node, status, repository="", detail=""):
+    def post(self, node, status, repository="", detail="", event_id=""):
         server = node.server
         item = Message(
             server.name or server.default_name,
@@ -279,6 +285,8 @@ class Inbox:
             time.strftime("%Y-%m-%d  %H:%M:%S"),
             repository=repository,
             detail=detail,
+            event_id=event_id,
+            endpoint=self.w.log_key(node) if event_id else "",
         )
         self.entries.appendleft(item)
         if self.panel and self.panel.isVisible():
@@ -389,6 +397,14 @@ class Panel(QFrame):
         self.listing.setCurrentItem(row)
         self.listing.viewport().update()
         self.inbox.refresh()
+        message = row.data(Qt.UserRole)
+        if message.event_id:
+            w=self.inbox.w
+            n=next((v for v in w.nodes if w.log_key(v)==message.endpoint),None)
+            if n:
+                self.close()
+                n.review_selected=message.event_id
+                w.activate(n,13)
 
     def mark_all(self):
         for entry in self.inbox.entries:
@@ -445,7 +461,7 @@ def alert(w, title, lines, node, *, status: SSHStatus | None = None):
     if status is None or not w.preferences.value("notify/ssh", True, type=bool):
         return
     item = w.notice.post(node, status)
-    if muted(w, not status.success):
+    if muted(w, not status.success) or display(w,node,item):
         return
     if (
         w.tray
@@ -459,15 +475,29 @@ def alert(w, title, lines, node, *, status: SSHStatus | None = None):
         )
 
 
-def notify(w, node, status, source, detail):
+def display(w,node,item):
+    if hasattr(w,"ops"):
+        key="ai_popup" if item.status==Event.ANALYSIS else "popup"
+        if not w.ops.config[key]:
+            return True
+        if w.isVisible() and not w.isMinimized():
+            from ops.views import toast
+            toast(w,node,item)
+            return True
+    return False
+
+
+def notify(w, node, status, source, detail, event_id=""):
     if w.closing or not detail:
         return
     detail = str(detail)[:320]
     w.log(tr(status.value), source[:120] + " · " + detail, node)
     if not w.preferences.value("notify/" + status.category, True, type=bool):
         return
-    item = w.notice.post(node, status, source[:120], detail)
+    item = w.notice.post(node, status, source[:120], detail, event_id) if event_id else w.notice.post(node, status, source[:120], detail)
     if muted(w, status in (Event.OOM, Event.INVALID, Event.EXIT)):
+        return
+    if display(w,node,item):
         return
     if (
         w.tray
@@ -502,7 +532,7 @@ def git_alert(w, node, status, repository, detail):
     if not w.preferences.value("notify/git", True, type=bool):
         return
     item = w.notice.post(node, status, repository, detail)
-    if muted(w):
+    if muted(w) or display(w,node,item):
         return
     if (
         w.tray

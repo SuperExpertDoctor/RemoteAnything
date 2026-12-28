@@ -1,16 +1,16 @@
 """Linux process helper. Executed over SSH without installing a service."""
 
+import itertools
 import os
 import pwd
-import time
-import signal
-import socket
-import subprocess
+import re
 import secrets
 import shlex
 import shutil
-import re
-import itertools
+import signal
+import socket
+import subprocess
+import time
 from pathlib import Path
 
 uid = os.geteuid()
@@ -40,19 +40,24 @@ def info(pid, others=False):
         cwd = os.readlink(p / "cwd")
     except OSError:
         cwd = "—"
-    return dict(
-        pid=pid,
-        name=name,
-        user=username,
-        uid=owner,
-        foreign=owner != uid,
-        pgid=int(parts[2]),
-        start=start,
-        cwd=cwd,
-        rss=round(int(parts[21]) * os.sysconf("SC_PAGE_SIZE") / 1048576, 1),
-        cpu=cpu,
-        since=int(time.time() - elapsed),
-    )
+    return {
+        "pid": pid,
+        "name": name,
+        "user": username,
+        "uid": owner,
+        "foreign": owner != uid,
+        "pgid": int(parts[2]),
+        "ppid": int(parts[1]),
+        "sid": int(parts[3]),
+        "tty": int(parts[4]),
+        "ticks": int(parts[11]) + int(parts[12]),
+        "hz": hz,
+        "start": start,
+        "cwd": cwd,
+        "rss": round(int(parts[21]) * os.sysconf("SC_PAGE_SIZE") / 1048576, 1),
+        "cpu": cpu,
+        "since": int(time.time() - elapsed),
+    }
 
 
 def processes(others=False):
@@ -101,7 +106,7 @@ def inspect_port(port):
                     owners.add(int(parts[7]))
                     inodes.add("socket:[" + parts[9] + "]")
     if not inodes and available(port):
-        return dict(name="空闲", free=True)
+        return {"name": "空闲", "free": True}
     found = []
     for item in processes(others=uid == 0):
         base = Path("/proc", str(item["pid"]))
@@ -126,14 +131,14 @@ def inspect_port(port):
         except OSError:
             pass
     if uid != 0 and owners - {uid}:
-        return dict(name="占用或无权限", cwd="—", permission=True)
+        return {"name": "占用或无权限", "cwd": "—", "permission": True}
     if len(found) == 1:
         return found[0]
-    return dict(
-        name="多个进程共享" if found else "占用或无权限",
-        cwd="—",
-        permission=not found and uid != 0 and bool(inodes),
-    )
+    return {
+        "name": "多个进程共享" if found else "占用或无权限",
+        "cwd": "—",
+        "permission": not found and uid != 0 and bool(inodes),
+    }
 
 
 PROTECTED = {
@@ -158,7 +163,7 @@ def marked(pid, token):
     if not token or not re.fullmatch("[a-f0-9]{24}", token):
         return False
     try:
-        with open("/proc/%d/environ" % pid, "rb") as env:
+        with open(f"/proc/{pid:d}/environ", "rb") as env:
             return ("RA_JOB=" + token).encode() in env.read(131072).split(b"\0")
     except OSError:
         return False
@@ -275,7 +280,7 @@ def capabilities(req):
             return
         if os.path.isabs(path) and os.path.isfile(path) and os.access(path, os.X_OK):
             seen.add(path)
-            envs.append(dict(source=kind, name=name, path=path))
+            envs.append({"source": kind, "name": name, "path": path})
 
     def env(prefix, kind):
         add(prefix / "bin/python", kind, prefix.name)
@@ -366,7 +371,7 @@ def launch(d):
     cmd = [exe, str(path)] + argv
     mode = d["mode"]
     null = subprocess.DEVNULL
-    env = dict(os.environ, RA_JOB=token)
+    env = dict(os.environ, RA_JOB=token, RA_MODE=mode)
     env.update(extra)
     code = None
     if mode == "tmux":
@@ -376,7 +381,7 @@ def launch(d):
         session = "ra-job-" + token
         # Use a single quoted shell command; legacy tmux does not support -e.
         command = (
-            "exec env RA_JOB="
+            "exec env RA_MODE=tmux RA_JOB="
             + token
             + " "
             + " ".join(
@@ -397,6 +402,7 @@ def launch(d):
                 "#{pane_pid}",
                 command,
             ],
+            check=False,
             stdin=null,
             stdout=subprocess.PIPE,
             stderr=null,
@@ -445,19 +451,306 @@ def launch(d):
         time.sleep(0.04)
     if row and not marked(pid, token):
         raise ValueError("已发出启动请求，无法验证进程，请刷新列表")
-    return dict(
-        pid=pid,
-        script=str(path),
-        cwd=str(cwd),
-        session=session,
-        mode=mode,
-        token=token,
-        name=row["name"] if row else path.name,
-        start=row["start"] if row else -1,
-        uid=uid,
-        running=bool(row),
-        code=code,
+    return {
+        "pid": pid,
+        "script": str(path),
+        "cwd": str(cwd),
+        "session": session,
+        "boot": boot_id(),
+        "mode": mode,
+        "token": token,
+        "name": row["name"] if row else path.name,
+        "start": row["start"] if row else -1,
+        "uid": uid,
+        "running": bool(row),
+        "code": code,
+    }
+
+
+def boot_id():
+    try:
+        return Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+    except OSError:
+        return ""
+
+
+def panes():
+    # A single lookup for the whole account. No window titles or command text.
+    if not shutil.which("tmux"):
+        return []
+    try:
+        fields = [
+            "session_name",
+            "window_index",
+            "pane_index",
+            "pane_pid",
+            "pane_tty",
+            "pane_id",
+            "session_id",
+            "pane_dead",
+        ]
+        cmd = [
+            "tmux",
+            "list-panes",
+            "-a",
+            "-F",
+            "\t".join("#{" + k + "}" for k in fields),
+        ]
+        out = subprocess.run(
+            cmd,
+            check=False,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=2,
+        )
+        result = []
+        for line in out.stdout[:131072].decode(errors="replace").splitlines():
+            v = line.split("\t")
+            if (
+                len(v) == 8
+                and v[7] == "0"
+                and all(x.isdigit() for x in v[1:4])
+                and re.fullmatch(r"%[0-9]+", v[5])
+                and re.fullmatch(r"\$[0-9]+", v[6])
+            ):
+                result.append(
+                    {
+                        "session": v[0][:96],
+                        "window": int(v[1]),
+                        "pane": int(v[2]),
+                        "leader": int(v[3]),
+                        "tty": v[4],
+                        "pane_id": v[5],
+                        "session_id": v[6],
+                    }
+                )
+        return result[:512]
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+
+
+def tty_name(r):
+    try:
+        dev = r["tty"]
+        return (
+            f"/dev/pts/{os.minor(dev):d}"
+            if dev > 0 and 136 <= os.major(dev) <= 143
+            else ""
+        )
+    except (ValueError, OverflowError):
+        return ""
+
+
+def clues(r):
+    # Only return a launcher label or a basename. Never return argv / environ.
+    p = Path("/proc", str(r["pid"]))
+    try:
+        with (p / "cmdline").open("rb") as f:
+            words = f.read(4096).decode(errors="replace").split("\0")[:40]
+    except OSError:
+        words = []
+    names = [os.path.basename(x) for x in words if x and not x.startswith("-")][:12]
+    r["script"] = next(
+        (x[:128] for x in names if x.endswith((".py", ".sh")) and "\n" not in x), ""
     )
+    program = (r["name"] + " " + " ".join(names[:3])).lower()
+    for k, v in (
+        ("torchrun", "torchrun"),
+        ("torch.distributed.run", "torchrun"),
+        ("deepspeed", "DeepSpeed"),
+        ("accelerate", "Accelerate"),
+        ("mpirun", "MPI"),
+        ("tensorboard", "TensorBoard"),
+    ):
+        if k in program:
+            r["launcher"] = v
+            break
+    if r["uid"] == uid:
+        try:
+            with (p / "environ").open("rb") as f:
+                marker = re.search(rb"(?:^|\0)RA_MODE=(nohup|tmux)\0", f.read(65536))
+                if marker:
+                    r["_marker"] = marker.group(1).decode()
+        except OSError:
+            pass
+    try:
+        with (p / "cgroup").open("rb") as f:
+            cgroup = f.read(4096).decode(errors="ignore")
+        if re.search(r"/(?:docker[/\-]|kubepods|cri-containerd-)", cgroup):
+            r["container"] = "container"
+        m = re.search(r"/([\w.@:-]+\.service)(?:/|\n|$)", cgroup)
+        if m and not m[1].startswith(("user@", "sshd.", "ssh.")):
+            r["service"] = m[1][:96]
+    except OSError:
+        pass
+    if any(
+        x in " ".join(words[:3]).lower() for x in (".vscode-server/", "/remote-cli/")
+    ):
+        r["_ide"] = "VS Code"
+    if any(
+        x in " ".join(words[:4]).lower()
+        for x in ("pycharm_helpers", "pydevd.py", "pycharm/")
+    ):
+        r["_ide"] = "PyCharm"
+
+
+def annotate(rows, sessions, managed=()):
+    bypid = {r["pid"]: r for r in rows}
+    byleader = {p["leader"]: p for p in sessions}
+    bytty = {p["tty"]: p for p in sessions}
+    for r in rows:
+        clues(r)
+    owners = {
+        x["pid"]: x
+        for x in managed
+        if x.get("token")
+        and x.get("mode") in ("tmux", "nohup")
+        and x["pid"] in bypid
+        and same(bypid[x["pid"]], x)
+    }
+    for r in rows:
+        chain = []
+        cur = r
+        seen = set()
+        while (
+            cur
+            and len(chain) < 48
+            and cur["uid"] == r["uid"]
+            and cur["pid"] not in seen
+        ):
+            seen.add(cur["pid"])
+            chain.append(cur)
+            parent = bypid.get(cur["ppid"])
+            if parent and parent["start"] > cur["start"]:
+                break
+            cur = parent
+        root = next((v for v in chain if v["pid"] in owners), None)
+        matching = next(
+            (byleader[v["pid"]] for v in chain if v["pid"] in byleader), None
+        )
+        pane = matching or bytty.get(tty_name(r))
+        # A pane must be the process's ancestor, or a matching controlling PTY.
+        # Do not inherit an interactive session after setsid().
+        if pane and (
+            r["uid"] != uid
+            or (tty_name(r) != pane["tty"] and r["pid"] != pane["leader"])
+        ):
+            pane = None
+        launcher = next((v for v in reversed(chain) if v.get("launcher")), None)
+        if launcher:
+            r["launcher"] = launcher["launcher"]
+        group = root or launcher or r
+        r.update(
+            group=group["pid"],
+            group_start=group["start"],
+            origin="unknown",
+            evidence="",
+        )
+        if root:
+            r.update(
+                origin=owners[root["pid"]]["mode"], evidence="record", managed=True
+            )
+        if pane:
+            r["tmux"] = pane
+            if not root:
+                r.update(origin="tmux", evidence="pane" if matching else "tty")
+        if r["origin"] != "unknown":
+            continue
+        if r.get("_marker"):
+            r.update(origin=r["_marker"], evidence="marker")
+            continue
+        for v in chain:
+            name = v["name"].lower()
+            how = v.get("_ide")
+            if name in ("screen", "screen-4.9.0"):
+                how = "screen"
+            elif name in ("slurmstepd", "srun", "sbatch"):
+                how = "Slurm"
+            elif name.startswith("sshd") and r["tty"]:
+                how = "SSH"
+            if how:
+                r.update(origin=how, evidence="ancestry")
+                break
+        if r["origin"] == "unknown":
+            if r.get("service"):
+                r.update(origin="systemd", evidence="cgroup")
+            elif r.get("container"):
+                r.update(origin="Container", evidence="cgroup")
+    for r in rows:
+        r.pop("_marker", None)
+        r.pop("_ide", None)
+    return rows
+
+
+def survey(req):
+    limit = min(4096, max(32, int(req.get("limit", 4096))))
+    rows = list(itertools.islice(processes(bool(req.get("others"))), limit + 1))
+    sessions = panes() if req.get("panes") is None else req["panes"][:512]
+    complete = len(rows) <= limit
+    rows = annotate(rows[:limit], sessions, req.get("items", ()))
+    gpu = None
+    if req.get("gpu") and shutil.which("nvidia-smi"):
+        try:
+            cmd = [
+                "nvidia-smi",
+                "--query-gpu=index,uuid,utilization.gpu",
+                "--format=csv,noheader,nounits",
+            ]
+            cards = {}
+            for line in (
+                subprocess.check_output(cmd, stderr=subprocess.DEVNULL, timeout=4)
+                .decode()
+                .splitlines()
+            ):
+                i, uuid, util = map(str.strip, line.split(","))
+                cards[uuid] = (int(i), int(util) if util.isdigit() else None)
+            cmd[1] = "--query-compute-apps=gpu_uuid,pid,used_gpu_memory"
+            procs = subprocess.check_output(
+                cmd, stderr=subprocess.DEVNULL, timeout=4
+            ).decode()
+            gpu = []
+            for line in procs.splitlines()[:4096]:
+                uuid, pid, mem = map(str.strip, line.split(","))
+                if uuid in cards and pid.isdigit():
+                    i, util = cards[uuid]
+                    gpu.append([int(pid), i, int(mem) if mem.isdigit() else None, util])
+        except (ValueError, OSError, subprocess.SubprocessError):
+            gpu = None
+    return {
+        "rows": rows,
+        "panes": sessions,
+        "complete": complete,
+        "boot": boot_id(),
+        "stamp": time.time(),
+        "uptime": uptime,
+        "uid": uid,
+        "gpu": gpu,
+    }
+
+
+def directory(req):
+    path = Path(req["path"]).expanduser().resolve(strict=True)
+    if (
+        not path.is_dir()
+        or str(path) == "/"
+        or not os.access(str(path), os.R_OK | os.X_OK)
+    ):
+        raise ValueError("目录不可用或未授权")
+    size = None
+    if req.get("measure"):
+        result = subprocess.run(
+            ["du", "-skx", "--", str(path)],
+            check=False,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=11,
+            stdin=subprocess.DEVNULL,
+        )
+        if result.returncode:
+            raise ValueError("目录统计不完整")
+        size = int(result.stdout.split()[0]) * 1024
+    return {"path": str(path), "size": size}
 
 
 def dispatch(req):
@@ -475,13 +768,36 @@ def dispatch(req):
     if action == "status":
         return [same(ident(int(x["pid"])), x) is True for x in items]
     if action == "list":
-        return list(itertools.islice(processes(bool(req.get("others"))), 4096))
+        return survey(req)["rows"]
+    if action == "survey":
+        return survey(req)
+    if action == "directory":
+        return directory(req)
+    if action == "pane":
+        if len(items) != 1:
+            raise ValueError("缺少目标")
+        row = ident(int(items[0]["pid"]))
+        if not same(row, items[0]):
+            raise ValueError("进程已变化")
+        target = next(
+            (
+                p
+                for p in panes()
+                if p["tty"] == tty_name(row) and p["pane_id"] == req["pane_id"]
+            ),
+            None,
+        )
+        if not target:
+            raise ValueError("会话已失效，请刷新")
+        return target
     if action == "inspect" and port:
         row = inspect_port(port)
         if not row.get("free"):
             row["suggest"] = next((i for i in range(6006, 6134) if available(i)), None)
         return row
     if action == "end" and items and (not port or len(items) == 1):
+        if req.get("boot") and req["boot"] != boot_id():
+            raise ValueError("服务器已重启，请重新选择进程")
         result = [
             str(x["pid"]) + " " + act(x, port, bool(req.get("force"))) for x in items
         ]

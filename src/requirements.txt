@@ -6,3 +6,4 @@ pywin32==312; sys_platform == "win32"
 SecretStorage==3.5.0; sys_platform == "linux"
 psutil==7.2.2
 XlsxWriter==3.2.9
+tomli==2.2.1; python_version < "3.11"

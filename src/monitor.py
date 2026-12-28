@@ -154,6 +154,7 @@ class Process:
     name: str
     rss: float | None
     devices: dict = field(default_factory=dict)
+    start: int | None = None
 
     def cells(self):
         order = sorted(self.devices)
@@ -172,7 +173,7 @@ def group_processes(rows):
     for gpu, pid, name, vram, rss, _start in rows:
         pid, gpu = int(pid), int(gpu)
         if pid not in result:
-            result[pid] = Process(pid, name, rss)
+            result[pid] = Process(pid, name, rss, start=_start)
         proc = result[pid]
         if proc.name == "—" and name and name != "—":
             proc.name = name

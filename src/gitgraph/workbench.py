@@ -200,6 +200,27 @@ class Workbench(QFrame):
         self.graph.table.customContextMenuRequested.connect(self.context)
         self.enable()
 
+    def tighten(self, short):
+        if getattr(self, "short", None) == short:
+            return
+        self.short = short
+        for i in (1, 2):
+            inner = self.tabs.widget(i).layout()
+            inner.setContentsMargins(9, 4 if short else 10, 9, 4 if short else 10)
+        for table in (
+            self.graph.detail.tree,
+            self.graph.detail.diff,
+            self.files,
+            self.patch,
+            self.refs,
+        ):
+            table.setMinimumHeight(50 if short else 69)
+        self.graph.detail.layout().setContentsMargins(
+            10, 3 if short else 6, 10, 4 if short else 9
+        )
+        self.tabs.tabBar().setMaximumHeight(31 if short else 16777215)
+        self.layout().setSpacing(2 if short else 4)
+
     def expand(self, expanded):
         if expanded and self.graph.expanded is not None:
             self.graph.toggle_details()
@@ -228,7 +249,9 @@ class Workbench(QFrame):
         text = (
             tr("已暂存")
             if kind == "unstage"
-            else tr("未跟踪") if flag == "?" else tr("未暂存")
+            else tr("未跟踪")
+            if flag == "?"
+            else tr("未暂存")
         )
         return flag + "  " + text
 
@@ -239,7 +262,9 @@ class Workbench(QFrame):
         return (
             tr("本地")
             if ref.startswith("refs/heads/")
-            else tr("标签") if ref.startswith("refs/tags/") else tr("远端")
+            else tr("标签")
+            if ref.startswith("refs/tags/")
+            else tr("远端")
         )
 
     def tab(self, caption, card=True):

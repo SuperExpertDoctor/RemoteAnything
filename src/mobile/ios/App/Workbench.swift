@@ -102,6 +102,7 @@ private struct LocalPanel: UIViewRepresentable {
         let handler = context.coordinator
         guard handler.active != active else { return }
         handler.active = active
+        if !active { handler.cancelAnalysis() }
         web.evaluateJavaScript(active ? "window.RA&&RA.active(true)" : "window.RA&&RA.active(false)", completionHandler: nil)
     }
     static func dismantleUIView(_ web: WKWebView, coordinator: Handler) {
@@ -118,6 +119,9 @@ private struct LocalPanel: UIViewRepresentable {
         let owner: LocalPanel
         var active: Bool
         private var allowed = ""
+        private var requestingAnalysis = false
+        func cancelAnalysis() { if requestingAnalysis { task?.cancel() } }
+        private var storageKey: String { "control-v1:"+owner.session.host.id.uuidString }
         private var task: Task<Void, Never>?
         private var pending = 0
         private var loaded = false
@@ -155,12 +159,13 @@ private struct LocalPanel: UIViewRepresentable {
             loaded = true
             let s = owner.session
             let path = owner.page == .training ? s.metrics.path : owner.page == .git ? s.repository : ""
-            let args = ["type":owner.page.rawValue, "host":s.host.name, "path":path, "jobs":s.watches]
-            webView.callAsyncJavaScript("RA.start(type,host,path,jobs)", arguments:args, in:nil, in:.page, completionHandler:nil)
+            let args = ["type":owner.page.rawValue, "host":s.host.name, "path":path, "jobs":s.watches,"control":owner.page == .process ? (UserDefaults.standard.string(forKey: storageKey) ?? "{}") : "{}"]
+            webView.callAsyncJavaScript("RA.start(type,host,path,jobs,control)", arguments:args, in:nil, in:.page, completionHandler:nil)
         }
         private func reply(_ id: Int, _ value: String = "null", _ error: String = "") {
             guard valid, id == pending else { return }
             pending = 0
+            requestingAnalysis = false
             web?.callAsyncJavaScript("RA.receive(token,result,problem)", arguments:["token":id,"result":value,"problem":error],
                                      in:nil, in:.page, completionHandler:nil)
         }
@@ -170,7 +175,13 @@ private struct LocalPanel: UIViewRepresentable {
                   let req = try? JSONDecoder().decode(Packet.self, from: Data(text.utf8)) else { return }
             let s = owner.session
             if req.kind == "report" && req.id == 0 {
-                owner.workspace.notify(String(req.label.prefix(72)) + (req.action == "exit" ? "" : "失败"), host:s.host)
+                owner.workspace.notify(String(req.label.prefix(72)) + (["exit","review","ai"].contains(req.action) ? "" : "失败"), host:s.host)
+                return
+            }
+            if req.kind == "control" && req.id == 0 && owner.page == .process &&
+               req.action == "save" && req.payload.utf8.count <= 400000 {
+                if req.payload == "{\"version\":1}" { UserDefaults.standard.removeObject(forKey:storageKey) }
+                else { UserDefaults.standard.set(req.payload, forKey:storageKey) }
                 return
             }
             if req.kind == "watch" && req.id == 0 && owner.page == .process && req.payload.utf8.count <= 32768 {
@@ -180,6 +191,20 @@ private struct LocalPanel: UIViewRepresentable {
             guard pending == 0, req.id > 0 else { return }
             pending = req.id
             guard active else { reply(req.id, "null", "cancel"); return }
+            if owner.page == .process, req.kind == "ai", !req.elevate,
+               ["test","analyse"].contains(req.action), req.payload.utf8.count <= 20000 {
+                requestingAnalysis = true
+                task = Task { @MainActor [weak self] in
+                    do {
+                        let text = try await AnalysisClient.query(req.payload)
+                        if Task.isCancelled || self?.active != true { self?.reply(req.id, "null", "cancel") }
+                        else { self?.reply(req.id,text) }
+                    } catch {
+                        self?.reply(req.id,"null",Task.isCancelled ? "cancel" : "无法连接 AI，请检查地址、网络或证书")
+                    }
+                }
+                return
+            }
             if owner.page == .git {
                 if req.kind == "access" {
                     allowed = ""

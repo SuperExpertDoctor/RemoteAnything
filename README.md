@@ -24,7 +24,7 @@
 
 ## 下载与安装
 
-**v1.8.0**　[内置综合看板](#训练看板与实验对比) · [进程管理](#进程管理) · [Git 工作区](#git-graph) · [生成示例日志](src/examples/training_log.py)
+**v1.9.0**　[异常复核与成员管理](#共享服务器与异常复核) · [内置综合看板](#训练看板与实验对比) · [进程管理](#进程管理) · [Git 工作区](#git-graph) · [生成示例日志](src/examples/training_log.py)
 
 | 平台 | 下载与使用 |
 | --- | --- |
@@ -141,6 +141,7 @@ SSH 意外断线时自动重连。SSH 会话每 15 秒保活，程序每 0.25 �
 | [资源监视](#网络状态与网速) | 查看 SSH 连接状态、收发速率、CPU、内存、GPU 和各挂载盘空间 |
 | [TensorBoard](#训练看板与实验对比) | 用内置看板比较实验，或通过 SSH 转发在浏览器中打开原版 TensorBoard |
 | [科研工具](#科研工具) | 对比实验快照、导出 Conda 环境、管理权重和训练队列 |
+| [用户与异常](#共享服务器与异常复核) | 按目录查看成员用量，试算规则，查看异常证据与处置记录 |
 | [进程管理](#进程管理) | 监视进程和显存，启动或停止脚本，核对并释放端口 |
 | [终端](#远端文件与开发工具) | 在交互式 Bash 旁浏览当前目录，选择 VS Code 或 PyCharm 访问远端项目 |
 | [文件传输助手](#远端文件与开发工具) | 双向传输文件和目录，支持进度、暂停与继续 |
@@ -310,6 +311,28 @@ python src/examples/training_log.py ./demo/tf-logs
 | --- | --- |
 | ![远端脚本启动配置](src/screenshots/launcher.png) | ![进程身份与自动换行的工作目录](src/screenshots/process-detail.png) |
 
+## 共享服务器与异常复核
+
+取一个常见场景。课题组共用 SSH 账号 `train`，希望知道每位成员开了哪些任务、是否超额使用 GPU、什么时候释放。以下截图使用演示数据。
+
+| [成员与目录](https://superexpertdoctor.github.io/RemoteAnything.github.io/processes.html#members) | [异常事件](https://superexpertdoctor.github.io/RemoteAnything.github.io/processes.html#policies) |
+| --- | --- |
+| ![已登记成员、目录空间、GPU、内存和在运行的进程](src/screenshots/team-usage.png) | ![触发时的内存走势、规则阈值和可选的 AI 复核建议](src/screenshots/incident-review.png) |
+
+1. 在 **用户管理** 登记 `/data/team/lin`。名称留空时显示 `lin`。目录归属用于统计，修改登记不会改变远端账号或文件权限。
+2. 在 **进程管理 → 任务概览** 展开主进程与工作进程。启动方式区分当前会话记录、tmux 窗格、进程树推测和未知来源。整卡利用率可能包含别人的任务。
+3. 在 **设置 → 采样与存储** 选择采样库和日志位置。启用持续记录后可在 **进程历史** 按启动时间或运行区间查看近 24 小时、7 天、30 天或自定义时间段，导出 XLSX、CSV 或 JSON。仅记录客户端在线且有权读取的样本，退出时间按最后存活与首次消失之间的区间理解。
+4. 在 **管理规则** 选择任务、进程或成员，添加条件，设置持续时间和冷却时间。可先试算，再启用。触发后打开 **异常事件**，核对实测值、阈值和规则版本。窗口打开时可点应用内提醒，最小化至托盘后接收系统通知。
+5. 在 **处置记录** 追溯处理结果。只有本客户端启动并明确授权的任务，才允许已授权规则在宽限期后请求正常退出。可在倒计时结束前取消。采样中断或目标身份变化会阻止自动处置。
+
+### 可选 AI 分析
+
+**默认关闭。** 人工复核、采样、规则和通知可独立使用。分析结果只供参考，模型没有执行命令或结束进程的权限。
+
+- **Windows / Linux** 启动后在后台查找 Codex CLI、Claude Code、Gemini CLI 和 OpenCode，检查本地版本。在 [设置 → CLI 与连接测试](https://superexpertdoctor.github.io/RemoteAnything.github.io/settings.html#ai) 逐项测试网络和真实模型应答。首次分析前自动校验，成功结果缓存 5 分钟。
+- **Android / HarmonyOS / iOS** 打开 [更多 → 进程管理 → 齿轮 → AI 管理](https://superexpertdoctor.github.io/RemoteAnything.github.io/mobile.html#review)，填写可信的 HTTPS API URL、模型与 API Key，测试后应用。密钥仅在本次工作区使用。
+- 自动分析需要单独启用并允许对应规则。分析发送数值证据、阈值与持续时间。桌面自定义偏好或草案请求中请勿输入口令、私钥或个人信息。测试和分析可能使用模型额度。
+
 ## 远端文件与开发工具
 
 终端左侧显示远端目录，右侧是交互式 Bash。执行 `cd` 后，下次出现提示符时会同步目录。进入嵌套 Shell 或自定义提示符时，同步可能暂停。浏览目录和传输文件需要远端开启 SFTP。
@@ -376,7 +399,7 @@ python src/examples/training_log.py ./demo/tf-logs
 
 选择服务器和模板，使用已存实验、运行中的端口映射或自定义参数生成 SSH 登录或 TensorBoard 可视化提示词。[查看演示界面](src/screenshots/prompt.png)。
 
-> **复制前请检查凭据。** 软件不会主动联系 AI 服务。密码、口令和私钥默认隐藏。选中 **包含登录凭据** 并确认后可复制完整提示词，密钥文件还可选择 **包含私钥正文**。复制、切换页面或 60 秒后，界面会重新遮盖敏感字段。完整提示词可能授予接收者服务器访问权限，请留意剪贴板历史和聊天记录。
+> **复制前请检查凭据。** Prompt Template 只生成文本。密码、口令和私钥默认隐藏。选中 **包含登录凭据** 并确认后可复制完整提示词，密钥文件还可选择 **包含私钥正文**。复制、切换页面或 60 秒后，界面会重新遮盖敏感字段。完整提示词可能授予接收者服务器访问权限，请留意剪贴板历史和聊天记录。
 
 ## 移动端
 
@@ -530,10 +553,10 @@ python src/build.py --installers
 [linux-bin]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-linux-x86_64
 [ios-ipa]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-iOS-arm64-unsigned.ipa
 [ios-sim]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-iOS-Simulator-universal.zip
-[harmony-app]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.8.0/RemoteAnything-HarmonyOS-DevEco26-arm64-unsigned-APP.zip
-[harmony-project]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.8.0/RemoteAnything-HarmonyOS-DevEco26-project.zip
-[harmony-hap]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.8.0/RemoteAnything-HarmonyOS-DevEco26-arm64-unsigned.hap
-[harmony-check]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.8.0/SHA256SUMS-HarmonyOS-DevEco26.txt
+[harmony-app]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.9.0/RemoteAnything-HarmonyOS-DevEco26-arm64-unsigned-APP.zip
+[harmony-project]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.9.0/RemoteAnything-HarmonyOS-DevEco26-project.zip
+[harmony-hap]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.9.0/RemoteAnything-HarmonyOS-DevEco26-arm64-unsigned.hap
+[harmony-check]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.9.0/SHA256SUMS-HarmonyOS-DevEco26.txt
 [mobile-check]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/SHA256SUMS-mobile.txt
 [android-apk]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-Android-debug.apk
 [android-sha]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-Android-debug.apk.sha256

@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
     QTreeWidgetItem,
 )
 
-from adaptive import details, confirm_action
+from adaptive import confirm_action, details
 from files import Pane
 from i18n import tr
 from tasks.operations import remote
@@ -82,6 +82,18 @@ class Launcher(QDialog):
         self.update_hint()
         self.watch = QCheckBox(tr("启动成功后自动监视此 PID"))
         fields.addWidget(self.watch)
+        self.optin = QCheckBox(tr("允许已授权的规则请求本次任务正常退出"))
+        self.authorized = (
+            [
+                (r["id"], r["version"])
+                for r in self.w.ops.rules_for(self.n)
+                if r["action"] == "stop"
+            ]
+            if hasattr(self.w, "ops")
+            else []
+        )
+        self.optin.setEnabled(bool(self.authorized))
+        fields.addWidget(self.optin)
         fields.addWidget(self.panel.message)
         fields.addStretch()
         actions = frame(fields)
@@ -302,7 +314,16 @@ class Launcher(QDialog):
 
     def started(self, row):
         n, w = self.n, self.w
+        row["auto_allowed"] = self.optin.isChecked()
+        row["allowed_rules"] = self.authorized[:] if row["auto_allowed"] else []
         row["since"] = time.time()
+        if getattr(w, "ops", None):
+            w.ops.record(
+                n,
+                "launch-" + str(row["pid"]) + "-" + str(row.get("start", int(row["since"]))),
+                "启动脚本",
+                row["mode"] + " · PID " + str(row["pid"]),
+            )
         if len(n.launches) >= 64:
             n.launches.remove(next(v for v in reversed(n.launches) if not v["running"]))
         n.launches.insert(0, row)
@@ -438,7 +459,9 @@ class Launches(RequestPanel):
                         else (
                             tr("失败")
                             if r.get("failed")
-                            else tr("运行中") if r["running"] else tr("已退出")
+                            else tr("运行中")
+                            if r["running"]
+                            else tr("已退出")
                         )
                     ),
                 ],
@@ -450,7 +473,9 @@ class Launches(RequestPanel):
                     tone(
                         RED
                         if r.get("failed")
-                        else TEAL if r["running"] and self.n.active else GRAY
+                        else TEAL
+                        if r["running"] and self.n.active
+                        else GRAY
                     )
                 ),
             )

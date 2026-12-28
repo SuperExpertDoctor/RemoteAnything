@@ -1,3 +1,5 @@
+import { preferences } from '@kit.ArkData'
+import { AnalysisClient } from './AnalysisClient'
 import { webview } from '@kit.ArkWeb'
 import { util } from '@kit.ArkTS'
 import { call } from 'libmetrics.so'
@@ -46,12 +48,53 @@ export struct Lab {
   private loaded: boolean = false
   private ended: boolean = false
 
+  private analysis: AnalysisClient = new AnalysisClient()
+  private storage?: preferences.Preferences
+  private controlKey(): string {
+    return 'ops-'+this.server.address.id
+  }
+  private readState(): string {
+    if (!this.storage || this.kind!=='process') return '{}'
+    const count = this.storage.getSync(this.controlKey(),0) as number
+    let raw = ''
+    for(let i=0;i<Math.min(count,100);i++){
+      raw += this.storage.getSync(this.controlKey()+'-'+i,'') as string
+    }
+    return raw || '{}'
+  }
+  private saveState(raw: string): void {
+    if(!this.storage) return
+    try {
+      const count = this.storage.getSync(this.controlKey(),0) as number
+      const next = raw==='{"version":1}' ? 0 : Math.ceil(raw.length/2000)
+      for(let i=0;i<next;i++){
+        this.storage.putSync(this.controlKey()+'-'+i, raw.slice(i*2000,(i+1)*2000))
+      }
+      for(let j=next;j<Math.min(count,100);j++)this.storage.deleteSync(this.controlKey()+'-'+j)
+      this.storage.putSync(this.controlKey(),next)
+      this.storage.flush().catch(()=>{ this.notify('管理设置保存失败') })
+    } catch { this.notify('管理设置保存失败') }
+  }
+  private async analyse(msg: Packet): Promise<void> {
+    try {
+      const result = await this.analysis.query(msg.payload)
+      if(this.pending.id===msg.id)this.reply(result)
+    } catch {
+      if(this.pending.id===msg.id)this.reply('null',this.foreground?'无法连接 AI，请检查地址、网络或证书':'cancel')
+    }
+  }
+
   aboutToAppear(): void {
+    try {
+      const ctx = this.getUIContext().getHostContext()
+      if (ctx && this.kind==='process') this.storage = preferences.getPreferencesSync(ctx,{ name: 'control' })
+    } catch { this.notify('管理设置读取失败') }
     this.ended = false
     this.loaded = false
     this.bridge.dispatch = (message: string) => { this.accept(message) }
   }
   aboutToDisappear(): void {
+    this.analysis.cancel()
     this.ended = true
     this.loaded = false
     this.approval = false
@@ -62,6 +105,7 @@ export struct Lab {
   }
   private power(): void {
     if (this.loaded) this.invoke('RA.active('+this.foreground+')')
+    if (!this.foreground) this.analysis.cancel()
     if (!this.foreground && this.approval) this.cancel()
   }
   private async invoke(text: string): Promise<void> {
@@ -74,7 +118,7 @@ export struct Lab {
   private ready(): void {
     if (this.loaded || this.ended) return
     this.loaded = true
-    const args: string[] = [this.kind, this.server.address.name, this.path, this.server.watches]
+    const args: string[] = [this.kind, this.server.address.name, this.path, this.server.watches, this.readState()]
     this.invoke('RA.start('+args.map((v: string) => JSON.stringify(v)).join(',')+')')
   }
   private reply(value: string = 'null', error: string = ''): void {
@@ -125,7 +169,11 @@ export struct Lab {
     let msg: Packet
     try { msg = JSON.parse(text) as Packet } catch { return }
     if (msg.kind === 'report' && !msg.id) {
-      this.notify(this.server.address.name+' · '+msg.label.slice(0,72)+(msg.action==='exit'?'':'失败'))
+      this.notify(this.server.address.name+' · '+msg.label.slice(0,72)+(['exit','review','ai'].includes(msg.action)?'':'失败'))
+      return
+    }
+    if (msg.kind==='control' && msg.action==='save' && !msg.id && this.kind==='process' && msg.payload.length<=200000) {
+      this.saveState(msg.payload)
       return
     }
     if (msg.kind === 'watch' && this.kind==='process' && !msg.id && msg.payload.length<=32768) {
@@ -136,6 +184,10 @@ export struct Lab {
     this.pending = msg
     if (!this.foreground) { this.cancel(); return }
     if (!/^[a-z-]{1,24}$/.test(msg.action)) { this.reply('null','请求无效'); return }
+    if (this.kind==='process' && msg.kind==='ai' && !msg.elevate && ['test','analyse'].includes(msg.action) && msg.payload.length<=20000) {
+      this.analyse(msg)
+      return
+    }
     if (this.kind==='git' && (msg.kind==='access'||msg.kind==='terminal')) {
       const where = (JSON.parse(msg.payload) as Location).path
       if (msg.kind==='terminal') {

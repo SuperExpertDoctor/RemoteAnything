@@ -1,25 +1,32 @@
 """Desktop menus, persistent layout and close-button preference."""
 
-from i18n import tr, language, change_language
+import sys
 
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import QSpinBox, QListWidget, QStackedWidget, QFrame
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDialog,
+    QFrame,
+    QListWidget,
+    QLineEdit,
+    QLabel,
+    QPushButton,
+    QScrollArea,
     QMessageBox,
+    QSpinBox,
     QSplitter,
+    QStackedWidget,
     QWidget,
 )
 
-import sys
 from desktop import autorun
+from i18n import change_language, language, tr
 from titlebar import TitleBar
-from visual import GRAY, INK, button, frame, label, layout, line
+from visual import GRAY, INK, button, frame, icon, label, layout, line
 
-VERSION = "1.8.0"
+VERSION = "1.9.0"
 MODES = {
     "ask": "每次询问",
     "tray": "最小化到系统托盘",
@@ -98,21 +105,59 @@ class Preferences(QDialog):
         self.resize(min(960, available.width() - 28), min(630, available.height() - 42))
         root = layout(self, True, 16, 12)
         row = frame(root, gap=14, stretch=1)
+        navigation = frame(row, vertical=True, gap=8)
+        navigation.parentWidget().setFixedWidth(201 if language() == "en" else 183)
+        search = QLineEdit()
+        search.setAccessibleName(tr("查找设置"))
+        search.setPlaceholderText(tr("查找设置"))
+        search.setClearButtonEnabled(True)
+        search.addAction(icon("search"), QLineEdit.LeadingPosition)
+        navigation.addWidget(search)
         self.list = QListWidget()
-        self.list.setFixedWidth(196 if language() == "en" else 176)
         self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.list.setObjectName("settingsList")
-        row.addWidget(self.list)
+        navigation.addWidget(self.list, 1)
         pages = QStackedWidget()
         row.addWidget(pages, 1)
         self.list.currentRowChanged.connect(pages.setCurrentIndex)
+        matches = label(navigation, tr("未找到匹配设置"), 12, GRAY, wrap=True)
+        matches.hide()
+
+        def find(text):
+            word = text.strip().casefold()
+            first = -1
+            for i in range(self.list.count()):
+                item = self.list.item(i)
+                hit = word in item.text().casefold()
+                if not hit and word:
+                    hit = any(
+                        word in w.text().casefold()
+                        for kind in (QLabel, QCheckBox, QPushButton)
+                        for w in pages.widget(i).findChildren(kind)
+                        if len(w.text()) < 200
+                    )
+                item.setHidden(not hit)
+                if hit and first < 0:
+                    first = i
+            matches.setVisible(first < 0)
+            if first >= 0 and (
+                not self.list.currentItem() or self.list.currentItem().isHidden()
+            ):
+                self.list.setCurrentRow(first)
+
+        search.textChanged.connect(find)
+        search.returnPressed.connect(lambda: self.list.setFocus())
 
         def page(name):
             self.list.addItem(tr(name))
             pane = QFrame()
             pane.setObjectName("card")
-            pages.addWidget(pane)
-            box = layout(pane, True, 20, 12)
+            scroll = QScrollArea()
+            scroll.setFrameShape(QFrame.NoFrame)
+            scroll.setWidgetResizable(True)
+            scroll.setWidget(pane)
+            pages.addWidget(scroll)
+            box = layout(pane, True, 16 if available.width() < 900 else 20, 10)
             label(box, tr(name), 18, INK, 700)
             line(box)
             return box
@@ -208,9 +253,10 @@ class Preferences(QDialog):
         from ui_fonts import controls
 
         controls(box, w)
-        from desktop import connection_icon
-        from PySide6.QtWidgets import QToolButton, QButtonGroup
         from PySide6.QtCore import QSize
+        from PySide6.QtWidgets import QButtonGroup, QToolButton
+
+        from desktop import connection_icon
 
         line(box)
         head = frame(box)
@@ -315,9 +361,8 @@ class Preferences(QDialog):
             lambda i: self.trim(False) if i == 5 else None
         )
         box.addStretch()
-        from cleanup import add_cleanup
-
         from archives import ArchiveView
+        from cleanup import add_cleanup
         from log_dialog import LogDialog
 
         box = page("日志管理")
@@ -455,6 +500,9 @@ class Preferences(QDialog):
         spin(box, "alerts/vram", "显存占用达到", 98, 100, "%")
         spin(box, "alerts/samples", "连续样本数", 3, 100, "次")
         box.addStretch()
+        from ops.settings import build
+
+        build(self, page)
         box = page("关于 RemoteAnything")
         label(box, "RemoteAnything  " + VERSION, 18, INK, 650)
         label(box, tr("\nSSH 远程工作区 · TensorBoard 与资源监视"), 13, GRAY, wrap=True)
@@ -509,7 +557,16 @@ class Preferences(QDialog):
             self.accept()
             w.change_corner("br")
             w.training.clear()
+            from ops.domain import DEFAULTS, examples
+
+            folder=w.ops.config["folder"]
+            preserved={k:w.preferences.value(k) for k in w.preferences.allKeys() if k.startswith(("ops/members/","ops/archives","ops/logdir"))}
+            w.ops.configure(**DEFAULTS,folder=folder,cli={},probe="")
+            w.ops.set_rules(examples())
             w.preferences.clear()
+            w.ops.save("config",w.ops.config)
+            for k,v in preserved.items():w.preferences.setValue(k,v)
+            w.ops.discover()
             w.preferences.sync()
             if w.preferences.status() != w.preferences.Status.NoError:
                 raise OSError(tr("无法保存配置"))
@@ -585,6 +642,10 @@ MANUAL = {
     8: "prompts",
     9: "git-graph",
     10: "research",
+    11: "processes#members",
+    12: "processes#history",
+    13: "processes#policies",
+    14: "processes#audit",
 }
 
 
@@ -600,16 +661,25 @@ def context_manual(w):
         return manual("ssh")
     topic = MANUAL.get(w.page, "index")
     if w.page == 2 and w.filter:
-        topic += {0: "#ports", 1: "#list", 3: "#launch"}.get(
+        topic += {0: "#ports", 1: "#list", 3: "#launch", 4: "#tasks"}.get(
             w.filter.task_page, "#watch"
         )
     manual(topic)
 
 
-def settings(w):
+def settings(w, name=None):
     dialog = Preferences(w)
+    if isinstance(name, str):
+        for i in range(dialog.list.count()):
+            if dialog.list.item(i).text() == tr(name):
+                dialog.list.setCurrentRow(i)
+                break
     dialog.exec()
     change_language(w, dialog.selector.currentData())
+    v=w.ops.view
+    if v is not None and w.page in (2,11,12,13,14):
+        if w.page==12:w.render()
+        elif w.filter is not None:w.ops.refresh(w.filter)
     w.preferences.sync()
     dialog.deleteLater()
 

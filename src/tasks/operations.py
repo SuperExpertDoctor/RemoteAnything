@@ -18,7 +18,7 @@ def remote(
         force=force,
         **options,
         items=[
-            {k: r[k] for k in ("pid", "start", "name", "uid", "token") if k in r}
+            {k: r[k] for k in ("pid", "start", "name", "uid", "token", "mode") if k in r}
             for r in items
         ],
     )

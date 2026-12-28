@@ -1,13 +1,11 @@
 """RemoteAnything · GPU and TensorBoard monitoring."""
 
-from i18n import tr, init_fonts, select_language
-
 import os
 import queue
 import sys
 import threading
-import uuid
 import time
+import uuid
 from collections import deque
 from pathlib import Path
 
@@ -29,6 +27,7 @@ from PySide6.QtWidgets import (
 )
 
 from board_view import guide, show_guide
+from connection import Outage, RetryPolicy
 from curves import number
 from dashboard import (
     PAGES,
@@ -39,24 +38,24 @@ from dashboard import (
     switch_theme,
     theme,
 )
-from desktop import Tray, data_root, connection_icon
-from instance import Instance
+from desktop import Tray, connection_icon, data_root
 from dialogs import BoardEditor, PasteKeyDialog, ServerEditor
-from tasks.task_panel import task_panel, port_dialog
-from tasks.process_history import ProcessHistory
 from fleet import Connection, load_profiles, save_profiles
-from notifications import Inbox, SSHStatus, alert, notify, Event
+from i18n import init_fonts, select_language, tr
 from inspector import refresh_host, refresh_watch, show_radar
+from instance import Instance
 from log_dialog import LogDialog
 from manager import Login, Manager
 from monitor import CPU, group_processes
-from native_icon import identify_app, set_native_icon, overlay, taskbar_created
-from connection import RetryPolicy, Outage
+from native_icon import identify_app, overlay, set_native_icon, taskbar_created
+from notifications import Event, Inbox, SSHStatus, alert, notify
 from preferences import choose_close, settings, setup_menus, split_layout
 from records import record_list
 from session import background
 from session_log import History, Journals, load_limit, server_log_key
 from tabs import SessionTabs
+from tasks.process_history import ProcessHistory
+from tasks.task_panel import port_dialog, task_panel
 from telemetry import Host, Radar
 from vault import Stored, Vault, VaultError, binding
 from visual import (
@@ -175,9 +174,8 @@ class Window(QMainWindow):
         from integration import Editors
 
         self.editors = Editors(self)
-        from preview import Previews
-
         from gitgraph.watch import Watches
+        from preview import Previews
 
         self.watches = Watches(self)
         self.previews = Previews(self, None if data == DATA else data / "preview")
@@ -192,6 +190,10 @@ class Window(QMainWindow):
             HOME / "archive" / "records" if data == DATA else data / "records"
         )
         folder = HOME / "logs" if data == DATA else data / "logs"
+        from ops.engine import Engine
+
+        self.ops = Engine(self, HOME if data == DATA else data)
+        folder = Path(self.preferences.value("ops/logdir", str(folder)))
         self.theme_file = data / "theme.txt"
         try:
             mode = self.theme_file.read_text(encoding="utf8").strip()
@@ -206,8 +208,8 @@ class Window(QMainWindow):
         self.radar = Radar(data / "radar.json")
         self.radar_view = None
         self.notice = Inbox(self)
-        from training.studio import Studio
         from edit_menu import EditMenu
+        from training.studio import Studio
 
         self.training = Studio(self)
         self.tb_owner = self.preferences.value("boards/owner", "") or uuid.uuid4().hex
@@ -374,6 +376,8 @@ class Window(QMainWindow):
         for btn, title in ((self.settings_button, "设置"), (self.theme_button, "主题")):
             btn.setAccessibleName(tr(title))
             btn.setText("" if compact else tr(title))
+        for heading in getattr(self, "section_labels", []):
+            heading.setVisible(not compact)
         for i, btn in getattr(self, "navigation", {}).items():
             title = tr(PAGES[i][0])
             btn.setText("" if compact else "   " + title)
@@ -620,6 +624,9 @@ class Window(QMainWindow):
         return server_log_key(identity(n.server))
 
     def log(self, name, text, node=None):
+        if self.ops.migrating:
+            self.ops.messages.append((name,text,node))
+            return
         msg = f"{time.strftime('%Y-%m-%d %H:%M:%S')}   [{name}]  {text}"
         self.journals.append(self.log_key(node) if node else "session", msg)
 
@@ -655,6 +662,14 @@ class Window(QMainWindow):
         if page == 5:
             self.activate("records")
             return
+        if page in (11, 12, 13, 14) and not self.filter:
+            n = next(
+                (n for n in self.nodes if n.active),
+                self.nodes[0] if self.nodes else None,
+            )
+            if not n:
+                return self.manage()
+            return self.activate(n, page)
         target = self.filter or "fleet"
         if not self.filter and (
             self.tabs.active != "fleet" or page in (1, 3, 4, 9, 10)
@@ -752,6 +767,7 @@ class Window(QMainWindow):
         if self.closing:
             return
         self.dirty = False
+        self.ops.view = None
         self.training.reset_page()
         if (
             hasattr(self, "templates")
@@ -800,7 +816,8 @@ class Window(QMainWindow):
             49 if dense else 66 if self.page in (1, 2, 3, 4, 9, 10) else 80
         )
         self.overview.parentWidget().setVisible(
-            self.page not in (1, 9, 10) and (not self.filter or self.page in (3, 4))
+            self.page not in (1, 9, 10, 11, 12, 13, 14)
+            and (not self.filter or self.page in (3, 4))
         )
         for box in (self.top, self.overview, self.stack):
             clear(box)
@@ -810,16 +827,27 @@ class Window(QMainWindow):
         if getattr(self, "nav_key", None) != nav_key:
             self.nav_key = nav_key
             clear(self.nav)
-            self.navigation = {
-                i: button(
+            self.navigation = {}
+            self.section_labels = []
+            self.nav.setSpacing(2)
+            for i, (caption, glyph) in PAGES.items():
+                if i in (0, 2, 3):
+                    heading = label(
+                        self.nav,
+                        tr({0: "监视与训练", 2: "管理与审计", 3: "开发与协作"}[i]),
+                        11,
+                        GRAY,
+                        600,
+                    )
+                    heading.setContentsMargins(9, 6, 0, 3)
+                    self.section_labels.append(heading)
+                self.navigation[i] = button(
                     self.nav,
                     "   " + tr(caption),
                     lambda i=i: self.view(i),
                     "nav",
                     glyph,
                 )
-                for i, (caption, glyph) in PAGES.items()
-            }
             self.sidebar_labels()
         for i, b in self.navigation.items():
             kind = "selected" if self.page == i else "nav"
@@ -841,7 +869,7 @@ class Window(QMainWindow):
             button(
                 self.top, "", lambda: show_mini(self), "icon", "mini", tr("悬浮小窗")
             )
-        if self.filter and self.page in (0, 1, 2, 6, 9, 10):
+        if self.filter and self.page in (0, 1, 2, 6, 9, 10, 11, 12, 13, 14):
             n = self.filter
             badge(self.top, tr(n.state), 1 if n.active else 3 if n.error else 0)
             if self.page in (0, 2, 6):
@@ -851,6 +879,23 @@ class Window(QMainWindow):
         if self.page not in (9, 10) or not self.visible():
             self.top.addStretch()
         nodes = self.visible()
+        if self.page in (11, 12, 13, 14):
+            self.hint.setText("")
+            self.footer.parentWidget().hide()
+            self.top.parentWidget().setFixedHeight(52 if dense else 66)
+            if self.filter:
+                from ops.views import View
+
+                self.stack.setAlignment(Qt.AlignmentFlag(0))
+                if self.page == 13:
+                    from ops.review import Review
+                    self.stack.addWidget(Review(self, self.filter),1)
+                else:
+                    self.stack.addWidget(View(self, self.filter, self.page), 1)
+            else:
+                button(self.top, tr("服务器管理"), self.manage, "", "server")
+                label(self.stack, tr("请先选择服务器"), 14, GRAY, wrap=True)
+            return
         if self.page == 8 and nodes:
             from prompts import Templates
 
@@ -964,7 +1009,7 @@ class Window(QMainWindow):
                 )
             label(
                 self.overview,
-                tr("{0} 个 GPU 进程").format(sum((len(n.processes) for n in nodes))),
+                tr("{0} 个 GPU 进程").format(sum(len(n.processes) for n in nodes)),
                 13,
                 GRAY,
             )
@@ -973,7 +1018,7 @@ class Window(QMainWindow):
             label(
                 self.overview,
                 tr("{0} / {1} 个任务运行中").format(
-                    sum((j.state == "运行中" for j in jobs)), len(jobs)
+                    sum(j.state == "运行中" for j in jobs), len(jobs)
                 ),
                 13,
                 GRAY,
@@ -1128,6 +1173,7 @@ class Window(QMainWindow):
     def tick(self):
         if self.closing:
             return
+        self.ops.tick()
         self.watches.tick()
         self.training.tick()
         self.training.manager.tick()
@@ -1474,10 +1520,14 @@ class Window(QMainWindow):
         if j and j.worker:
             if j.state != "运行中" or j.changing:
                 return
-            if b.mode == j.board.mode and b.runtime == j.board.runtime and (
-                b.mode == "forward"
-                or b.remote == j.board.remote
-                or (not b.remote and b.last_remote == j.worker.cfg.remote)
+            if (
+                b.mode == j.board.mode
+                and b.runtime == j.board.runtime
+                and (
+                    b.mode == "forward"
+                    or b.remote == j.board.remote
+                    or (not b.remote and b.last_remote == j.worker.cfg.remote)
+                )
             ):
                 j.changing = b
                 j.worker.rebind = n.server.config(b)
@@ -1580,6 +1630,8 @@ class Window(QMainWindow):
 
     def forget_session(self, n):
         # Only final disconnects reach here. A retry keeps the same time series.
+        n.recent_ports=[]
+        self.ops.reset(n, "SSH 已断开")
         n.history.clear()
         self.training.release(n)
         n.retry_at = n.failures = 0
@@ -1668,6 +1720,7 @@ class Window(QMainWindow):
 
         try:
             from dataclasses import replace
+
             from fleet import ports
 
             local, remote = ports(
@@ -1696,7 +1749,11 @@ class Window(QMainWindow):
         if j.error:
             from notifications import operation_failed
 
-            reason = "停止失败，请检查实例详情" if pending or "停止" in j.error or "退出尚未确认" in j.error else "启动失败，请检查实例详情"
+            reason = (
+                "停止失败，请检查实例详情"
+                if pending or "停止" in j.error or "退出尚未确认" in j.error
+                else "启动失败，请检查实例详情"
+            )
             operation_failed(self, n, "TensorBoard", tr(reason))
             return False
         if pending and n.active and not self.closing and j in n.jobs:
@@ -2100,6 +2157,7 @@ class Window(QMainWindow):
         elif kind == "rebind_failed":
             j.changing = None
             from notifications import operation_failed
+
             operation_failed(self, n, "TensorBoard", tr("原端口映射已保留"))
             QMessageBox.warning(self, tr("原端口映射已保留"), v)
         elif kind == "error":
@@ -2156,6 +2214,9 @@ class Window(QMainWindow):
         self.close()
 
     def closeEvent(self, event):
+        if self.ops.migrating:
+            event.ignore()
+            return
         if (
             not self.closing
             and not self.exit_requested
@@ -2207,6 +2268,7 @@ class Window(QMainWindow):
             if not self.closing:
                 self.closing = True
             QApplication.instance().focusChanged.disconnect(self.edits.watch)
+            self.ops.shutdown()
             self.training.clear()
             self.watches.clear()
             self.previews.shutdown()

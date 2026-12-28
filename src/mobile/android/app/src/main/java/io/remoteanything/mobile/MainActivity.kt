@@ -463,7 +463,10 @@ class MainActivity : Views() {
         if(isInPictureInPictureMode && s!=null) {
             if(::scroll.isInitialized) scroll.removeAllViews()
             frame.setBackgroundColor(INK)
-            compact(frame,s)
+            // The activity frame retains its system insets when PiP is dismissed.
+            val mini = stack()
+            compact(mini,s)
+            frame.attach(mini,1f,h=0)
             return
         }
         val head=stack(true)
@@ -637,15 +640,17 @@ class MainActivity : Views() {
     private fun LinearLayout.radar() {
         val all=servers.flatMap { s -> available(s).map { s to it } }
         val list=all.filter { model.isEmpty() || it.second.name==model }
+        val visible=if(filter==0) list else list.filter { idle(it.second)==(filter==1) }
         card {
             label("GPU 分布",18,INK,true)
-            label("匹配   "+list.size+"     空闲   "+list.count { idle(it.second) },20,TEAL,true)
+            label("匹配   "+visible.size+" / "+list.size+"     空闲   "+list.count { idle(it.second) },20,TEAL,true)
             label("利用率 ≤ $maxLoad%  ·  已用显存 ≤ $maxMem MiB",13,SUB)
         }
         strip { for(name in listOf("")+all.map { it.second.name }.distinct()) button(name.ifBlank { "全部型号" },name==model){ model=name; render() } }
         row { listOf("全部","空闲","占用").forEachIndexed { i,name -> button(name,filter==i,1f) { filter=i; render() } } }
-        for((s,g) in list) if(filter==0 || idle(g)==(filter==1)) gpu(s,g)
+        for((s,g) in visible) gpu(s,g)
         if(all.isEmpty()) label("在线服务器尚未返回 NVIDIA GPU 数据",14,SUB)
+        else if(visible.isEmpty()) label("没有符合当前筛选条件的 GPU",14,SUB)
     }
     private fun LinearLayout.gpu(s: Server,g: Gpu) {
         card {

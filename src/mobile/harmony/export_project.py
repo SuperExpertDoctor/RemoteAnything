@@ -1,11 +1,11 @@
-"""Export a self-contained, unsigned DevEco project from the API 18 build."""
+"""Export a self-contained, unsigned DevEco project from a validated staging build."""
 
-from pathlib import Path
 import argparse
 import hashlib
 import json
 import shutil
 import zipfile
+from pathlib import Path
 
 
 def digest(path):
@@ -68,8 +68,11 @@ def export(staging, output, packages):
                 raise ValueError("Damaged archive")
         shutil.copyfile(src, output / ("Harmony-RemoteAything-unsigned." + suffix))
     notes = Path(__file__).with_name("SIGNING.md").read_text("utf-8")
+    product = profile["app"]["products"][0]
     notes = (
         notes.replace("@BUNDLE@", meta["bundleName"])
+        .replace("@SDK@", product["targetSdkVersion"])
+        .replace("@MIN_SDK@", product["compatibleSdkVersion"])
         .replace("@VERSION@", meta["versionName"])
         .replace("@CODE@", str(meta["versionCode"]))
     )

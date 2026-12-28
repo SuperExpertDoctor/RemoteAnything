@@ -12,6 +12,16 @@ Android 使用 Kotlin 和原生 View。HarmonyOS 使用 ArkTS、ArkUI 和 N-API�
 | 管理脚本和端口 | 在 **更多 → 进程管理** 检测目标机上的 tmux、nohup、Bash 与 Python 环境，选择脚本、参数和是否监视。停止、释放端口和额外授权均需确认。 |
 | 检查仓库 | 在 **更多 → Git Graph** 打开远端仓库。默认只读，确认解锁后才可暂存、提交、管理分支和同步。移动端终端会预填切换目录的命令，先检查当前会话再发送。 |
 
+### 移动端进程管理
+
+打开 **更多 → 进程管理**，从概览切换任务、成员、历史、复核和记录。手机可横滑标签，平板可并排查看事件与证据。
+
+- **成员** 按服务器工作目录登记。未填名称时取最后一级目录名。共享账号下的目录可以辅助归属判断，目录空间按较长周期刷新。
+- **齿轮 → 采样与存储** 可开启本机摘要。仅在该工作区可见且会话有效时采样。按 UTC 日汇总，最多 340 条，最长 30 天。单次最多分析 1,000 个进程，摘要优先记录 GPU 与内存占用靠前的 260 个进程。导出前请检查成员和任务名称。
+- **管理规则** 支持多个条件、持续时间和冷却。采样缺失时中断计时。异常可查看阈值、实测值和处置过程。移动端最多保留最近 50 条异常和 80 条操作，达到容量限制后先淘汰历史摘要。
+- **AI 管理** 默认关闭。输入兼容 Chat Completions 的 HTTPS 地址、模型名和 API Key 后点 **测试连接**。手机直接调用服务，密钥仅供本次工作区使用。测试和分析可能产生费用。开启自动分析还需要对规则单独授权。AI 仅提供复核建议，无法执行服务器命令。关闭 AI 不影响本地规则。
+- [操作指南和界面示例](https://superexpertdoctor.github.io/RemoteAnything.github.io/mobile.html#review)
+
 原生界面负责连接、授权、通知和窗口生命周期。综合看板、进程管理和 Git Graph 使用应用包内的 [本地页面](shared/workbench.html)。凭据由原生层处理。页面禁止加载外部脚本，修改脚本后需同步更新内联脚本的 CSP 摘要并运行 `tests/test_mobile_workbench.py`。综合看板把媒体按需载入内存，最多缓存 10 项、8 MiB。退到后台会暂停新请求，返回前台再刷新。
 
 ## iPhone 与 iPad
@@ -54,9 +64,9 @@ gradle -p src/mobile/android :app:assembleDebug
 
 ## 构建 HarmonyOS
 
-**手机和平板**　RemoteAnything 1.8.0 的鸿蒙包名为 `io.github.superexpertdoctor.remoteanything`。下载[独立工程](https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.8.0/RemoteAnything-HarmonyOS-DevEco26-project.zip)并对照[鸿蒙校验清单](https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.8.0/SHA256SUMS-HarmonyOS-DevEco26.txt)。公开下载的 APP 和 HAP 均未签名。
+**手机和平板**　RemoteAnything 1.9.0 的鸿蒙包名为 `io.github.superexpertdoctor.remoteanything`。下载[独立工程](https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.9.0/RemoteAnything-HarmonyOS-DevEco26-project.zip)并对照[鸿蒙校验清单](https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.9.0/SHA256SUMS-HarmonyOS-DevEco26.txt)。公开下载的 APP 和 HAP 均未签名。
 
-1. 解压到短英文路径，用 DevEco Studio 打开 `Harmony-RemoteAything/DevEcoProject`。独立工程已用 DevEco Studio 26.0.1 验证，目标和兼容版本均为 HarmonyOS 5.1（API 18）。Release 支持 ARM64，Debug 还包含 x86_64 模拟器库。
+1. 解压到短英文路径，用 DevEco Studio 打开 `Harmony-RemoteAything/DevEcoProject`。独立工程已用 DevEco Studio 26.0.1 验证，该工程使用 SDK 26.0.0，最低兼容 HarmonyOS 6.1.0（API 23），目标架构为 ARM64。另提供 [API 18 版工程与未签名包](https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.9.0/Harmony-RemoteAything.zip)。
 2. 用 Previewer 打开 `entry/src/main/ets/pages/Index.ets`，可查看密码、密钥文件和粘贴密钥三种 SSH 登录方式。预览器使用模拟存储和原生接口，不连接服务器。调试包和发行包均使用真实接口。
 3. 真机调试时，在 **File → Project Structure → Project → Signing Configs** 配置[调试签名](https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/ide-signing-auto/)，选择匹配的设备并运行 `entry`。自行分发时，先将 `AppScope/app.json5` 改为自己注册的包名并重新构建。
 4. 发布时，DevEco Studio 26.0.0 及以上正式版可通过 **Build → Upload Product** 选择 Release APP 和云管理签名。该操作会上传软件包，提交审核需另行操作。详见[华为发布应用指南](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-Guides/ide-publish-app/)。

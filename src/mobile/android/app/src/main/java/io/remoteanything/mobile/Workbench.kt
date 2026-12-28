@@ -30,6 +30,8 @@ class Workbench(val host: MainActivity, val server: Server, val page: String) {
     private var started = false
     private var active = true
     private var dialog: AlertDialog? = null
+    private val analysis = AnalysisClient()
+    private val storageKey = "control-v1:"+server.address.id
     private val outstanding = AtomicBoolean()
     private val title = when (page) { "training" -> "综合看板"; "git" -> "Git Graph"; else -> "进程管理" }
     private val source = when (page) { "training" -> server.training?.path.orEmpty(); "git" -> server.repository; else -> "" }
@@ -56,7 +58,7 @@ class Workbench(val host: MainActivity, val server: Server, val page: String) {
             override fun onPageFinished(view:WebView, url:String) {
                 if(!valid() || started || !url.startsWith("https://remoteanything.invalid/")) return
                 started=true
-                val args=listOf(page,server.address.name,source,server.watches).joinToString(","){literal(it)}
+                val args=listOf(page,server.address.name,source,server.watches,if(page=="process")host.prefs.getString(storageKey,"{}").orEmpty() else "{}").joinToString(","){literal(it)}
                 evaluate("RA.start("+args+")")
             }
             override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail):Boolean {
@@ -106,11 +108,12 @@ class Workbench(val host: MainActivity, val server: Server, val page: String) {
         active=flag
         if(flag) web.onResume()
         evaluate("window.RA&&RA.active("+flag+")")
-        if(!flag)web.onPause()
+        if(!flag){ analysis.cancel(); web.onPause() }
     }
     fun dispose() {
         if(disposed)return
         disposed=true
+        analysis.cancel()
         dialog?.dismiss()
         dialog=null
         granted=""
@@ -135,7 +138,16 @@ class Workbench(val host: MainActivity, val server: Server, val page: String) {
             val label=packet.optString("label").take(1700)
             val elevated=packet.optBoolean("elevate")
             if(kind=="report"&&id==0){
-                host.notice(server.address.name+" · "+label.take(72)+if(action=="exit")"" else "失败")
+                host.notice(server.address.name+" · "+label.take(72)+if(action in listOf("exit","review","ai"))"" else "失败")
+                return@runOnUiThread
+            }
+            // These calls are local to the phone. No secrets or analysis prompts enter SSH.
+            if (page=="process" && kind=="control" && id==0 && action=="save" && payload.length<=200000) {
+                if (runCatching { JSONObject(payload).optInt("version")==1 }.getOrDefault(false)) {
+                    val edit=host.prefs.edit()
+                    if(payload=="{\"version\":1}")edit.remove(storageKey) else edit.putString(storageKey,payload)
+                    edit.apply()
+                }
                 return@runOnUiThread
             }
             if(kind=="watch"&&page=="process"&&id==0&&payload.length<=32768){
@@ -146,6 +158,17 @@ class Workbench(val host: MainActivity, val server: Server, val page: String) {
             if(!active){reply(id,error="cancel");return@runOnUiThread}
             val data=runCatching{JSONObject(payload)}.getOrNull()
             if(data==null||!action.matches(Regex("[a-z-]{1,24}"))){reply(id,error="请求无效");return@runOnUiThread}
+            if(page=="process" && kind=="ai" && !elevated && action in listOf("test","analyse") && payload.length<=20000) {
+                host.pool.execute {
+                    val value = runCatching { analysis.query(data) }.getOrNull()
+                    host.runOnUiThread {
+                        if(!active || !valid())reply(id,error="cancel")
+                        else if(value==null)reply(id,error="无法连接 AI，请检查地址、网络或证书")
+                        else reply(id,value)
+                    }
+                }
+                return@runOnUiThread
+            }
             val path=data.optString("path")
             if(page=="git"&&kind=="access"){
                 granted=""

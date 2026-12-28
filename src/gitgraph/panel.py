@@ -142,6 +142,7 @@ class GitGraph(QFrame):
         self.panels = frame(box, vertical=True, gap=0, stretch=1)
         upper = frame(self.panels, "card", True, (12, 10, 12, 10), 9)
         tools = frame(upper, gap=6)
+        self.upper_box = upper
         self.repo_icon = label(tools, "")
         self.repo_icon.setPixmap(icon("git", BLUE, 19).pixmap(19, 19))
         self.name = label(tools, "Git", 15, INK, 650, stretch=1)
@@ -235,6 +236,14 @@ class GitGraph(QFrame):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        short = self.height() < 570
+        self.layout().setSpacing(5 if short else 10)
+        pad = 4 if short else 10
+        for box in (self.pathbar.layout(), self.upper_box):
+            box.setContentsMargins(10, pad, 10, pad)
+        self.upper_box.setSpacing(3 if short else 9)
+        self.table.verticalHeader().setDefaultSectionSize(30 if short else 38)
+        self.dock.tighten(short)
         self.caption.setVisible(self.width() > 730)
         self.repo_icon.setVisible(self.width() > 680)
         self.name.setVisible(self.width() > 690)

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-SuVnRfR0zBFyIifiNskNhDrWt5gGwrwSIuYj7mYLDPU='; img-src blob: data:; media-src blob: data:; base-uri 'none'; form-action 'none'; frame-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-O9BC4EMG+DfJH7nG9gM3cF4epOCoCeAWujgaYQNPtGM='; img-src blob: data:; media-src blob: data:; base-uri 'none'; form-action 'none'; frame-src 'none'">
 <title>RemoteAnything</title>
 <style>
 :root{color-scheme:light dark;--bg:#f3f6fc;--paper:#fff;--ink:#162949;--muted:#566987;--rule:#dce4f2;--brand:#3058e3;--tint:#ebf0ff;--ok:#037768;--bad:#ba2740;--soft:#e3f7f1;--danger:#ffedf1;--dark:#121e35;--f:15px}
@@ -104,6 +104,63 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-vis
 @media(min-width:1270px){.grid.charts{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:340px),(max-height:360px){:root{--f:14px}#panel{padding:6px}.card{padding:10px}.stack,.grid,.deck{gap:8px}.chart{height:142px}.stats{gap:4px}.stat{padding:7px}.stat b{font-size:14px}button{padding:7px}#status{position:static}.seg button{font-size:13px}}
 @media(prefers-reduced-motion:reduce){.spin{animation:none}button:active:not(:disabled){transform:none}}
+
+.opsCards{scroll-snap-type:y proximity;overscroll-behavior:contain}
+.opsCards .opsCard{scroll-snap-align:start;gap:5px;padding:12px 10px;border-radius:12px}
+.opsCards .opsCard.active{box-shadow:inset 0 0 0 1px var(--brand)}
+.opsBar{scroll-snap-type:x mandatory;gap:3px}
+.opsBar button{scroll-snap-align:start;scroll-margin-inline-start:3px}
+.opsBar button:last-child{scroll-snap-align:end}
+.opsProof{display:grid;gap:9px}
+.opsProof .chart{height:clamp(116px,20dvh,172px)}
+.opsKey{display:flex;align-items:center;justify-content:flex-end;gap:14px;font-size:12px;color:var(--muted)}
+.opsKey>*{display:inline-flex;align-items:center;gap:6px}
+.opsInsight{display:grid;grid-template-columns:4.6em minmax(0,1fr);gap:9px 11px;align-items:baseline;font-size:14px;line-height:1.65}
+.opsInsight small{font-weight:600;color:var(--brand)}
+.opsTrail{position:relative;padding-left:17px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:baseline;font-size:14px}
+.opsTrail::before{content:"";position:absolute;left:0;top:.5em;width:7px;height:7px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 3px var(--soft)}
+.opsTrail+.opsTrail::before{background:var(--muted);box-shadow:0 0 0 3px var(--bg)}
+.opsBack{display:none}
+@media(max-width:719px){button.opsBack{display:inline-flex;min-height:36px;padding-block:1px}}
+@media(prefers-reduced-motion:reduce){.opsCards,.opsBar{scroll-snap-type:none}}
+.opsMeasure{color:var(--brand);font-size:13px;font-weight:650;flex-shrink:0}
+.opsCard .spread{min-width:0}
+.opsCards{max-height:clamp(130px,29dvh,221px);overflow-y:auto;scrollbar-width:thin}
+@media(min-width:720px){.opsCards{max-height:calc(100dvh - 246px)}}
+.opsNav{display:grid;grid-template-columns:minmax(0,1fr) 43px;gap:8px;align-items:center}
+.opsNav>button{padding:6px;background:var(--paper)}
+.opsBar{padding:3px;background:var(--paper);border:1px solid var(--rule);border-radius:13px}
+.opsBar button{flex:1 0 auto;min-height:39px;padding:5px 12px;border:0;border-radius:10px}
+.opsBar .on{font-weight:700}
+.opsWide{display:grid;align-items:start;gap:11px;grid-template-columns:minmax(0,1fr)}
+.opsStats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
+.opsStats .stat{padding:10px;background:var(--bg);border-radius:11px;display:grid;align-content:center;gap:3px}
+.opsStats .digit{font-size:clamp(14px,3.8vw,20px);letter-spacing:-.3px}
+.opsStats .stat:first-child .digit{color:var(--brand)}
+.opsCard{display:grid;grid-template-columns:minmax(0,1fr);justify-content:stretch;align-items:start;text-align:left;width:100%;gap:7px;padding:11px 4px;background:none;border:0;border-radius:0;font-weight:500}
+.opsCard+.opsCard{border-top:1px solid var(--rule)}
+.opsCard.active{padding-inline:10px;color:var(--brand);border-radius:11px;background:var(--tint);border-color:transparent}
+.opsCard.active+.opsCard{border-color:transparent}
+.opsCard small{font-size:12px}.opsCard>.spread>.ink{flex:1}.opsCard>.spread>.row{flex:1}.opsCard>.spread>.pill{flex-shrink:0}
+.opsBar,.opsNav,.opsStats,.opsCard{font-variant-numeric:tabular-nums}
+.opsGauge{height:6px;overflow:hidden;border-radius:4px;background:var(--rule);display:flex;gap:2px}
+.opsGauge i{border-radius:4px;min-width:2px}
+.opsSignal{border:1px solid var(--rule);border-left:4px solid var(--brand);border-radius:12px;padding:12px;background:var(--paper)}
+.opsSignal .pill{white-space:normal}
+.opsSetting{display:grid;gap:9px}
+.opsSetting .row{margin-block:3px}
+.opsSetting input[type=checkbox]{width:19px;flex-shrink:0}
+.opsTools{display:grid;grid-template-columns:repeat(auto-fit,minmax(108px,1fr));gap:9px}
+.opsTab{display:grid;grid-template-columns:minmax(0,1fr);gap:5px;justify-items:start;padding:12px;border-radius:13px;text-align:left}
+.opsTab b{color:var(--brand)}
+.opsMini{font-size:12px}
+.opsHint{position:relative;box-shadow:0 8px 35px rgba(23,42,87,.19);z-index:1;width:100%}
+.opsHint h3{font-size:16px;line-height:1.35}
+.opsStatus{background:var(--bg);padding:10px;border-radius:10px;white-space:pre-wrap}
+.opsStatus.failure{background:var(--danger);color:var(--bad)}
+button.opsIcon{padding:8px;min-width:43px}
+@media(min-width:720px){.opsWide{grid-template-columns:minmax(245px,.87fr) minmax(320px,1.33fr)}.opsWide .pin{position:sticky;top:56px}.opsTools{grid-template-columns:repeat(4,1fr)}}
+@media(max-width:365px){.opsStats{gap:4px}.opsStats .stat{padding:7px}.opsStats small{font-size:11px}.opsBar button{padding:5px 9px}.opsSignal{padding:9px}}
 </style>
 </head>
 <body>
@@ -139,6 +196,7 @@ function btn(text,fn,cls='',disabled=false){
   return b;
 }
 const paths={
+  gear:'M12 15a3 3 0 1 1 0-6 3 3 0 0 1 0 6ZM9.5 3 9 5l-2 1-2-.25-2.5 4.4 1.6 1.5v1.4l-1.4 1.6L5 19l2.3-.5L9 19.5l.6 2.4h4.8l.6-2.4 1.8-1 2.2.5 2.3-4.4L20 13v-2l1.4-1.4L19 5.5l-2 .5-2-1-.5-2z',
   reload:'M20 5v6h-6 M20 11A8 8 0 1 0 19 17',right:'M9 6l6 6-6 6',down:'M6 9l6 6 6-6',
   close:'M6 6l12 12M6 18L18 6',plus:'M5 12h14M12 5v14',filter:'M4 6h16M7 12h10M10 18h4',
   expand:'M9 4H4v5M15 20h5v-5M4 4l6 6m10 10-6-6M4 20l16-16M15 4h5v5M9 20H4v-5',
@@ -242,6 +300,7 @@ const charts=new Map(),visible=new Set();
 const plotObserver=new IntersectionObserver(entries=>{
   for(const entry of entries){
     const canvas=entry.target;
+    if(!canvas.isConnected||!charts.has(canvas)){visible.delete(canvas);continue}
     if(entry.isIntersecting){visible.add(canvas);paint(canvas)}
     else {visible.delete(canvas);canvas.width=canvas.height=1}
   }
@@ -278,13 +337,13 @@ function label(p,text,x,y,align='left',max=120){
   p.fillStyle=color('muted');p.textAlign=align;p.fillText(String(text),x,y,Math.max(1,max));
 }
 function number(x){return Math.abs(x)>99999||Math.abs(x)>0&&Math.abs(x)<0.001?x.toExponential(1):Number(x.toPrecision(5))}
-function seriesPlot(lines,step,inspect){
+function seriesPlot(lines,step,inspect,title='Step 曲线'){
   const pad=46;
   let lo=Infinity,hi=-Infinity,left=Infinity,right=-Infinity;
   for(const l of lines)for(const [x,y] of l.values){lo=Math.min(lo,y);hi=Math.max(hi,y);left=Math.min(left,x);right=Math.max(right,x)}
   if(!isFinite(lo))return blank('等待数值样本');
   if(lo===hi){lo-=0.5;hi+=0.5}
-  const c=plot('Step 曲线',(p,w,h)=>{
+  const c=plot(title,(p,w,h)=>{
     const x=v=>pad+(v-left)/Math.max(1,right-left)*(w-pad-10),y=v=>10+(hi-v)/(hi-lo)*(h-36);
     p.setLineDash([3,4]);
     for(let i=0;i<=4;i++){
@@ -297,8 +356,9 @@ function seriesPlot(lines,step,inspect){
     if(right>left)label(p,right,w-6,h-6,'right');
     for(const l of lines){
       const points=l.values.map(([a,b])=>[x(a),y(b)]);
-      if(lines.length===1)path(p,[...points,[x(right),h-26],[x(left),h-26]],l.col+'18',1,true);
-      path(p,points,l.col);
+      if(lines.length===1||l.fill)path(p,[...points,[x(right),h-26],[x(left),h-26]],l.col+'18',1,true);
+      if(l.threshold)p.setLineDash([5,4]);
+      path(p,points,l.col,l.threshold?1.4:1.9);p.setLineDash([]);
       const sample=before(l.values,step);
       if(sample){p.fillStyle=l.col;p.beginPath();p.arc(x(sample[0]),y(sample[1]),3.5,0,2*Math.PI);p.fill()}
     }
@@ -792,6 +852,565 @@ function renderTraining(){
   if(metrics.length>showMore)cards.append(btn('继续显示 · 还有 '+(metrics.length-showMore)+' 个',()=>{showMore+=10;positioned(renderTraining)},'on'));
 }
 
+
+// The local control panel stores bounded summaries and operator choices. The
+// credential, SSH launch tokens and raw command lines stay out of saved state.
+const control=(()=>{
+ const measures={rss:['运行内存','GiB'],cards:['GPU 数量','张'],vram:['显存','GiB'],cpu:['CPU 使用率','%'],util:['关联 GPU 利用率','%'],disk:['目录空间','GiB']};
+ const signs={'>':(a,b)=>a>b,'≥':(a,b)=>a>=b,'<':(a,b)=>a<b,'≤':(a,b)=>a<=b,'=':(a,b)=>a===b};
+ const scopes={job:'单个任务',pid:'单个进程',member:'成员汇总'};
+ const seed=(name,m,limit,secs)=>({name,conds:[[m,'>',limit]],hold:secs,cool:600,who:'job',all:true,enabled:false,ai:false,only:'',exclude:''});
+ const fresh=()=>({version:1,collect:false,interval:10,popup:true,members:[],cases:[],audit:[],records:[],rules:[
+   seed('任务内存上限','rss',32,120),seed('单任务 GPU 配额','cards',2,90),
+   {...seed('占卡空闲提醒','util',5,600),conds:[['util','<',5],['vram','>',1]]}
+ ]});
+ let cfg=fresh(),llm={on:false,key:'',url:'https://api.deepseek.com',model:'deepseek-flash',auto:false,popup:true},tested=0,
+     apiGeneration=0,analysing=false,attempts=[],hintTimer=0,sampleTimer=0,inFlight=false,last=null,boot='',stamp=0,sampledAt=0,
+     streak=new Map(),cooldown=new Map(),list=[],members=[],tasks=[],selected='',selectedRule=0,scope='all',filterName='',days=1;
+ const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
+ const identityOf=r=>[boot,r.uid,r.pid,r.start].join('/');
+ const compact=v=>Number.isFinite(v)?Number(v.toFixed(2)).toString():'—';
+ const units=(k,v)=>compact(v)+' '+measures[k][1];
+ const trendLabel=t=>new Date(t*1000).toTimeString().slice(0,8);
+ const mode=r=>({unknown:'未知',undefined:'未知'}[r.origin]||r.origin||'未知')+(['tty','ancestry','marker'].includes(r.evidence)?' · 推测':'');
+ const write=(action,label)=>post({id:0,kind:'report',action,payload:'{}',label,elevate:false});
+ const keyOf=r=>r.script||r.name||('PID '+r.pid);
+ const valueSum=(items,k)=>items.every(r=>Number.isFinite(r[k]))?items.reduce((n,r)=>n+r[k],0):null;
+ const strip=x=>String(x||'').replace(/[\u0000-\u001f]/g,' ').slice(0,100);
+ const settingsButton=()=>{const b=btn(icon('gear'),settings,'opsIcon');b.setAttribute('aria-label','管理设置');return b};
+ const cols=(...items)=>box('opsStats',items);
+ const choices=entries=>Object.entries(entries).map(([k,v])=>[k,Array.isArray(v)?v[0]:v]);
+ function persist(){
+   cfg.audit=cfg.audit.slice(0,80);cfg.cases=cfg.cases.slice(0,50);cfg.records=cfg.records.slice(0,340);
+   let packet=JSON.stringify(cfg);
+   while(packet.length>157000 && (cfg.records.length||cfg.cases.length>2)){
+     if(cfg.records.length)cfg.records.splice(-16);
+     else cfg.cases.pop();
+     packet=JSON.stringify(cfg);
+   }
+   if(packet.length<190000)post({id:0,kind:'control',action:'save',payload:packet,label:'',elevate:false});
+ }
+ function open(text){
+   try{const data=JSON.parse(text);if(data?.version===1)cfg={...fresh(),...data}}catch(_){}
+   for(const e of cfg.cases)if(e.status==='待复核')e.status='待核实';
+   if(cfg.collect){cfg.audit.unshift({t:Date.now()/1000,text:'重开工作区 · 前次采样已断开'})}
+ }
+ function audit(text,id=''){
+   cfg.audit.unshift({t:Date.now()/1000,text:strip(text),id});persist();
+ }
+ function emit(title,info,entry,ai=false){
+   if(!live||ai&&procPage==='cases'&&entry.id===selected)return;
+   if(!(ai?llm.popup:cfg.popup)){return}
+   write(ai?'ai':'review',title);
+   document.querySelector('.opsHint')?.remove();clearTimeout(hintTimer);
+   const message=box('opsHint opsSignal stack',spread(node('h3','',title),ib('close','关闭',()=>message.remove())),
+     txt(info,'note'),btn('查看复核',()=>{message.remove();selectedRule=0;selected=entry.id;scope='all';showProcess('cases')},'on'));
+   panel.insertBefore(message,procContent);
+   hintTimer=setTimeout(()=>message.remove(),10000);
+ }
+ function urlOf(base){
+   const raw=base.trim().replace(/\/+$/,'');
+   if(!/^https:\/\/[A-Za-z0-9.-]+(?::\d{1,5})?(?:\/[A-Za-z0-9._~-]+)*$/.test(raw)||raw.length>400)throw new Error('请填写 HTTPS 服务地址，不要附加密钥、参数或用户名');
+   const url=new URL(raw);
+   if(url.pathname.split('/').includes('..')||url.username||url.password)throw new Error('请检查 URL');
+   return raw.endsWith('/chat/completions')?raw:raw+'/chat/completions';
+ }
+ async function complete(config,prompt,probe){
+   const url=urlOf(config.url);
+   if(!/^[!-~]{1,1024}$/.test(config.key)||!config.model.trim()||config.model.length>128)throw new Error('请填写 API Key 和模型名');
+   const body={model:config.model.trim(),messages:[{role:'user',content:prompt}],stream:false,max_tokens:probe?24:640};
+   if(new URL(url).hostname==='api.deepseek.com')body.thinking={type:'disabled'};
+   const result=await request('ai',probe?'test':'analyse',{url,key:config.key,body:JSON.stringify(body)},'');
+   const reason={400:'请检查模型和接口参数',401:'密钥无效或已过期',402:'可用余额不足',403:'没有模型访问权限',404:'接口或模型不存在',429:'请求过于频繁'};
+   if(result?.status!==200)throw new Error(reason[result?.status]||'模型服务未成功响应，请检查网络与地址');
+   if(typeof result.text!=='string'||!result.text.trim())throw new Error('服务返回为空');
+   if(probe&&result.text.trim()!=='RA_OK')throw new Error('网络已连接，AI 校验未通过');
+   return result.text.trim();
+ }
+ const probeAI=config=>complete(config,'Reply with only RA_OK.',true);
+ async function analyse(e){
+   if(!llm.on||!llm.key)throw new Error('请在管理设置中开启 AI 并配置密钥');
+   if(!e.ai)throw new Error('此规则未授权分析');
+   if(analysing)throw new Error('上一项分析仍在进行');
+   attempts=attempts.filter(s=>Date.now()-s<3600000);
+   if(attempts.length>=12)throw new Error('本小时分析已达上限');
+   const epoch=apiGeneration,valid=()=>live&&epoch===apiGeneration&&llm.on;
+   analysing=true;
+   try{
+     if(Date.now()-tested>300000){
+       await probeAI(llm);
+       if(!valid())return;
+       tested=Date.now();
+     }
+     attempts.push(Date.now());
+     const facts={scope:e.scope,observed:e.values,rules:[e,...(e.extra||[])].map(v=>({conditions:v.conds,all:v.all!==false,duration:v.duration}))};
+     const text=await complete(llm,'根据数字证据给出中文观察、证据、不能确定的地方和人工复核建议。rss、vram、disk 为 GiB，cpu 和 util 为百分比，cards 是卡数，duration 为秒。不要输出命令或执行任何操作。仅返回 JSON，四个简短文本字段 summary,evidence,uncertainty,suggestion。'+JSON.stringify(facts),false);
+     if(!valid())return;
+     let obj;
+     try{obj=JSON.parse(text.replace(/^```(json)?/,'').replace(/```$/,'').trim())}catch(_){}
+     const keys=['summary','evidence','uncertainty','suggestion'];
+     if(!obj||keys.some(k=>typeof obj[k]!=='string'||/sk-|password=|Bearer |PRIVATE KEY/i.test(obj[k])))throw new Error('模型输出格式不正确，请重试');
+     e.analysis=keys.map(k=>strip(obj[k]));
+     audit('AI 分析完成',e.id);
+     emit('AI 分析完成',e.analysis[0],e,true);
+   }catch(err){
+     if(valid()){tested=0;audit('AI 分析未完成',e.id);throw err}
+   }finally{analysing=false}
+ }
+ function aiSheet(){
+   const endpoint=input('API URL',llm.url),model=input('模型名称',llm.model),secret=input('API Key',llm.key);
+   secret.type='password';secret.autocomplete='off';secret.maxLength=1024;model.maxLength=128;
+   let config={...llm},at=tested,busy=false;
+   const result=box('opsStatus',at?'已通过测试':'等待测试');
+   const update=()=>{at=0;result.className='opsStatus';content(result,'配置已变更，请重新测试')};
+   let keyOrigin='';
+   function origin(){try{return new URL(urlOf(endpoint.value)).origin}catch(_){return ''}}
+   if(secret.value)keyOrigin=origin();
+   endpoint.oninput=()=>{
+     update();
+     if(secret.value&&origin()!==keyOrigin){
+       secret.value='';keyOrigin='';
+       content(result,'服务地址已变更，请重新填写对应的 API Key');
+     }
+   };
+   model.oninput=update;
+   secret.oninput=()=>{keyOrigin=origin();update()};
+   function read(){return {...config,url:endpoint.value.trim(),model:model.value.trim(),key:secret.value.trim()}}
+   const test=btn('测试连接',async()=>{
+     const settings=read();busy=true;
+     result.className='opsStatus';content(result,row(box('spin'),txt('正在测试网络和 AI 访问…')));
+     try{
+       const t=Date.now();await probeAI(settings);
+       if(!live||JSON.stringify(settings)!==JSON.stringify(read()))return;
+       at=Date.now();content(result,'服务可用 · '+((at-t)/1000).toFixed(1)+' s');
+     }catch(e){at=0;result.className='opsStatus failure';content(result,e.message)}
+     finally{busy=false}
+   },'on stretch');
+   const apply=btn('应用',()=>{
+     if(busy)return;
+     const next=read();
+     if(next.on&&(!next.key||!next.model))throw new Error('请填写 API Key 和模型');
+     if(next.on)urlOf(next.url);
+     if(!next.on)next.key='';
+     llm=next;tested=next.on?at:0;apiGeneration++;
+     pop.close();render(procPage);settings();feedback(next.on?'AI 已启用，分析前将自动检查连接':'AI 已关闭','ok');
+   },'main stretch');
+   const pop=modal('AI 管理',[
+     box('opsSetting',check('启用 AI 管理',config.on,v=>config.on=v),
+       field('API URL',endpoint),field('模型',model),field('API Key · 仅本次工作区',secret),
+       check('持续异常时自动分析',config.auto,v=>config.auto=v),check('弹出 AI 分析结果',config.popup,v=>config.popup=v)),
+     note('兼容 Chat Completions。仅发送阈值、采样数字和持续时间，每小时最多 12 次。网络测试会发出一次简短请求，可能消耗额度。'),
+     result,row(test,apply)
+   ],()=>{secret.value='';config.key=''});
+ }
+ function grouped(items,key){
+   const bins=new Map();
+   for(const r of items){const k=r[key];if(!bins.has(k))bins.set(k,[]);bins.get(k).push(r)}
+   if(key==='member')for(const m of cfg.members)if(!bins.has(m.name))bins.set(m.name,[]);
+   return Array.from(bins,([id,rows])=>{
+     const root=rows.find(r=>r.pid===r.group)||rows[0]||{},d=key==='member',who=d?id:new Set(rows.map(r=>r.member)).size>1?'待确认':root.member;
+     const gpu=rows.every(r=>r.cardIds)?[...new Set(rows.flatMap(r=>r.cardIds))]:null;
+     const active=rows.filter(r=>r.cards);
+     const folders=d?cfg.members.filter(m=>m.name===who):[];
+     const disk=folders.length?valueSum(folders,'size'):null;
+     return {...root,key:id,member:who,children:rows,cardIds:gpu,cards:gpu?.length??null,cpu:valueSum(rows,'cpu'),rss:valueSum(rows,'rss'),
+       vram:valueSum(rows,'vram'),disk:disk===null?null:disk/2**30,util:active.length&&active.every(r=>r.util!=null)?Math.max(...active.map(r=>r.util)):null};
+   });
+ }
+ function acceptSurvey(f){
+   if(!Array.isArray(f?.rows)||!f.boot||!Number.isFinite(f.stamp))throw new Error('采样不完整，请检查远程客户端版本');
+   const dt=f.stamp-stamp,gap=boot!==f.boot||!last||!f.complete||dt<=0||dt>cfg.interval*2.5;
+   if(gap){
+     last=null;streak.clear();let changed=false;
+     for(const c of cfg.cases)if(c.status==='待复核'){c.status='待核实';changed=true}
+     if(changed)persist();
+   }
+   boot=f.boot;stamp=f.stamp;sampledAt=Date.now()/1000;
+   const g=new Map();
+   for(const [pid,i,v,u] of f.gpu||[]){if(!g.has(pid))g.set(pid,[]);g.get(pid).push([i,v,u])}
+   list=f.rows.map(r=>{
+     const key=identityOf(r),prev=last?.get(key),gpu=g.get(r.pid)||[];
+     const folders=cfg.members.filter(x=>r.cwd===x.path||r.cwd?.startsWith(x.path+'/'));
+     return {...r,boot,key,job:[boot,r.uid,r.group,r.group_start].join('/'),rss:Number.isFinite(r.rss)?r.rss/1024:null,
+       member:folders.length===1?folders[0].name:folders.length?'待确认':'未归属',
+       cardIds:f.gpu?gpu.map(x=>x[0]):null,cards:f.gpu?gpu.length:null,
+       vram:f.gpu&&gpu.every(x=>x[1]!=null)?gpu.reduce((a,x)=>a+x[1],0)/1024:null,
+       util:gpu.length&&gpu.every(x=>x[2]!=null)?Math.max(...gpu.map(x=>x[2])):null,
+       cpu:prev?Math.max(0,r.ticks-prev.ticks)*100/Math.max(1,r.hz)/dt:null};
+   });
+   last=f.complete?new Map(list.map(r=>[r.key,r])):null;
+   const order=(a,b)=>(b.cards||0)-(a.cards||0)||b.rss-a.rss;
+   tasks=grouped(list,'job').sort(order);members=grouped(list,'member').sort(order);
+   procs=f.rows.sort((a,b)=>b.rss-a.rss);loadedProcs=true;
+   if(cfg.collect){
+     const day=Math.floor(stamp/86400);
+     const index=new Map(cfg.records.filter(x=>x.day===day).map(x=>[x.key,x]));
+     for(const r of list.slice().sort(order).slice(0,260)){
+       let v=index.get(r.key);
+       if(!v){
+         v={day,key:r.key,pid:r.pid,owner:r.user,name:strip(keyOf(r)),method:mode(r),member:r.member,since:r.since,
+           first:stamp,t:stamp,seconds:0,count:0,work:0,rss:null,cards:null,vram:null};
+         cfg.records.push(v);
+       }
+       v.t=stamp;delete v.gone;delete v.missing;
+       if(r.cpu!=null){v.work+=r.cpu*dt;v.seconds+=dt}
+       for(const k of ['rss','cards','vram'])if(r[k]!=null)v[k]=Math.max(v[k]||0,r[k]);
+       v.count++;
+     }
+     for(const v of cfg.records){
+       if(!last || last.has(v.key)||gap)delete v.missing;
+       else if(!v.gone&&v.t<stamp){
+         if(v.missing)v.gone=v.missing;
+         else v.missing=stamp;
+       }
+     }
+     cfg.records=cfg.records.filter(x=>stamp-x.t<=30*86400).sort((a,b)=>b.t-a.t||b.vram-a.vram||b.rss-a.rss);
+     persist();
+   }
+   if(f.complete)applyRules({pid:list,job:tasks,member:members});
+   else feedback('进程数超出采样上限，规则计时已暂停');
+ }
+ function applyRules(groups){
+   const seen=new Set(),hits=new Map(),uncertain=new Set();
+   for(const [i,rule] of cfg.rules.entries()){
+     if(!rule.enabled)continue;
+     for(const r of groups[rule.who]){
+       if(rule.who==='member'&&['未归属','待确认'].includes(r.member))continue;
+       const match=part=>part?.split(',').some(v=>v.trim()&&[r.member,r.name,r.script,r.origin,r.cwd].join(' ').toLowerCase().includes(v.trim().toLowerCase()));
+       if((rule.only&&!match(rule.only))||match(rule.exclude))continue;
+       const id=i+'|'+r.key,vals=rule.conds.map(([k,s,v])=>Number.isFinite(r[k])?signs[s](r[k],v):null);
+       if(!(rule.all?vals.every(Boolean):vals.some(Boolean))){
+         if(vals.includes(null)&&(rule.all?!vals.includes(false):true))uncertain.add(streak.get(id)?.event);
+         continue;
+       }
+       if(!streak.has(id))streak.set(id,{since:stamp,points:[]});
+       seen.add(id);
+       const rec=streak.get(id),index=vals.indexOf(true),metric=rule.conds[index][0];
+       if(rec.index!==index){rec.index=index;rec.points=[]}
+       if(!rec.event&&seen.size<257){
+         if(rec.points.length===24)rec.points.splice(1,1);
+         rec.points.push([Math.round(stamp-rec.since),+r[metric].toFixed(4)]);
+       }
+       if(stamp-rec.since<rule.hold || rec.event || (cooldown.get(id)||0)>stamp)continue;
+       const group=rule.who==='member'?'member:'+r.member:rule.who==='pid'?'pid:'+r.key:r.job;
+       const bundle=hits.get(group)||[];
+       bundle.push({r,rule,rec,id});hits.set(group,bundle);
+     }
+   }
+   for(const [key,v] of streak)if(!seen.has(key))streak.delete(key);
+   for(const [k,end] of cooldown)if(stamp>end)cooldown.delete(k);
+   while(cooldown.size>12000)cooldown.delete(cooldown.keys().next().value);
+   const active=new Set(Array.from(streak.values()).map(s=>s.event));
+   let changed=false;
+   for(const c of cfg.cases)if(c.status==='待复核'&&!active.has(c.id)&&c.run===runId){
+     c.status=uncertain.has(c.id)?'待核实':'已恢复';
+     cfg.audit.unshift({t:sampledAt,text:uncertain.has(c.id)?'采样证据不足':'触发条件不再成立',id:c.id});
+     changed=true;
+   }
+   const created=[];
+   for(const matched of hits.values()){
+     const {r,rule}=matched[0],values={};
+     for(const m of Object.keys(measures))if(Number.isFinite(r[m]))values[m]=+r[m].toFixed(3);
+     const evidence=matched.map(({rule,rec})=>({name:rule.name,all:rule.all,conds:rule.conds,index:rec.index,points:rec.points.slice(),duration:Math.round(stamp-rec.since)}));
+     const e={id:uid(),run:runId,t:sampledAt,pid:rule.who==='member'?null:r.pid,key:r.key,member:r.member,task:strip(rule.who==='member'?r.member:keyOf(r)),
+       title:[...new Set(matched.map(v=>v.rule.name))].join(' · ').slice(0,96),scope:rule.who,values,...evidence[0],extra:evidence.slice(1),
+       ai:matched.every(v=>v.rule.ai),status:'待复核'};
+     for(const {id,rec,rule} of matched){rec.event=e.id;rec.points=[];cooldown.set(id,stamp+rule.cool)}
+     if(created.length<50)created.push(e);
+   }
+   if(created.length){
+     cfg.cases.unshift(...created);
+     cfg.audit.unshift(...created.map(e=>({t:sampledAt,text:'触发 · '+e.title,id:e.id})));
+     const e=created[0],k=e.conds[e.index][0];
+     emit(created.length>1?hits.size+' 条资源异常':e.title,[e.task,e.member,units(k,e.values[k])].join(' · '),e);
+     const automatic=created.find(v=>v.ai);
+     if(llm.on&&llm.auto&&automatic&&!analysing)analyse(automatic).then(()=>{if(procPage==='cases')renderCases()}).catch(()=>feedback('AI 分析未完成，仍可人工复核','bad'));
+   }
+   if(changed||created.length)persist();
+ }
+ const runId=uid();
+ function timerOn(delay=cfg.interval*1000){
+   clearTimeout(sampleTimer);
+   if(live&&view==='process'&&(cfg.collect||cfg.rules.some(r=>r.enabled)||['jobs','people','cases'].includes(procPage)))
+     sampleTimer=setTimeout(()=>poll(false),delay);
+ }
+ async function poll(manual=true){
+   if(!live||inFlight)return;
+   if(!manual&&busy){timerOn(1700);return}
+   inFlight=true;
+   if(manual)feedback('正在采样…','busy');
+   try{
+     const f=await agent('survey',{items:jobs.filter(r=>r.token&&r.alive).map(r=>({...identity(r),mode:r.mode})),limit:1000,gpu:true,others:includeOthers});
+     if(!live)return;
+     acceptSurvey(f);
+     if(manual&&f.complete)feedback('已更新 · '+list.length+' 个进程','ok');
+     if(['jobs','people','cases','records'].includes(procPage)&&!modals.length)
+       positioned(()=>render(procPage));
+     const m=cfg.members.find(x=>Date.now()-(x.checked||0)>30*60000);
+     if(m&&live){
+       m.checked=Date.now();
+       try{const data=await agent('directory',{path:m.path,measure:true});if(m.path===data.path)m.size=data.size}
+       catch(_){m.size=null}
+       if(live&&procPage==='people'&&!modals.length){members=grouped(list,'member');positioned(renderPeople)}
+       persist();
+     }
+   }catch(e){
+     last=null;streak.clear();for(const c of cfg.cases)if(c.status==='待复核')c.status='待核实';persist();failure(e,'进程采样')
+   }finally{inFlight=false;timerOn()}
+ }
+ function register(){
+   const name=input('默认使用目录名'),path=input('例如 /data/team/lin');
+   const confirm=btn('核验并登记',async()=>{
+     if(!path.value.trim().startsWith('/'))throw new Error('请输入完整远程路径');
+     if(cfg.members.length>=24)throw new Error('最多登记 24 个目录');
+     const data=await agent('directory',{path:path.value.trim()});
+     const dir=data.path,person=name.value.trim()||dir.split('/').at(-1);
+     if(person.length>40||['未归属','待确认'].includes(person)||dir.length>500)throw new Error('请检查名称和目录长度');
+     if(cfg.members.some(m=>dir===m.path||dir.startsWith(m.path+'/')||m.path.startsWith(dir+'/')))throw new Error('目录与已有登记重叠');
+     cfg.members.push({path:dir,name:person,size:null});audit('登记目录 · '+person);
+     pop.close();renderPeople();await poll();
+   },'main');
+   const pop=modal('登记目录',[note('当前 SSH 账号可关联多个成员。目录归属用于资源统计。'),field('远程目录',path),field('使用者',name),confirm]);
+ }
+ function showPerson(p){
+   const dirs=cfg.members.filter(m=>m.name===p.member);
+   const list=stack(...dirs.map(m=>card(box('wrap',m.path),
+     spread(note((m.size==null?'暂不可读取':compact(m.size/2**30)+' GiB')+(m.checked?' · '+when(m.checked/1000):'')),
+       btn('移除',async()=>{
+         if(!await ask('移除目录登记？','仅移除归属记录，保留远程文件。','移除',true))return;
+         cfg.members=cfg.members.filter(x=>x!==m);audit('移除目录 · '+p.member);pop.close();await poll();
+       },'warn')))));
+   const pop=modal(p.member,[cols(stat('任务',new Set(p.children.map(r=>r.job)).size),stat('GPU',p.cards??'—'),stat('CPU %',compact(p.cpu))),
+     list,h('关联进程'),...p.children.slice(0,32).map(r=>btn(keyOf(r)+' · PID '+r.pid,()=>detail(procs.find(v=>v.pid===r.pid)||r),'on')),
+     btn('查看历史',()=>{filterName=p.member;pop.close();showProcess('records')},'flat')]);
+ }
+ function showTask(r){
+   const total=r.children;
+   const rows=total.slice(0,36).map(s=>{
+     const v=procs.find(x=>x.pid===s.pid&&x.start===s.start);
+     const b=btn('',()=>detail(v),'opsCard',!v);
+     b.append(spread(txt(s.name,'ink'),note('PID '+s.pid)),spread(note('GPU '+(s.cardIds?.join('/')||'—')),note(compact(s.rss)+' GiB RSS')));
+     return b;
+   });
+   modal(keyOf(r),[flow(badge(mode(r)),txt(r.member),note(r.user)),box('wrap',r.cwd),
+     cols(stat('GPU',r.cards??'—'),stat('显存 GiB',compact(r.vram)),stat('内存 GiB',compact(r.rss))),
+     r.tmux?note('tmux · '+r.tmux.session):null,
+     note('启动依据 · '+({pane:'tmux 窗格',record:'本次启动标记',ancestry:'父进程树',tty:'关联终端',marker:'启动标记',cgroup:'系统控制组'}[r.evidence]||'未识别')),
+     h('工作进程 · '+total.length),box('',rows)]);
+ }
+ function gauge(value,total,col){
+   const bar=box('opsGauge'),fill=node('i');fill.style.width=Math.min(100,100*value/Math.max(total,.001))+'%';fill.style.background=col;
+   if(value>0)bar.append(fill);return bar;
+ }
+ function resourceCard(r,i,person,peak){
+   const b=btn('',()=>person?showPerson(r):showTask(r),'opsCard');
+   b.append(spread(row(dot(colors[i%colors.length]),txt(person?r.member:keyOf(r),'ink clip')),badge(person?new Set(r.children.map(x=>x.job)).size+' 任务':mode(r))),
+     spread(note(person?'目录空间 '+units('disk',r.disk):r.member+' · PID '+r.pid),note('GPU '+(r.cardIds?.join('/')||'—'))),
+     gauge(r.rss,peak,colors[i%colors.length]),
+     spread(note('RSS '+units('rss',r.rss)),note('显存 '+units('vram',r.vram))));
+   return b;
+ }
+ function renderPeople(){
+   const people=members.slice().sort((a,b)=>b.rss-a.rss);
+   const available=cfg.members.filter(m=>m.size!=null);
+   const top=card(spread(h('用户管理'),btn('登记目录',register,'main')),note('按工作目录归属 · 仅使用当前 SSH 账号权限'),
+     cols(stat('已登记',new Set(cfg.members.map(x=>x.name)).size),stat('目录',cfg.members.length),stat('已测 GiB',available.length?compact(valueSum(available,'size')/2**30):'—')),
+     note('目录为磁盘占用，RSS 为运行内存。目录每 30 分钟单独统计。'));
+   const peak=Math.max(...people.map(r=>r.rss),1);
+   const detail=card(spread(h('成员资源'),ib('reload','刷新成员',()=>poll())),
+     people.length?box('',people.map((p,i)=>resourceCard(p,i,true,peak))):blank('登记目录后查看任务归属'));
+   content(procContent,box('opsWide',top,detail));
+ }
+ let jobFilter='',jobMode='';
+ function renderJobs(){
+   const cards=new Set(list.flatMap(x=>x.cardIds||[])),pending=cfg.cases.filter(e=>['待复核','待核实'].includes(e.status)).length;
+   const top=card(spread(h('任务概览'),ib('reload','刷新任务',()=>poll())),cols(stat('任务',tasks.length),stat('占用 GPU',list.some(x=>x.cards!=null)?cards.size:'—'),stat('待复核',pending)),
+      note((stamp?trendLabel(stamp)+' 更新  ·  ':'')+(cfg.collect?cfg.interval+' 秒采样':'仅查看实时数据')));
+   const find=input('搜索任务、PID 或成员',jobFilter);
+   const source=select([['','全部来源'],...[...new Set(tasks.map(r=>r.origin))].map(m=>[m,m==='unknown'?'未知':m])],jobMode,v=>{jobMode=v;renderJobs()},'启动方式');
+   source.style.maxWidth='40%';
+   const result=box('');
+   function fill(){
+     const active=tasks.filter(r=>(!jobMode||r.origin===jobMode)&&r.children.some(v=>[v.pid,v.cwd,v.script,v.name,v.member,v.user].join(' ').toLowerCase().includes(jobFilter.toLowerCase())));
+     const peak=Math.max(...active.map(r=>r.rss),1);
+     content(result,...active.slice(0,batchLimit).map((r,i)=>resourceCard(r,i,false,peak)));
+     if(!active.length)result.append(blank(inFlight&&!stamp?'正在采样…':'暂无匹配任务'));
+     if(batchLimit<active.length)result.append(btn('显示更多',()=>{batchLimit+=24;fill()},'flat'));
+   }
+   find.oninput=throttle(()=>{jobFilter=find.value;batchLimit=32;fill()},100);fill();
+   content(procContent,box('opsWide',stack(top,card(spread(h('管理'),btn('设置',settings,'flat')),
+     box('opsTools',...['people','records','cases','audit'].map((k,i)=>{
+       const b=btn('',()=>showProcess(k),'opsTab');b.append(node('b','',['用户管理','进程历史','异常复核','处置记录'][i]),note([cfg.members.length+' 个目录',cfg.collect?'采样中':'查看记录',pending+' 待复核',cfg.audit.length+' 条'][i]));return b;
+     })))),card(row(find,source),result)));
+ }
+ function renderRecords(){
+   const filter=input('名称、成员、PID 或启动方式',filterName),table=box('');
+   const format=t=>t?when(t):'待确认';
+   let filtered=[];
+   function fill(){
+     const q=filter.value.trim().toLowerCase();
+     const start=(stamp||Date.now()/1000)-days*86400;
+     filtered=cfg.records.filter(v=>v.t>=start&&[v.name,v.member,v.pid,v.method].join(' ').toLowerCase().includes(q));
+     content(table,spread(h('观测记录'),note(filtered.length+' 条')));
+     for(const v of filtered.slice(0,120)){
+       const b=btn('',()=>modal(v.name,[flow(badge(v.method),note(v.member),txt('PID '+v.pid)),note('启动时间'),txt(format(v.since)),note('首次发现 → 最后存活'),txt(format(v.first)+' → '+format(v.t)),
+         note('退出时间上界'),txt(format(v.gone)),cols(stat('RSS 峰值',compact(v.rss)),stat('显存峰值',compact(v.vram)),stat('CPU 均值',v.seconds?compact(v.work/v.seconds)+'%':'—')),
+         note(v.count+' 个样本 · 内存和显存单位均为 GiB')]),'opsCard');
+       b.append(spread(txt(v.name,'ink clip'),badge(v.method)),spread(note(v.member+' · PID '+v.pid),note(format(v.t))),note('内存峰值 '+units('rss',v.rss)+' · GPU '+(v.cards??'—')+' 张'));
+       table.append(b);
+     }
+     if(!filtered.length)table.append(blank('暂无历史。在管理设置开启采样后，此处会显示记录。'));
+   }
+   filter.oninput=()=>{filterName=filter.value;fill()};fill();
+   function exportRows(){
+     const text=JSON.stringify(filtered.map(({key,day,work,missing,...r})=>({...r,meanCpu:r.seconds?work/r.seconds:null})),null,2);
+     const output=input('JSON 报表',text,true);output.readOnly=true;output.rows=10;
+     modal('导出 JSON',[note('报表可能包含使用者与脚本名称，请妥善保管。'),output,btn('全选文本',()=>{output.focus();output.select()},'main')]);
+   }
+   content(procContent,card(spread(h('进程历史'),btn('导出 JSON',exportRows,'on')),
+     segment([[1,'近 24 小时'],[7,'近 7 天'],[30,'近 30 天']],days,d=>{days=d;renderRecords()}),
+     filter,note('按 UTC 日汇总，最多保存 340 条。仅统计可见期间采到的样本。')),card(table));
+ }
+ function renderCases(){
+   const entries=cfg.cases.slice().sort((a,b)=>Number(['待复核','待核实'].includes(b.status))-Number(['待复核','待核实'].includes(a.status))).filter(e=>scope==='all'||(scope==='open')===['待核实','待复核'].includes(e.status));
+   let chosen=entries.find(e=>e.id===selected)||entries[0];
+   const list=box('opsCards'),details=box('stack pin');
+   function paint(){
+     content(list,...entries.map(e=>{
+       const b=btn('',()=>{chosen=e;selected=e.id;selectedRule=0;paint();if(innerWidth<720)details.scrollIntoView({block:'start',behavior:'smooth'})},'opsCard'+(e===chosen?' active':''));
+       const k=e.conds[e.index||0][0];
+       b.append(spread(txt(e.title,'ink clip'),badge(e.status,e.status==='待复核'?'bad':e.status==='待核实'?'':'ok')),
+         spread(txt(e.task+' · '+e.member,'clip'),txt(units(k,e.values[k]),'opsMeasure')),
+         spread(note(when(e.t)),note(e.extra?.length?(e.extra.length+1)+' 条规则':measures[k][0])));
+       return b;
+     }));
+     if(chosen&&chosen.id!==selected){selectedRule=0;selected=chosen.id}
+     if(!chosen){
+       content(list,blank('暂无匹配的异常。'));
+       content(details,card(h('复核依据'),note('连续采样达到规则的持续时间后生成异常。中断或缺失会重新计时。'),btn('管理规则',settings,'on')));
+       return;
+     }
+     const e=chosen,evidence=[e,...(e.extra||[])];
+     const item=evidence[selectedRule]||e,[k,op,n]=item.conds[item.index||0],points=item.points.filter(v=>Number.isFinite(v[1]));
+     const back=btn('返回列表',()=>list.closest('.card').scrollIntoView({block:'start'}),'flat opsBack');
+     const trigger=card(spread(h(e.task),row(badge(e.status,e.status==='待复核'?'bad':''),back)),note(e.member+' · '+when(e.t)+(e.pid?' · PID '+e.pid:'')),
+       evidence.length>1?field('触发规则',select(evidence.map((v,i)=>[i,v.name]),selectedRule,index=>{selectedRule=+index;paint()},'触发规则')):null,
+       cols(stat(measures[k][0],units(k,e.values[k])),stat('阈值',op+' '+units(k,n)),stat('已持续',item.duration+' s')),
+       points.length>1?box('opsProof',
+         spread(note('持续时间（秒）'),box('opsKey',row(dot(color('brand')),txt('观测值')),row(dot(colors[3]),txt('阈值')))),
+         seriesPlot([{col:color('brand'),values:points,fill:true},{col:colors[3],values:[[points[0][0],n],[points.at(-1)[0],n]],threshold:true}],points.at(-1)[0],null,measures[k][0]+'与阈值对比，横轴为秒')):note('仅有触发快照'),
+       box('opsSignal stack',spread(txt(item.name||e.title,'ink'),note(item.all===false?'任一满足':'全部满足')),
+         ...item.conds.map(([metric,s,v])=>spread(note(measures[metric][0]+' '+s+' '+units(metric,v)),txt(units(metric,e.values[metric]))))));
+     const action=btn('分析事件',async()=>{
+       feedback('正在检查并分析…','busy');
+       await analyse(e);paint();feedback('分析完成','ok');
+     },'on',!llm.on||!e.ai||analysing);
+     const ai=card(spread(h('AI 分析'),action),e.analysis?box('opsInsight',...e.analysis.flatMap((line,i)=>[note(['现象','依据','不确定项','下一步'][i]),txt(line)])):note(!e.ai?'该规则未开启 AI 分析':llm.on?'仅使用触发时的数值证据。':'在管理设置中启用 AI。'));
+     const foot=card(h('处置进度'),...cfg.audit.filter(a=>a.id===e.id).slice(0,8).map(a=>box('opsTrail',txt(a.text),note(when(a.t)))));
+     if(['待核实','待复核'].includes(e.status)){
+       const target=listFor(e);
+       foot.append(flow(btn('继续观察',()=>{e.status='观察中';audit('人工复核 · 继续观察',e.id);renderCases()},'on'),
+         btn('检查进程',()=>detail(target),'',!target)));
+     }
+     content(details,trigger,ai,foot);
+   }
+   paint();
+   const opened=cfg.cases.filter(e=>['待复核','待核实'].includes(e.status)).length;
+   const boxList=card(spread(h('异常事件'),note('共 '+cfg.cases.length+' 条')),segment([['all','全部'],['open','待复核 '+opened],['closed','已处理']],scope,v=>{scope=v;renderCases()}),list);
+   if(chosen)requestAnimationFrame(()=>{const b=list.querySelector('.active');if(b&&!list.scrollTop)list.scrollTop=b.offsetTop-list.firstChild.offsetTop});
+   details.style.scrollMarginTop=boxList.style.scrollMarginTop='58px';
+   content(procContent,box('opsWide',boxList,details));
+ }
+ function listFor(e){
+   if(!last||!e.pid)return;
+   const ref=list.find(r=>r.pid===e.pid&&(r.job===e.key||r.key===e.key));
+   return ref?procs.find(p=>p.pid===ref.pid&&p.start===ref.start):null;
+ }
+ function ruleEditor(rule,index){
+   const d=JSON.parse(JSON.stringify(rule)),name=input('规则名称',d.name),
+     hold=input('持续秒数',d.hold),cool=input('冷却秒数',d.cool),conditionBox=stack(),
+     only=input('成员、路径或脚本',d.only),except=input('排除关键词',d.exclude);
+   name.maxLength=50;hold.type=cool.type='number';only.maxLength=except.maxLength=72;
+   function paint(){
+     content(conditionBox,...d.conds.map((condition,i)=>{
+       const limit=input('数值',condition[2]);limit.type='number';limit.inputMode='decimal';
+       limit.oninput=()=>condition[2]=limit.value===''?null:Number(limit.value);
+       const unit=note(measures[condition[0]][1]);
+       return box('opsStatus stack',select(choices(measures),condition[0],v=>{condition[0]=v;unit.textContent=measures[v][1]},'指标'),
+         row(select(Object.keys(signs).map(v=>[v,v]),condition[1],v=>condition[1]=v,'比较符'),limit,unit,
+           btn('删',()=>{d.conds.splice(i,1);paint()},'flat',d.conds.length===1)));
+     }));
+   }
+   paint();
+   const pop=modal('规则详情',[field('规则名称',name),
+     row(select(choices(scopes),d.who,v=>d.who=v,'规则范围'),select([['and','全部满足'],['or','任一满足']],d.all?'and':'or',v=>d.all=v==='and','条件组合')),
+     conditionBox,btn('添加条件',()=>{if(d.conds.length<4){d.conds.push(['rss','>',16]);paint()}},'on'),
+     row(field('持续（秒）',hold),field('冷却（秒）',cool)),field('仅匹配（可选）',only),field('排除（可选）',except),
+     check('启用此规则',d.enabled,v=>d.enabled=v),check('允许 AI 复核数值',d.ai,v=>d.ai=v),
+     note('移动端只提醒和复核。停止操作始终由人确认。'),
+     row(index>=0?btn('删除',async()=>{if(await ask('删除这条规则？','已记录的异常会保留。','删除',true)){cfg.rules.splice(index,1);resetRules();pop.close();settings()}},'warn'):null,
+       btn('保存规则',()=>{
+         d.name=name.value.trim();d.hold=Number(hold.value);d.cool=Number(cool.value);
+         d.only=only.value.trim();d.exclude=except.value.trim();
+         if(!d.name||![d.cool,d.hold].every(n=>Number.isInteger(n)&&n>=1&&n<=86400)||d.conds.some(([m,s,n])=>!Number.isFinite(n)||n<0||n>1e9||(m==='disk'&&d.who!=='member')))throw new Error('检查阈值和持续时间。目录空间仅用于成员汇总。');
+         if(index>=0&&JSON.stringify(d)===JSON.stringify(cfg.rules[index])){pop.close();settings();return}
+         if(index<0)cfg.rules.push(d);else cfg.rules[index]=d;
+         resetRules();pop.close();settings();
+       },'main stretch'))
+   ]);
+ }
+ function resetRules(){for(const c of cfg.cases)if(c.status==='待复核')c.status='待核实';streak.clear();cooldown.clear();audit('管理规则已更新');timerOn(300)}
+ function settings(){
+   const go=fn=>()=>{pop.close();fn()};
+   const rules=stack(...cfg.rules.map((r,i)=>{
+     const b=btn('',go(()=>ruleEditor(r,i)),'opsCard');
+     b.append(spread(txt(r.name,'ink'),badge(r.enabled?'启用':'暂停',r.enabled?'ok':'')),
+       note([scopes[r.who],r.conds.map(([k,s,v])=>measures[k][0]+s+units(k,v)).join(r.all?' 且 ':' 或 '),r.hold+' 秒'].join(' · ')));return b;
+   }));
+   const pop=modal('管理设置',[box('opsSetting',h('采样与存储'),
+     check('在本机保留采样摘要',cfg.collect,v=>{cfg.collect=v;persist();timerOn(300)}),
+     field('采样间隔',select([5,10,15,30,60].map(x=>[x,x+' 秒']),cfg.interval,v=>{cfg.interval=Number(v);persist();timerOn()})),
+     check('弹出资源异常提醒',cfg.popup,v=>{cfg.popup=v;persist()}),
+     note('当前进程工作区可见时采样。切到后台会暂停，恢复后重新计时。')),
+     btn('AI 管理 · '+(llm.on?'已启用':'已关闭'),go(aiSheet),'on'),
+     spread(h('管理规则'),btn('新建规则',go(()=>ruleEditor(seed('新规则','rss',32,120),-1)),'flat',cfg.rules.length>=12)),rules,
+     btn('清除本机管理数据',async()=>{
+       if(await ask('确认清除？','这会移除此连接的目录登记、管理规则、采样摘要和异常记录，无法恢复。不会修改远程文件。','清除',true)){
+         cfg=fresh();llm.on=false;llm.key='';apiGeneration++;last=null;streak.clear();cooldown.clear();
+         post({id:0,kind:'control',action:'save',payload:'{"version":1}',label:'',elevate:false});
+         pop.close();showProcess('jobs');feedback('已清除','ok');
+       }
+     },'warn')
+   ]);
+ }
+ function render(page){
+   if(procContent.contains(document.activeElement)&&document.activeElement.matches('input,textarea,select'))return;
+   if(page==='jobs')renderJobs();
+   if(page==='people')renderPeople();
+   if(page==='records')renderRecords();
+   if(page==='cases')renderCases();
+   if(page==='audit')content(procContent,card(h('处置记录'),cfg.audit.length?stack(...cfg.audit.map(a=>spread(txt(a.text),note(when(a.t))))):blank('暂无处置记录')));
+ }
+ function nav(page){
+   const states=[['jobs','概览'],['list','进程'],['watch','监视'],['launch','启动'],['ports','端口'],['people','成员'],['records','历史'],['cases','复核'],['audit','记录']];
+   const rail=box('rail opsBar',...states.map(([k,t])=>btn(t,()=>showProcess(k),k===page?'on':'')));
+   requestAnimationFrame(()=>{
+     const b=rail.querySelector('.on');
+     if(!b||!b.isConnected)return;
+     b.setAttribute('aria-current','page');
+     const first=Array.from(rail.children).find(x=>b.offsetLeft+b.offsetWidth-x.offsetLeft<=rail.clientWidth-8);
+     rail.scrollLeft=first?Math.max(0,first.offsetLeft-rail.firstElementChild.offsetLeft):0;
+   });
+   return box('opsNav',rail,settingsButton());
+ }
+ function pause(){last=null;streak.clear();clearTimeout(sampleTimer);clearTimeout(hintTimer);document.querySelector('.opsHint')?.remove();apiGeneration++}
+ return {nav,open,render,timerOn,poll,settings,audit,pause,entered(page){
+   render(page);
+   if(['jobs','people','cases'].includes(page)&&(!last||Date.now()/1000-sampledAt>cfg.interval))poll(false);
+   else timerOn()
+ }};
+})();
+
 // Process console. Bind a watch to the start tick as well as its PID.
 let procPage='list',procs=[],jobs=[],includeOthers=false,processSearch='',ports='',batchLimit=32,loadedProcs=false;
 const procContent=box('stack');
@@ -827,11 +1446,12 @@ async function stopProc(r,force=false,port=0,admin=false){
     saveJobs();loadedProcs=false;
     if(procPage==='ports')await inspectPort(false);
     else if(procPage==='list')await loadProcesses(false);
-    else renderWatches();
+    else if(procPage==='watch')renderWatches();else await control.poll();
+    control.audit(action+' · PID '+r.pid);
   });
 }
 function detail(r){
-  const who=stack(row(badge('PID '+r.pid),txt(r.user)),note('工作目录'),box('wrap',r.cwd),note('启动时间'),txt(when(r.since)),
+  const who=stack(row(badge('PID '+r.pid),txt(r.user),badge(r.origin&&r.origin!=='unknown'?r.origin:r.mode||'未知')),r.tmux?note('tmux · '+r.tmux.session):null,note('工作目录'),box('wrap',r.cwd),note('启动时间'),txt(when(r.since)),
     box('grid stats',stat('平均 CPU',r.cpu+'%'),stat('RSS · MiB',val(r.rss)),stat('进程组',r.pgid)));
   const pop=modal(r.name,[who,flow(
     btn('监视',()=>{pop.close();addWatch(r);showProcess('watch');feedback('已加入监视','ok')},'main',r.foreign),
@@ -848,16 +1468,16 @@ async function loadProcesses(manual=true){
   }catch(e){failure(e,'读取进程')}
 }
 function renderProcesses(){
-  const search=input('名称、PID 或远程目录',processSearch),list=box('');
+  const search=input('名称、PID、目录或启动方式',processSearch),list=box('');
   function fill(){
     const q=processSearch.trim().toLocaleLowerCase();
-    const rows=procs.filter(r=>[r.name,r.pid,r.cwd,r.user].join(' ').toLocaleLowerCase().includes(q));
+    const rows=procs.filter(r=>[r.name,r.pid,r.cwd,r.user,r.origin,r.script].join(' ').toLocaleLowerCase().includes(q));
     content(list,spread(h('进程列表'),note(rows.length+' 条 · 按 RSS 排序')));
     if(!rows.length)list.append(blank('暂无匹配的进程'));
     for(const r of rows.slice(0,batchLimit)){
       const b=btn('',()=>detail(r),'commit');
       b.append(row(txt(r.name,'ink grow clip'),note('PID '+r.pid)),
-        spread(note(r.user),txt(r.cpu+'% CPU · '+val(r.rss)+' MiB','note')));
+        spread(note(r.user+' · '+(r.origin&&r.origin!=='unknown'?r.origin:'未知')),txt(r.cpu+'% CPU · '+val(r.rss)+' MiB','note')));
       b.style.width='100%';list.append(box('item',b));
     }
     if(rows.length>batchLimit)list.append(btn('显示更多',()=>{batchLimit+=32;fill()},'flat'));
@@ -936,7 +1556,7 @@ function launcher(){
     if(!await ask('确认启动',desc,'启动'))return;
     await perform('启动脚本',async()=>{
       const r=await agent('launch',body,'在当前账户启动\n'+desc);
-      addWatch(r,watch&&r.running);loadedProcs=false;
+      addWatch(r,watch&&r.running);control.audit('启动脚本 · PID '+r.pid+' · '+mode);loadedProcs=false;
       if(!r.running&&r.code!==0)throw new Error('脚本提前退出，请检查参数和运行环境');
       showProcess('watch');return r.running?'PID '+r.pid:'已完成';
     });
@@ -958,7 +1578,8 @@ async function inspectPort(authorize=false){
 }
 function showProcess(tab){
   clearTimeout(timer);procPage=tab;
-  content(panel,segment([['list','进程'],['watch','监督'],['launch','启动'],['ports','端口']],tab,showProcess),procContent);
+  content(panel,control.nav(tab),procContent);
+  control.entered(tab);
   if(tab==='list'){if(loadedProcs)renderProcesses();else{content(procContent,card(note('正在读取远程进程…')));loadProcesses()}}
   if(tab==='watch'){renderWatches();watchTick()}
   else if(jobs.some(j=>j.alive&&j.watched))schedule(watchTick,5000);
@@ -1144,6 +1765,7 @@ function openGit(){
 function active(flag){
   live=flag;clearTimeout(timer);
   if(!live){
+    control.pause();
     ++generation;
     while(modals.length)modals.at(-1)();
     clearMedia();for(const c of charts.keys())c.width=c.height=1;
@@ -1151,21 +1773,21 @@ function active(flag){
   }
   visible.forEach(paint);
   if(view==='training'&&logPath){renderTraining();schedule(()=>sync(),1000)}
-  if(view==='process'&&jobs.length)watchTick();
+  if(view==='process'){control.timerOn(500);if(jobs.length)watchTick()}
 }
-function start(type,host,path,saved='[]'){
+function start(type,host,path,saved='[]',state='{}'){
   if(view)return;
   view=type;server=host;initialPath=path||'';
   if(view==='training')openTraining();
   if(view==='process'){
     try{jobs=JSON.parse(saved||'[]').slice(0,32).map(x=>({...x,points:[],misses:0}))}catch(_){jobs=[]}
-    showProcess('list');
+    control.open(state);showProcess('jobs');
   }
   if(view==='git')openGit();
 }
-const layoutKey=()=>[innerWidth>=900,innerHeight<=430||innerWidth<310].join('|');
+const layoutKey=()=>[innerWidth>=900,innerWidth>=720,innerHeight<=430||innerWidth<310].join('|');
 let wide=layoutKey();
-addEventListener('resize',throttle(()=>{if(wide!==layoutKey()){wide=layoutKey();if(view==='training')renderTraining()}},120));
+addEventListener('resize',throttle(()=>{if(wide!==layoutKey()){wide=layoutKey();if(view==='training')renderTraining();if(view==='process')control.render(procPage)}},120));
 addEventListener('pagehide',()=>active(false));
 addEventListener('keydown',e=>{if(e.key==='Escape'&&modals.length){e.preventDefault();modals.at(-1)()}});
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change',()=>visible.forEach(paint));

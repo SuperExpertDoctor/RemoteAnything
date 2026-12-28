@@ -1,31 +1,32 @@
 """On-demand job tools. Results are consumed on the GUI thread only."""
 
-from i18n import tr
-
 import os
 import queue
 import time
+
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QIntValidator, QColor
+from PySide6.QtGui import QColor, QIntValidator
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QApplication,
+    QCheckBox,
     QDialog,
     QFrame,
     QHeaderView,
     QLabel,
     QLineEdit,
     QSizePolicy,
-    QCheckBox,
     QTreeWidget,
     QTreeWidgetItem,
-    QAbstractItemView,
 )
-from adaptive import details, authorize
-from session import background
 from shiboken6 import isValid
+
+from adaptive import authorize, details
+from i18n import tr
 from notifications import operation_failed
-from tasks.operations import local_info, remote, release_local
-from visual import BLUE, INK, GRAY, TEAL, RED, button, layout, label, frame, tone
+from session import background
+from tasks.operations import local_info, release_local, remote
+from visual import BLUE, GRAY, INK, RED, TEAL, button, frame, label, layout, tone
 
 
 class RequestPanel(QFrame):
@@ -191,6 +192,92 @@ class Ports(RequestPanel):
             button(row, tr("应用端口"), lambda: self.use(False))
         button(row, tr("开始检测"), self.check, "primary", "refresh")
 
+    def recent(self, box):
+        head = frame(box)
+        label(head, tr("最近检测"), 15, INK, 650)
+        label(head, tr("本次连接 · 双击重新检测"), 12, GRAY, stretch=1)
+        self.clear_recent = button(head, tr("清空"), self.forget, "link", "trash")
+        self.records = tree(
+            box, [tr("时间"), tr("远端"), tr("远端进程"), tr("本地"), tr("本地进程")], 2
+        )
+        self.records.setColumnWidth(0, 100)
+        self.records.setColumnWidth(1, 90)
+        self.records.setColumnWidth(3, 90)
+        self.records.setColumnWidth(4, 174)
+        self.records.setMinimumHeight(118)
+        box.setStretch(box.indexOf(self.records), 1)
+        self.records.itemDoubleClicked.connect(self.repeat)
+        self.no_records = label(
+            box, tr("检测后，这里会保留最近 12 组端口结果。"), 13, GRAY, wrap=True
+        )
+        self.no_records.setAlignment(Qt.AlignCenter)
+        self.suggest_ports = frame(box)
+        self.redraw()
+
+    def repeat(self, item, *_):
+        if self.timer.isActive():
+            return
+        self.recheck(item.data(0, Qt.UserRole))
+
+    def recheck(self, ports):
+        for (_, edit, _), port in zip(self.rows, ports):
+            edit.setText(port)
+        self.check()
+
+    def forget(self):
+        self.n.recent_ports = []
+        self.redraw()
+
+    def redraw(self):
+        from visual import clear
+
+        clear(self.suggest_ports)
+        self.records.clear()
+        items = getattr(self.n, "recent_ports", [])
+        self.clear_recent.setVisible(bool(items))
+        self.records.setVisible(bool(items))
+        self.no_records.setVisible(not items)
+        for stamp, ports, names in items:
+            row = QTreeWidgetItem(
+                self.records,
+                [stamp, ports[0] or "—", names[0], ports[1] or "—", names[1]],
+            )
+            row.setData(0, Qt.UserRole, ports)
+            for i in (1, 3):
+                row.setForeground(i, QColor(tone(BLUE)))
+        choices = []
+        for job in self.n.jobs:
+            b = job.board
+            ports = (
+                str(b.remote or getattr(b, "last_remote", 0) or ""),
+                str(b.local or getattr(b, "last_local", 0) or ""),
+            )
+            if any(ports) and ports not in choices:
+                choices.append(ports)
+        if choices:
+            label(self.suggest_ports, tr("实验端口"), 12, GRAY, 550)
+            for ports in choices[:3]:
+                button(
+                    self.suggest_ports,
+                    (ports[0] or "—") + " → " + (ports[1] or "—"),
+                    lambda p=ports: self.recheck(p),
+                    "link",
+                )
+            self.suggest_ports.addStretch()
+        self.suggest_ports.parentWidget().setVisible(bool(choices))
+
+    def remember(self):
+        if not hasattr(self, "records"):
+            return
+        ports = [edit.text() for _, edit, _ in self.rows]
+        names = [
+            item.text(3) + ("  ·  " + item.text(2) if item.text(2) != "—" else "")
+            for item, _, _ in self.rows
+        ]
+        entries = [e for e in getattr(self.n, "recent_ports", []) if ports != e[1]]
+        self.n.recent_ports = [(time.strftime("%H:%M:%S"), ports, names), *entries[:11]]
+        self.redraw()
+
     def copy_path(self, pos):
         item = self.grid.itemAt(pos)
         if item and item.text(4) != "—":
@@ -351,6 +438,7 @@ class Ports(RequestPanel):
                 )
                 self.message.setText(tr("日志目录  ") + data.get("logdir", tr("未知")))
         self.suggestions.addStretch()
+        self.remember()
 
     def release(self, i):
         data = self.info.get(i)
@@ -481,10 +569,12 @@ class Processes(RequestPanel):
                 "RSS MiB",
                 tr("启动时间"),
                 tr("工作目录"),
+                tr("启动方式"),
             ],
             6,
         )
         self.grid.setMinimumHeight(220)
+        self.grid.setColumnWidth(7, 116)
         self.grid.setUniformRowHeights(True)
         self.chunk = QTimer(self)
         self.chunk.timeout.connect(self.fill_page)
@@ -519,7 +609,9 @@ class Processes(RequestPanel):
             transport = self.n.conn.transport
             others = self.others.isChecked()
             self.run(
-                lambda: remote(transport, "list", others=others),
+                lambda: remote(
+                    transport, "list", others=others, items=list(self.n.launches)
+                ),
                 self.fill,
                 operation=tr("进程列表"),
             )
@@ -536,6 +628,8 @@ class Processes(RequestPanel):
         rows = self.pending
         self.grid.setUpdatesEnabled(False)
         for row in rows[self.next : self.next + 128]:
+            from ops.views import origin
+
             item = ProcessItem(
                 self.grid,
                 [
@@ -546,12 +640,16 @@ class Processes(RequestPanel):
                     str(row["rss"]),
                     time.strftime("%m-%d %H:%M:%S", time.localtime(row["since"])),
                     row["cwd"],
+                    origin(row),
                 ],
             )
             item.setData(0, Qt.UserRole, row)
             for col, k in [(0, "pid"), (3, "cpu"), (4, "rss"), (5, "since")]:
                 item.setData(col, Qt.UserRole + 1, row[k])
             item.setData(6, Qt.AccessibleDescriptionRole, row["cwd"])
+            item.setForeground(
+                7, QColor(tone(TEAL if row.get("origin") == "tmux" else BLUE))
+            )
         self.grid.setUpdatesEnabled(True)
         self.next += 128
         if self.next < len(rows):
@@ -569,11 +667,9 @@ class Processes(RequestPanel):
             self.message.setText(tr("仅列出前 4096 个进程"))
 
     def detail(self, item, col):
-        details(
-            self,
-            tr("进程详情"),
-            fields=[(self.grid.headerItem().text(c), item.text(c)) for c in range(7)],
-        )
+        from ops.views import live_detail
+
+        live_detail(self.w, self.n, item.data(0, Qt.UserRole))
 
     def selected(self):
         return [
@@ -597,7 +693,9 @@ class Processes(RequestPanel):
         query = self.find.text().strip().casefold()
         for i in range(self.grid.topLevelItemCount()):
             item = self.grid.topLevelItem(i)
-            item.setHidden(not any(query in item.text(k).casefold() for k in (0, 1, 6)))
+            item.setHidden(
+                not any(query in item.text(k).casefold() for k in (0, 1, 2, 6, 7))
+            )
         self.stats()
 
     def watch(self):
@@ -662,9 +760,10 @@ def task_panel(w, n, card):
         w.render()
 
     for i, text in [
+        *(([(4, tr("任务概览"))]) if w.filter else []),
         (2, tr("监视")),
         (1, tr("进程列表")),
-        (3, tr("启动记录")),
+        (3, tr("后台任务")),
         (0, tr("端口管理")),
     ]:
         button(
@@ -675,7 +774,11 @@ def task_panel(w, n, card):
         from tasks.launch import start_dialog
 
         button(row, tr("启动脚本"), lambda: start_dialog(w, n), "link", "play")
-    if n.task_page == 2:
+    if n.task_page == 4 and w.filter:
+        from ops.views import View
+
+        card.addWidget(View(w, n, 2, header=row), 1)
+    elif n.task_page == 2 or n.task_page == 4:
         from dashboard import monitoring
 
         monitoring(w, n, card)
@@ -691,7 +794,9 @@ def task_panel(w, n, card):
             )
         panel.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
         card.addWidget(panel)
-        card.addStretch()
+        panel.recent(card)
+        panel.no_records.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Expanding)
+        card.setStretch(card.indexOf(panel.no_records), 1)
     elif n.active:
         card.addWidget(Processes(w, n))
     else:
