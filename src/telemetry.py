@@ -17,33 +17,7 @@ try:
     counters=[ln.rsplit(':',1)[1].split() for ln in Path('/proc/net/dev').read_text().splitlines()[2:] if ':' in ln and ln.split(':')[0].strip()!='lo']
     net=[time.monotonic(),sum(int(c[0]) for c in counters),sum(int(c[8]) for c in counters)]
 except (OSError,IndexError,ValueError):pass
-disks=[]
-seen=set()
-paths=[('/','/'),('~',os.path.expanduser('~'))]
-try:
-    with open('/proc/self/mountinfo',errors='replace') as mounts:
-        for row in mounts:
-            fields,sep,info=row.partition(' - ')
-            if not sep or len(fields.split())<5 or len(info.split())<2:continue
-            fs,source=info.split()[:2]
-            if fs in ('squashfs','iso9660','tmpfs','devtmpfs','proc','sysfs','ramfs','autofs'):continue
-            target=re.sub(r'\\([0-7]{3})',lambda m:chr(int(m.group(1),8)),fields.split()[4])
-            if (source.startswith('/dev/') or fs=='zfs' or
-                (fs in ('9p','drvfs') and re.fullmatch(r'/mnt/[a-zA-Z]',target))):
-                if not target.startswith(('/proc/','/sys/','/dev/','/run/','/var/lib/docker/')):
-                    paths.append((target,target))
-            if len(paths)>=1024:break
-except OSError:pass
-for mount,path in paths:
-    try:
-        dev=os.stat(path).st_dev
-        if dev in seen or not os.path.isdir(path):continue
-        size=shutil.disk_usage(path)
-        if size.total<=0:continue
-        disks.append([mount[:512],size.free,size.total,size.used])
-        seen.add(dev)
-        if len(disks)>=128:break
-    except OSError:pass
+disks,disk_complete=writable_disks()
 matches=[]
 alive=[]
 complete=True
@@ -92,7 +66,7 @@ if rules:
                 except (FileNotFoundError,ProcessLookupError):continue
                 except (OSError,ValueError,IndexError):complete=False
     except OSError: complete=False
-print('RA_RESULT '+json.dumps([cpu,result[:1024],issue,[net,disks,rules,alive,matches,complete]]))
+print('RA_RESULT '+json.dumps([cpu,result[:1024],issue,[net,disks,rules,alive,matches,complete,disk_complete]]))
 """
 
 
@@ -100,9 +74,18 @@ def sample_code(base):
     # One Python process per SSH transport, reading a JSON request for each sample.
     # Use a function so request-local process lists are released after each pass.
     from textwrap import indent
+    from tasks.operations import PROGRAM
+
+    storage = PROGRAM[
+        PROGRAM.index("def writable_disks()") : PROGRAM.index(
+            "# End shared disk sampler."
+        )
+    ]
 
     return (
-        "import sys,json\ndef sample(rules):\n"
+        "import sys,json\n"
+        + storage
+        + "\ndef sample(rules):\n"
         + indent(base + EXTRA, "    ")
         + "\nfor request in sys.stdin:\n    sample(json.loads(request))\n"
     )
@@ -130,6 +113,7 @@ class Host:
         self.network = deque(maxlen=3900)
         self.speed = (None, None)
         self.disks = []
+        self.disk_complete = False
         self.latency = None
         self.probe_missed = False
         self.tracked = {}
@@ -137,7 +121,8 @@ class Host:
         self.updated = None
 
     def update(self, payload, rules, now):
-        net, self.disks, sent, alive, matches, complete = payload
+        net, self.disks, sent, alive, matches, complete, *coverage = payload
+        self.disk_complete = bool(coverage[0]) if coverage else bool(self.disks)
         self.updated = time.monotonic()
         self.speed = (None, None)
         if net and self.net and net[0] > self.net[0]:
@@ -218,9 +203,8 @@ class Host:
         """SSH liveness and readable interface counters are independent."""
         if failed:
             return NetworkStatus(tr("SSH 连接异常"), "offline")
-        stale = (
-            self.updated is not None
-            and time.monotonic() - self.updated > max(15, interval * 3)
+        stale = self.updated is not None and time.monotonic() - self.updated > max(
+            15, interval * 3
         )
         has_rate = bool(self.network) and any(
             value is not None for value in self.network[-1][1:]
@@ -347,3 +331,24 @@ class Radar:
             elif self.streak.get(key) == 1:
                 self.streak.pop(key, None)
         return ready
+
+
+def disk_condition(disks, complete, limit, minimum):
+    """None means unknown. Never count an empty or partial set as all disks."""
+    valid = [
+        d
+        for d in disks
+        if isinstance(d, (list, tuple))
+        and len(d) >= 3
+        and isinstance(d[1], (float, int))
+        and isinstance(d[2], (float, int))
+        and 0 <= d[1] <= d[2]
+        and d[2] > 0
+    ]
+    low = [d for d in valid if (d[1] < limit * 2**30 if limit else d[1] == 0)]
+    full = bool(valid) and complete and len(valid) == len(disks)
+    if minimum:
+        hit = True if len(low) >= minimum else False if full else None
+    else:
+        hit = False if len(low) < len(valid) else True if full else None
+    return hit, low

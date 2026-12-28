@@ -181,9 +181,7 @@ class Source:
                 result.extra, result.tail_state = self.tail(
                     transport, result.output, self.tail_state
                 )
-        except (
-            Exception
-        ) as exc:  # noqa: BLE001 - propagate worker failures through the GUI queue
+        except Exception as exc:  # noqa: BLE001 - propagate worker failures through the GUI queue
             err = str(exc)[:240] or type(exc).__name__
             blocked = isinstance(exc, RemoteUnavailable)
         finally:
@@ -557,6 +555,32 @@ class Service:
             src.busy = True
             in_flight += 1
             background(src.poll, transport, n.generation, self.results)
+
+    def check_storage(self, node):
+        from telemetry import disk_condition
+
+        limit = max(0, self.prefs.value("alerts/free", 5, type=int))
+        minimum = max(0, self.prefs.value("alerts/diskCount", 0, type=int))
+        disks = node.host.disks
+        hit, low = disk_condition(disks, node.host.disk_complete, limit, minimum)
+        key = (node, Event.DISK)
+        if hit is None:
+            # An incomplete snapshot breaks a streak, but cannot clear an active alarm.
+            if self.resource.get(key, 0) < self.prefs.value(
+                "alerts/samples", 3, type=int
+            ):
+                self.resource.pop(key, None)
+            return
+        self.limits(
+            node,
+            Event.DISK,
+            [
+                tr("{0} / {1} 块磁盘空间不足").format(len(low), len(disks)),
+                *(f"{mount}  {free / 2**30:.2f} GiB" for mount, free, *_ in low),
+            ]
+            if hit
+            else [],
+        )
 
     def limits(self, node, kind, values):
         key = node, kind

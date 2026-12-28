@@ -93,6 +93,7 @@ def watch_update(data):
             )
             live = (
                 owner == os.geteuid()
+                and (not row.get("boot") or row["boot"] == Path("/proc/sys/kernel/random/boot_id").read_text().strip())
                 and fields[0] not in ("Z", "X", "x")
                 and int(fields[19]) == int(row["start"])
             )

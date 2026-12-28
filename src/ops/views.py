@@ -7,7 +7,7 @@ import uuid
 from pathlib import Path
 from typing import ClassVar
 
-from PySide6.QtCore import QDateTime, QRectF, Qt, QTimer
+from PySide6.QtCore import QEvent, QDateTime, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QHeaderView,
     QLineEdit,
+    QProgressBar,
     QScrollArea,
     QSizePolicy,
     QStyledItemDelegate,
@@ -63,8 +64,8 @@ ORIGINS = [
 CONFIRM = {
     "record": "本工具的启动记录",
     "pane": "已核验 tmux 窗格",
-    "ancestry": "进程树推测",
-    "tty": "关联终端推测",
+    "ancestry": "父进程链",
+    "tty": "-",
     "marker": "进程启动标记",
     "cgroup": "系统控制组",
     "": "无可靠证据",
@@ -79,17 +80,8 @@ STATES = {
 
 
 def origin(r):
-    value = r.get("origin", "unknown")
-    return (
-        tr("未知")
-        if value == "unknown"
-        else value
-        + (
-            " · " + tr("推测")
-            if r.get("evidence") in ("ancestry", "tty", "marker")
-            else ""
-        )
-    )
+    value = r.get("origin")
+    return value if value and value != "unknown" and r.get("evidence") != "tty" else "-"
 
 
 def ts(t, full=False):
@@ -120,7 +112,7 @@ class AdaptiveGrid(QTreeWidget):
     """Collapse secondary columns first. Every field stays available in details."""
 
     priorities: ClassVar = {
-        2: (6, 3, 1, 5),
+        2: (6, 1, 7, 3, 8, 5, 4),
         11: (1, 6, 2, 7),
         12: (4, 1, 7, 6, 2),
         14: (3, 1),
@@ -170,7 +162,7 @@ class Snapshot(QFrame):
         self.values = []
         bar = layout(self, False, (15, 10, 15, 10), 12)
         labels = {
-            2: ("训练任务", "进程", "占用 GPU", "显存 GiB"),
+            2: ("任务", "进程", "占用 GPU", "显存 GiB"),
             11: ("已登记成员", "活动任务", "占用 GPU", "目录空间 GiB"),
         }
         for key, color in zip(labels[page], (INK, BLUE, TEAL, VIOLET)):
@@ -316,6 +308,8 @@ def live_detail(w, n, r):
         + "   /   "
         + tr(r.get("member", domain.member(r.get("cwd"), w.ops.members(n)))),
     )
+    if r.get("ppid") is not None:
+        pair(b, "PPID", str(r["ppid"]))
     pair(b, "工作目录", r.get("cwd"))
     pair(b, "识别依据", tr(CONFIRM.get(r.get("evidence", ""), "无可靠证据")), TEAL)
     if r.get("launcher"):
@@ -399,6 +393,9 @@ HEADS = {
         ("显存 GiB", 90),
         ("RSS GiB", 86),
         ("CPU %", 82),
+        ("来源", 105),
+        ("运行时长", 95),
+        ("状态", 73),
     ],
     11: [
         ("使用者", 156),
@@ -569,12 +566,21 @@ class View(QFrame):
             self.mode = combo(
                 row,
                 [("", "全部方式")]
-                + [(x, "未知" if x == "unknown" else x) for x in ORIGINS],
+                + [(x, "-" if x == "unknown" else x) for x in ORIGINS],
             )
             self.mode.setMinimumWidth(135)
             self.mode.currentIndexChanged.connect(self.reload)
         if page == 2:
-            self.mode_task = combo(row, [(False, "所有任务"), (True, "使用 GPU")])
+            self.mode_task = combo(
+                row,
+                [
+                    ("", "全部任务"),
+                    ("gpu", "使用 GPU"),
+                    ("app", "本软件启动"),
+                    ("external", "外部发现"),
+                    ("past", "历史记录"),
+                ],
+            )
             self.mode_task.currentIndexChanged.connect(self.reload)
         if page == 12:
             self.period = combo(
@@ -623,6 +629,13 @@ class View(QFrame):
         self.search.textChanged.connect(lambda: self.wait.start(280))
         self.list = grid(b, HEADS[page])
         self.list.page = page
+        if page == 2:
+            from tasks.launch import Launches
+
+            self.list.setSelectionMode(QAbstractItemView.SingleSelection)
+            self.list.setMinimumHeight(92)
+            self.focus = Launches(w, n)
+            b.addWidget(self.focus)
         if page == 11:
             for i in range(4, 8):
                 self.list.setItemDelegateForColumn(i, Proportion(self.list))
@@ -632,6 +645,8 @@ class View(QFrame):
             self.focus = MemberFocus(self)
             b.addWidget(self.focus)
         self.list.setRootIsDecorated(page == 2)
+        if page == 2:
+            self.list.setUniformRowHeights(True)
         self.list.itemDoubleClicked.connect(lambda *_: self.open())
         self.blank = label(b, "", 14, GRAY, 500, wrap=True)
         self.blank.setAlignment(Qt.AlignCenter)
@@ -655,6 +670,13 @@ class View(QFrame):
     def selection_changed(self):
         selected = self.list.selectedItems()
         self.detail.setEnabled(bool(selected))
+        if self.page == 2:
+            self.detail.setVisible(bool(selected))
+        if self.page == 2:
+            self.focus.show_job(
+                self.data.get(selected[0].data(0, Qt.UserRole)) if selected else None
+            )
+            self.focus.setVisible(bool(selected))
         if self.page == 11:
             self.focus.show_member(
                 self.data.get(selected[0].data(0, Qt.UserRole)) if selected else None
@@ -667,6 +689,8 @@ class View(QFrame):
             pad = 0 if self.inline else 8 if compact else 16
             if self.inline:
                 self.summary.setVisible(self.width() >= 830)
+            if self.page == 2 and hasattr(self, "focus"):
+                self.focus.fit()
             self.box.setContentsMargins(pad, pad, pad, pad)
             self.box.setSpacing(6 if compact else 11)
             self.list.setMinimumHeight(92 if compact else 140)
@@ -807,14 +831,27 @@ class View(QFrame):
         if not items and self.page == 11:
             items = domain.aggregate([], "member", self.engine.members(self.n))
         if self.page == 2:
+            from tasks.history import combined
+
+            which = self.mode_task.currentData()
             items = [
                 x
-                for x in items
+                for x in combined(self.n, items)
                 if (
                     not self.mode.currentData()
                     or self.mode.currentData() == x["origin"]
                 )
-                and (not self.mode_task.currentData() or x["gpu"])
+                and (
+                    not which
+                    or (which == "gpu" and x["gpu"])
+                    or (which == "app" and x.get("record"))
+                    or (which == "external" and not x.get("record"))
+                    or (
+                        which == "past"
+                        and x.get("record")
+                        and not x["record"]["running"]
+                    )
+                )
             ]
         q = self.search.text().strip().casefold()
         if q:
@@ -838,7 +875,7 @@ class View(QFrame):
             ]
         items = sorted(
             items,
-            key=lambda x: (x["gpu"] is not None and bool(x["gpu"]), x["rss"]),
+            key=lambda x: (x["gpu"] is not None and bool(x["gpu"]), x["rss"] or 0),
             reverse=True,
         )
         all_rows = [ch for x in items for ch in x["children"]]
@@ -853,7 +890,7 @@ class View(QFrame):
                     len(items),
                     len(all_rows),
                     cards,
-                    fmt(domain.total(items, "vram"), 1024) if items else "—",
+                    fmt(domain.total(all_rows, "vram"), 1024) if all_rows else "—",
                 )
             )
         else:
@@ -874,16 +911,18 @@ class View(QFrame):
                 for key in ("rss", "vram", "cpu_rate", "disk")
             }
         self.summary.setText(
-            tr("任务概览" if self.page == 2 else "成员资源")
-            + "   "
-            + str(len(items))
-            + "     ·     "
+            (
+                tr("最近采样")
+                if self.page == 2
+                else tr("成员资源") + "   " + str(len(items))
+            )
+            + "   ·   "
             + ts(s.touched)
         )
         self.msg.setText(
             tr(s.error)
             or (
-                tr("共享页可能重复计入 RSS")
+                (tr("共享页可能重复计入 RSS") if all_rows else "")
                 if self.page == 2
                 else tr("条形长度按各列最大值归一化  ·  目录空间独立采样")
             )
@@ -922,6 +961,8 @@ class View(QFrame):
             return row
 
         def job(x, parent=None):
+            from tasks.history import duration
+
             item = show(
                 x,
                 [
@@ -932,6 +973,13 @@ class View(QFrame):
                     fmt(x["vram"], 1024),
                     fmt(x["rss"], 1024),
                     fmt(x["cpu_rate"]),
+                    tr(
+                        "本软件启动"
+                        if x.get("record") or x.get("managed")
+                        else "外部发现"
+                    ),
+                    duration(x),
+                    tr(x.get("status", "运行中")),
                 ],
                 parent,
             )
@@ -995,7 +1043,7 @@ class View(QFrame):
                 )
                 if x.get("linked"):
                     row.setForeground(3, QColor(tone(BLUE)))
-        if self.page == 11 and items and not self.list.selectedItems():
+        if self.page in (2, 11) and items and not self.list.selectedItems():
             self.list.setCurrentItem(self.list.topLevelItem(0))
         self.list.blockSignals(False)
         self.selection_changed()
@@ -1012,7 +1060,11 @@ class View(QFrame):
         self.blank.setText(
             tr(
                 {
-                    2: "暂无匹配任务",
+                    2: "暂无匹配任务"
+                    if self.search.text()
+                    or self.mode.currentData()
+                    or self.mode_task.currentData()
+                    else "启动脚本或等待远端任务采样",
                     11: "登记远端目录后查看成员资源",
                     12: "暂无历史，开启持续记录后将自动保存",
                     13: "目前没有异常事件",
@@ -1027,7 +1079,28 @@ class View(QFrame):
             return
         v = self.data[items[0].data(0, Qt.UserRole)]
         if self.page == 2:
-            live_detail(self.w, self.n, v)
+            if v.get("record") and not v.get("children"):
+                from adaptive import details
+
+                record = v["record"]
+                details(
+                    self.w,
+                    tr("任务详情"),
+                    fields=[
+                        (tr("脚本文件"), record["script"]),
+                        ("PID", str(record["pid"])),
+                        (tr("工作目录"), record["cwd"]),
+                        (tr("启动方式"), origin(v)),
+                        (tr("启动时间"), ts(record["since"], True)),
+                        (tr("状态"), tr(v["status"])),
+                        (
+                            tr("结束时间"),
+                            ts(record["ended"], True) if record.get("ended") else "-",
+                        ),
+                    ],
+                )
+            else:
+                live_detail(self.w, self.n, v)
         elif self.page == 11:
             self.member(v)
         elif self.page == 12:
@@ -1350,13 +1423,65 @@ def open_settings(w, name):
     settings(w, name)
 
 
+class Toast(QFrame):
+    """A single lightweight countdown belongs to the window, not a server tab."""
+
+    def __init__(self, w):
+        super().__init__(w)
+        self.setObjectName("eventToast")
+        self.remaining = 5000
+        self.last = time.monotonic()
+        self.paused = False
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.count)
+        w.installEventFilter(self)
+
+    def place(self):
+        w = self.parentWidget()
+        self.setFixedWidth(max(80, min(390, w.width() - 32)))
+        self.adjustSize()
+        self.move(
+            w.width() - self.width() - 16, max(0, w.height() - self.height() - 16)
+        )
+        self.raise_()
+
+    def eventFilter(self, watched, event):
+        if watched is self.parentWidget() and self.isVisible():
+            if event.type() in (QEvent.Resize, QEvent.Show):
+                self.place()
+            elif event.type() == QEvent.WindowStateChange and watched.isMinimized():
+                self.dismiss()
+        return False
+
+    def dismiss(self):
+        self.timer.stop()
+        self.hide()
+        self.deleteLater()
+
+    def enterEvent(self, event):
+        self.paused = True
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self.last = time.monotonic()
+        self.paused = False
+        super().leaveEvent(event)
+
+    def count(self):
+        current = time.monotonic()
+        if not self.paused:
+            self.remaining -= (current - self.last) * 1000
+            self.progress.setValue(max(0, int(self.remaining)))
+            if self.remaining <= 0 or not self.parentWidget().isVisible():
+                self.dismiss()
+        self.last = current
+
+
 def toast(w, n, message):
     """One non-blocking, owner-bound card. Hidden windows use the tray instead."""
-    for old in w.findChildren(QFrame, "eventToast"):
-        old.hide()
-        old.deleteLater()
-    card = QFrame(w)
-    card.setObjectName("eventToast")
+    for old in w.findChildren(Toast, "eventToast"):
+        old.dismiss()
+    card = Toast(w)
     card.setStyleSheet(
         "QFrame#eventToast{background:"
         + ("#172439" if ui.DARK else "white")
@@ -1368,7 +1493,7 @@ def toast(w, n, message):
     head = frame(b)
     badge(head, message.status.value, 1 if message.status.success else 3)
     label(head, message.timestamp[-8:], 12, GRAY, 450, 1)
-    button(head, "", card.deleteLater, "icon", "closeNotice", tr("关闭"))
+    button(head, "", card.dismiss, "icon", "closeNotice", tr("关闭"))
     label(
         b,
         message.name + "   ·   " + (message.repository or message.account),
@@ -1385,19 +1510,30 @@ def toast(w, n, message):
     def open_event():
         message.read = True
         w.notice.refresh()
-        card.deleteLater()
+        card.dismiss()
         if n not in w.nodes:
             return
         if message.status.name in ("POLICY", "ANALYSIS"):
             n.review_selected = message.event_id
             w.activate(n, 13)
+        elif message.status.name == "DISK":
+            w.activate(n, 0)
         else:
             w.notice.open()
 
     button(bar, tr("查看详情"), open_event, "link", "right")
-    card.setFixedWidth(min(408, w.width() - 42))
-    card.adjustSize()
-    card.move(w.width() - card.width() - 20, 86)
+    card.progress = QProgressBar()
+    card.progress.setRange(0, 5000)
+    card.progress.setTextVisible(False)
+    card.progress.setFixedHeight(3)
+    card.progress.setStyleSheet(
+        "QProgressBar{border:none;background:rgba(118,135,169,.18);}"
+        "QProgressBar::chunk{background:"
+        + tone(TEAL if message.status.success else BLUE)
+        + ";}"
+    )
+    card.progress.setValue(5000)
+    b.addWidget(card.progress)
+    card.place()
     card.show()
-    card.raise_()
-    QTimer.singleShot(10000, card, card.deleteLater)
+    card.timer.start(50)

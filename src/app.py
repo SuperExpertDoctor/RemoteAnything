@@ -118,7 +118,7 @@ class Job:
 class Node:
     def __init__(self, server):
         self.server = server
-        self.task_page = 2
+        self.task_page = 4
         self.launches = []
         self.port_values = ["", ""]
         self.history = ProcessHistory()
@@ -651,7 +651,7 @@ class Window(QMainWindow):
 
     def view(self, page):
         if page in (2, 7):
-            selected = 0 if page == 7 else 2
+            selected = 0 if page == 7 else 4
             changed = any(n.task_page != selected for n in self.visible())
             for n in self.visible():
                 n.task_page = selected
@@ -1991,15 +1991,7 @@ class Window(QMainWindow):
                 n.history.sample(n.host, n.server.watches, rows, t, error)
             if ended:
                 notify(self, n, Event.EXIT, tr("进程监视"), " · ".join(ended))
-            self.training.limits(
-                n,
-                Event.DISK,
-                [
-                    f"{mount}: {free / 2**30:.1f} GiB"
-                    for mount, free, *_ in n.host.disks
-                    if free < self.preferences.value("alerts/free", 5, type=int) * 2**30
-                ],
-            )
+            self.training.check_storage(n)
             refresh_host(self, n)
             changed = not n.cpu.samples or error != n.proc_error
             n.cpu.add(t, cpu)
@@ -2012,7 +2004,7 @@ class Window(QMainWindow):
                     self.process_tables[n].refresh(current, t)
                     if self.filter:
                         changed = False
-                elif current.keys() != n.processes.keys():
+                elif n.task_page == 2 and current.keys() != n.processes.keys():
                     changed = True
             n.processes = current
             if not changed:
@@ -2028,6 +2020,8 @@ class Window(QMainWindow):
             n.host.network.append((time.time(), None, None))
             n.host.speed = (None, None)
             n.host.disks = []
+            n.host.disk_complete = False
+            self.training.check_storage(n)
             n.proc_error = v or tr("无法读取 CPU 和进程数据。")
             self.log(tr("进程监视"), n.proc_error, n)
             if self.page == 2 and self.filter is n and n in self.process_tables:

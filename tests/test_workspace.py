@@ -762,6 +762,7 @@ class WorkspaceTests(unittest.TestCase):
         a.conn = Mock()
         a.conn.stop.is_set.return_value = False
         a.state = "在线"
+        a.task_page = 2
         w.activate(a, 2)
         t = time.time()
 

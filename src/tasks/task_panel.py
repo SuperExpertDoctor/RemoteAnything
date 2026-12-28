@@ -555,6 +555,11 @@ class Processes(RequestPanel):
         self.find = QLineEdit()
         self.find.setPlaceholderText(tr("搜索 PID、进程名或目录"))
         top.addWidget(self.find, 1)
+        self.rows = []
+        self.items = []
+        self.hierarchical = QCheckBox(tr("进程树"))
+        top.addWidget(self.hierarchical)
+        self.hierarchical.toggled.connect(lambda: self.fill(self.rows))
         self.others = QCheckBox(tr("所有用户"))
         top.addWidget(self.others)
         self.others.toggled.connect(self.refresh)
@@ -570,11 +575,13 @@ class Processes(RequestPanel):
                 tr("启动时间"),
                 tr("工作目录"),
                 tr("启动方式"),
+                "PPID",
             ],
             6,
         )
         self.grid.setMinimumHeight(220)
-        self.grid.setColumnWidth(7, 116)
+        self.grid.setColumnWidth(7, 106)
+        self.grid.setColumnWidth(8, 76)
         self.grid.setUniformRowHeights(True)
         self.chunk = QTimer(self)
         self.chunk.timeout.connect(self.fill_page)
@@ -617,8 +624,12 @@ class Processes(RequestPanel):
             )
 
     def fill(self, rows):
+        self.rows = rows
+        self.items = []
         self.grid.setSortingEnabled(False)
         self.grid.clear()
+        self.grid.setRootIsDecorated(self.hierarchical.isChecked())
+        self.grid.setColumnWidth(0, 134 if self.hierarchical.isChecked() else 76)
         self.chunk.stop()
         self.pending = rows
         self.next = 0
@@ -641,8 +652,10 @@ class Processes(RequestPanel):
                     time.strftime("%m-%d %H:%M:%S", time.localtime(row["since"])),
                     row["cwd"],
                     origin(row),
+                    str(row.get("ppid", "-")),
                 ],
             )
+            self.items.append(item)
             item.setData(0, Qt.UserRole, row)
             for col, k in [(0, "pid"), (3, "cpu"), (4, "rss"), (5, "since")]:
                 item.setData(col, Qt.UserRole + 1, row[k])
@@ -661,6 +674,25 @@ class Processes(RequestPanel):
             self.message.setText(self._success)
             self._success = ""
         self.pending = []
+        if self.hierarchical.isChecked():
+            self.grid.setUpdatesEnabled(False)
+            self.grid.invisibleRootItem().takeChildren()
+            mapping = {r["pid"]: (r, item) for r, item in zip(rows, self.items)}
+            for r, item in zip(rows, self.items):
+                p = mapping.get(r.get("ppid"))
+                if p and p[0].get("start", 0) <= r.get("start", 0):
+                    cur = p
+                    for _ in range(48):
+                        if not cur:
+                            p[1].addChild(item)
+                            break
+                        if cur[1] is item:
+                            break
+                        cur = mapping.get(cur[0].get("ppid"))
+                if not item.parent():
+                    self.grid.addTopLevelItem(item)
+            self.grid.expandToDepth(1)
+            self.grid.setUpdatesEnabled(True)
         self.grid.setSortingEnabled(True)
         self.filter()
         if len(rows) == 4096:
@@ -686,16 +718,31 @@ class Processes(RequestPanel):
         self.end_btn.setEnabled(0 < len(rows) <= 64)
         self.force_btn.setEnabled(0 < len(rows) <= 64)
         self.count.setText(
-            tr("已选 {0} / {1} 个进程").format(len(rows), self.grid.topLevelItemCount())
+            tr("已选 {0} / {1} 个进程").format(len(rows), len(self.items))
         )
 
     def filter(self):
         query = self.find.text().strip().casefold()
-        for i in range(self.grid.topLevelItemCount()):
-            item = self.grid.topLevelItem(i)
-            item.setHidden(
-                not any(query in item.text(k).casefold() for k in (0, 1, 2, 6, 7))
-            )
+        self.grid.setUpdatesEnabled(False)
+        matches = [
+            i
+            for i in self.items
+            if not query
+            or any(query in i.text(k).casefold() for k in (0, 1, 2, 6, 7, 8))
+        ]
+        shown = {id(i) for i in matches}
+        if query and self.hierarchical.isChecked():
+            for item in matches:
+                parent = item.parent()
+                while parent:
+                    parent.setExpanded(True)
+                    shown.add(id(parent))
+                    parent = parent.parent()
+        for item in self.items:
+            item.setHidden(id(item) not in shown)
+            if item.isHidden() and item.isSelected():
+                item.setSelected(False)
+        self.grid.setUpdatesEnabled(True)
         self.stats()
 
     def watch(self):
@@ -760,10 +807,9 @@ def task_panel(w, n, card):
         w.render()
 
     for i, text in [
-        *(([(4, tr("任务概览"))]) if w.filter else []),
-        (2, tr("监视")),
+        (4, tr("任务管理")),
         (1, tr("进程列表")),
-        (3, tr("后台任务")),
+        (2, tr("进程监视")),
         (0, tr("端口管理")),
     ]:
         button(
@@ -774,18 +820,17 @@ def task_panel(w, n, card):
         from tasks.launch import start_dialog
 
         button(row, tr("启动脚本"), lambda: start_dialog(w, n), "link", "play")
-    if n.task_page == 4 and w.filter:
+    if n.task_page == 4:
         from ops.views import View
+        import weakref
 
-        card.addWidget(View(w, n, 2, header=row), 1)
-    elif n.task_page == 2 or n.task_page == 4:
+        panel = View(w, n, 2, header=row)
+        n.task_view = weakref.ref(panel)
+        card.addWidget(panel, 1)
+    elif n.task_page == 2:
         from dashboard import monitoring
 
         monitoring(w, n, card)
-    elif n.task_page == 3:
-        from tasks.launch import Launches
-
-        card.addWidget(Launches(w, n), 1)
     elif n.task_page == 0:
         panel = Ports(w, n, *n.port_values)
         for i, (_, field, _) in enumerate(panel.rows):

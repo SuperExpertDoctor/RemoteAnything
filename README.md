@@ -24,7 +24,7 @@
 
 ## 下载与安装
 
-**v1.9.0**　[异常复核与成员管理](#共享服务器与异常复核) · [内置综合看板](#训练看板与实验对比) · [进程管理](#进程管理) · [Git 工作区](#git-graph) · [生成示例日志](src/examples/training_log.py)
+**v1.10.0**　[异常复核与成员管理](#共享服务器与异常复核) · [内置综合看板](#训练看板与实验对比) · [进程管理](#进程管理) · [Git 工作区](#git-graph) · [生成示例日志](src/examples/training_log.py)
 
 | 平台 | 下载与使用 |
 | --- | --- |
@@ -261,6 +261,8 @@ python src/examples/training_log.py ./demo/tf-logs
 
 ## 监视规则与告警
 
+**磁盘空间**　在设置的 **资源告警** 中，默认当同一服务器上所有受监测可写磁盘的可用空间连续 3 次低于 5 GiB 时提醒。可以改为至少 N 块，阈值设为 0 时只计算剩余 0 B 的磁盘。同一文件系统重复挂载只计一次，缺失数据不会被当作满盘。恢复后再次达到条件才会重新提醒。
+
 **可用 GPU** 包括采样正常的忙碌显卡。**空闲 GPU** 还要同时满足利用率与显存条件，默认上限为 **5%** 和 **1 GiB**。修改阈值后，雷达会立即重新统计。
 
 <details>
@@ -294,7 +296,7 @@ python src/examples/training_log.py ./demo/tf-logs
 <summary><b>通知中心</b>　连接状态、操作失败、Git 活动、已读与清理</summary>
 
 - 在 **设置 → 偏好设置 → SSH 连接管理** 配置中断告警（默认 30 秒）、恢复通知和最大重连次数（1 至 100）。每台服务器从检测到意外断开时独立计时，每次中断只提醒一次。提前恢复不触发超时告警。若重试提前耗尽，立即提示失败。主动断开不告警。
-- 点击左下角 **设置** 旁的铃铛打开 **通知中心**。开启 Git 监视后会显示提交、推送提醒和待确认的网络请求。SSH 通知包括连接成功、连接失败、异常断开和重连成功。每张 SSH 卡片列出服务器名称、用户名@IP、连接状态及事件发生时的本机时间。点击卡片可消除该条未读红点，点 **×** 关闭窗口，或选择 **全部标记已读**。小扫帚经确认可清空全部已读和未读通知，保留会话日志。前台不弹出计时提示。最小化到托盘后，提醒通过系统通知发送，点击系统通知可返回通知中心。当前会话仅保留最近 100 条，退出后清空。文件覆盖、显示凭据和停止进程等操作仍需手动确认。
+- 点击左下角 **设置** 旁的铃铛打开 **通知中心**。开启 Git 监视后会显示提交、推送提醒和待确认的网络请求。SSH 通知包括连接成功、连接失败、异常断开和重连成功。每张 SSH 卡片列出服务器名称、用户名@IP、连接状态及事件发生时的本机时间。点击卡片可消除该条未读红点，点 **×** 关闭窗口，或选择 **全部标记已读**。小扫帚经确认可清空全部已读和未读通知，保留会话日志。前台提示出现在主窗口右下角，5 秒后自动收起。鼠标悬停可暂停，点击 × 可提前关闭，消息仍保留在通知中心。最小化到托盘后，提醒通过系统通知发送，点击系统通知可返回通知中心。当前会话仅保留最近 100 条，退出后清空。文件覆盖、显示凭据和停止进程等操作仍需手动确认。
 
 ![通知中心与清扫按钮](src/screenshots/notifications.png)
 
@@ -302,8 +304,19 @@ python src/examples/training_log.py ./demo/tf-logs
 
 ## 进程管理
 
+![任务管理按作业汇总 GPU、内存和运行时长，图中为演示数据](src/screenshots/task-manager.png)
+
+| 想做什么 | 打开哪个页面 |
+| --- | --- |
+| 查看一个训练任务及其工作进程，读日志或重启脚本 | **任务管理**，可按本软件启动、外部发现或历史记录筛选 |
+| 查找具体 PID 和父进程 | **进程列表**，可切换到进程树 |
+| 跟踪指定进程的存活和资源变化 | **进程监视** |
+| 检查端口归属或释放端口 | **端口管理** |
+
+桌面端为每台服务器保留最多 64 条启动记录。重连后核对服务器启动标识、用户、PID、进程启动时间和任务标记，核验通过才启用托管操作。启动参数不会写入记录，跨会话重启时需重新填写。外部任务只有在存在可靠依据时才显示启动方式，无法确认的显示 `-`。
+
 1. **启动脚本** 会向当前服务器查询 tmux、nohup、Bash、Python 解释器和包管理器。为 `.py` 选择解释器或输入绝对路径，为 `.sh` 使用 Bash。工作目录留空时使用脚本所在目录。含空格的参数用引号包裹。
-2. 选择可用的后台方式，按需勾选 **启动成功后自动监视此 PID**。在 **启动记录** 查看状态和 tmux 会话名。选择 nohup 时标准输出和错误输出将被丢弃，需要日志时让脚本自行写入文件。
+2. 选择可用的后台方式，按需勾选 **启动成功后自动监视此 PID**。在 **任务管理** 查看状态。可只读进入已核验的 tmux 会话，或在 **运行日志** 查看窗格内容。新版通过 nohup 启动的任务在远端用户目录保留最近两段输出，每段最多 256 KiB，单次读取最多 32 KiB。需要完整日志时请由脚本另行保存。
 3. 在 **进程列表** 核对 PID、用户和工作目录，优先使用 **结束进程**。**强制结束** 可能丢失中间结果。释放端口也会结束监听进程，确认前请核对目标。遇到受支持的提权操作时，可提供一次性 sudo 授权或取消。
 4. 面板显示操作结果。失败消息可在通知中心查看，缩至托盘时按通知设置发送系统消息。[完整操作指南](https://superexpertdoctor.github.io/RemoteAnything.github.io/processes.html#launch)
 
@@ -320,7 +333,7 @@ python src/examples/training_log.py ./demo/tf-logs
 | ![已登记成员、目录空间、GPU、内存和在运行的进程](src/screenshots/team-usage.png) | ![触发时的内存走势、规则阈值和可选的 AI 复核建议](src/screenshots/incident-review.png) |
 
 1. 在 **用户管理** 登记 `/data/team/lin`。名称留空时显示 `lin`。目录归属用于统计，修改登记不会改变远端账号或文件权限。
-2. 在 **进程管理 → 任务概览** 展开主进程与工作进程。启动方式区分当前会话记录、tmux 窗格、进程树推测和未知来源。整卡利用率可能包含别人的任务。
+2. 在 **进程管理 → 任务管理** 展开主进程与工作进程，查看启动来源、运行时长以及任务合计的显存与内存。整卡利用率可能包含别人的任务。
 3. 在 **设置 → 采样与存储** 选择采样库和日志位置。启用持续记录后可在 **进程历史** 按启动时间或运行区间查看近 24 小时、7 天、30 天或自定义时间段，导出 XLSX、CSV 或 JSON。仅记录客户端在线且有权读取的样本，退出时间按最后存活与首次消失之间的区间理解。
 4. 在 **管理规则** 选择任务、进程或成员，添加条件，设置持续时间和冷却时间。可先试算，再启用。触发后打开 **异常事件**，核对实测值、阈值和规则版本。窗口打开时可点应用内提醒，最小化至托盘后接收系统通知。
 5. 在 **处置记录** 追溯处理结果。只有本客户端启动并明确授权的任务，才允许已授权规则在宽限期后请求正常退出。可在倒计时结束前取消。采样中断或目标身份变化会阻止自动处置。
@@ -553,10 +566,10 @@ python src/build.py --installers
 [linux-bin]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-linux-x86_64
 [ios-ipa]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-iOS-arm64-unsigned.ipa
 [ios-sim]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-iOS-Simulator-universal.zip
-[harmony-app]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.9.0/RemoteAnything-HarmonyOS-DevEco26-arm64-unsigned-APP.zip
-[harmony-project]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.9.0/RemoteAnything-HarmonyOS-DevEco26-project.zip
-[harmony-hap]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.9.0/RemoteAnything-HarmonyOS-DevEco26-arm64-unsigned.hap
-[harmony-check]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.9.0/SHA256SUMS-HarmonyOS-DevEco26.txt
+[harmony-app]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.10.0/RemoteAnything-HarmonyOS-DevEco26-arm64-unsigned-APP.zip
+[harmony-project]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.10.0/RemoteAnything-HarmonyOS-DevEco26-project.zip
+[harmony-hap]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.10.0/RemoteAnything-HarmonyOS-DevEco26-arm64-unsigned.hap
+[harmony-check]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.10.0/SHA256SUMS-HarmonyOS-DevEco26.txt
 [mobile-check]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/SHA256SUMS-mobile.txt
 [android-apk]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-Android-debug.apk
 [android-sha]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-Android-debug.apk.sha256

@@ -1,10 +1,13 @@
 """Linux process helper. Executed over SSH without installing a service."""
 
+import hashlib
 import itertools
 import os
 import pwd
 import re
 import secrets
+import stat
+import sys
 import shlex
 import shutil
 import signal
@@ -169,14 +172,31 @@ def marked(pid, token):
         return False
 
 
+def receipt(token):
+    return hashlib.sha256(token.encode("ascii")).hexdigest()
+
+
+def matches_receipt(pid, item):
+    if not item.get("boot") or item["boot"] != boot_id():
+        return False
+    try:
+        with open(f"/proc/{pid:d}/environ", "rb") as env:
+            match = re.search(rb"(?:^|\x00)RA_JOB=([a-f0-9]{24})\x00", env.read(131072))
+        return bool(match and receipt(match[1].decode()) == item["receipt"])
+    except OSError:
+        return False
+
+
 def same(now, item):
     return (
         now
+        and (not item.get("boot") or item["boot"] == boot_id())
         and now["start"] == item["start"]
         and now["uid"] == item.get("uid", uid)
         and (
             marked(now["pid"], item["token"])
             if item.get("token")
+            else matches_receipt(now["pid"], item) if item.get("receipt")
             else now["name"] == item["name"]
         )
     )
@@ -203,7 +223,7 @@ def act(item, port, force):
             if owner.get("pid") != pid or not same(owner, item):
                 return "端口已变化，已跳过"
         sig = signal.SIGKILL if force else signal.SIGTERM
-        if item.get("token") and now["pgid"] == pid and same(ident(pid), item):
+        if (item.get("token") or item.get("receipt")) and now["pgid"] == pid and same(ident(pid), item):
             # A detached process group we created, never the client's SSH group.
             os.killpg(pid, sig)
         elif fd is not None:
@@ -325,6 +345,97 @@ def capabilities(req):
     return {"tools": managers, "envs": envs}
 
 
+
+def output_folder():
+    # Only the SSH user may read these private, bounded nohup tails.
+    folder = Path.home() / ".cache" / "remoteanything-output"
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    info = folder.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != uid or info.st_mode & 0o077:
+        raise ValueError("日志目录权限无效")
+    return folder
+
+
+def start_detached(child, env, token):
+    """A detached pipe reader keeps at most two 256 KiB segments per job."""
+    directory = output_folder()
+    tails = []
+    for f in directory.glob("*.tail*"):
+        if re.fullmatch(r"[0-9a-f]{64}\.tail(\.1)?", f.name):
+            try:
+                tails.append((f.lstat().st_mtime, f))
+            except FileNotFoundError:
+                continue
+    for _, old in sorted(tails, reverse=True)[126:]:
+        old.unlink(missing_ok=True)
+    path = str(directory / (token + ".tail"))
+    # Never inherit the SSH channel. The consumer exits at EOF even after a disconnect.
+    reader = r"""
+import os,sys
+path=sys.argv[1]
+fd=-1
+size=0
+while True:
+    block=os.read(0,32768)
+    if not block:break
+    try:
+        if fd<0 or size+len(block)>262144:
+            if fd>=0:
+                os.close(fd)
+                fd=-1
+                os.replace(path,path+'.1')
+            fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+            size=0
+        size+=os.write(fd,block)
+    except OSError:
+        # Keep draining so full disks cannot break the training script's pipe.
+        if fd>=0: os.close(fd)
+        while os.read(0,32768):pass
+        break
+"""
+    r, w = os.pipe()
+    try:
+        null = (os.POSIX_SPAWN_OPEN, 2, os.devnull, os.O_WRONLY, 0)
+        os.posix_spawn(sys.executable, [sys.executable, "-I", "-S", "-c", reader, path],
+                       os.environ, setsid=True, file_actions=[
+                           (os.POSIX_SPAWN_DUP2, r, 0), null, (os.POSIX_SPAWN_DUP2, 2, 1)])
+        return os.posix_spawn("/bin/sh", child, env, setsid=True, file_actions=[
+            (os.POSIX_SPAWN_OPEN, 0, os.devnull, os.O_RDONLY, 0),
+            (os.POSIX_SPAWN_DUP2, w, 1), (os.POSIX_SPAWN_DUP2, w, 2)])
+    finally:
+        os.close(r)
+        os.close(w)
+
+
+def output(req):
+    if len(req.get("items", [])) != 1:
+        raise ValueError("缺少目标")
+    item = req["items"][0]
+    if req.get("pane_id"):
+        pane = dispatch(dict(req, action="pane"))
+        data = subprocess.check_output(
+            ["tmux", "capture-pane", "-p", "-S", "-150", "-t", pane["pane_id"]],
+            stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, timeout=3)
+    else:
+        token = item.get("receipt") or receipt(item.get("token", ""))
+        if item.get("mode") != "nohup" or not re.fullmatch("[0-9a-f]{64}", token):
+            raise ValueError("无可读取的输出")
+        data = b""
+        for suffix in (".tail.1", ".tail"):
+            try:
+                fd = os.open(output_folder() / (token + suffix), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            except FileNotFoundError:
+                continue
+            try:
+                meta = os.fstat(fd)
+                if not stat.S_ISREG(meta.st_mode) or meta.st_uid != uid or meta.st_nlink != 1:
+                    raise ValueError("日志文件无效")
+                data += os.pread(fd, 32768, max(0, meta.st_size - 32768))
+            finally:
+                os.close(fd)
+    return {"text": data[-32768:].decode("utf8", "replace").rstrip()}
+
+
 def launch(d):
     path = Path(d["script"]).expanduser().absolute()
     if path.suffix.lower() not in (".sh", ".py") or not path.is_file():
@@ -422,15 +533,8 @@ def launch(d):
             "ra",
             str(cwd),
         ] + cmd
-        pid = os.posix_spawn(
-            "/bin/sh",
-            child,
-            env,
-            setsid=True,
-            file_actions=[
-                (os.POSIX_SPAWN_OPEN, i, os.devnull, os.O_RDWR, 0) for i in range(3)
-            ],
-        )
+        env["PYTHONUNBUFFERED"] = "1"
+        pid = start_detached(child, env, receipt(token))
     else:
         raise ValueError("启动方式无效")
     time.sleep(0.16)
@@ -454,11 +558,14 @@ def launch(d):
     return {
         "pid": pid,
         "script": str(path),
+        "interpreter": exe,
+        "has_args": bool(argv),
         "cwd": str(cwd),
         "session": session,
         "boot": boot_id(),
         "mode": mode,
         "token": token,
+        "receipt": receipt(token),
         "name": row["name"] if row else path.name,
         "start": row["start"] if row else -1,
         "uid": uid,
@@ -569,9 +676,11 @@ def clues(r):
     if r["uid"] == uid:
         try:
             with (p / "environ").open("rb") as f:
-                marker = re.search(rb"(?:^|\0)RA_MODE=(nohup|tmux)\0", f.read(65536))
+                env = f.read(65536)
+                marker = re.search(rb"(?:^|\0)RA_MODE=(nohup|tmux)\0", env)
                 if marker:
                     r["_marker"] = marker.group(1).decode()
+                    r["_marked"] = bool(re.search(rb"(?:^|\0)RA_JOB=[a-f0-9]{24}\0", env))
         except OSError:
             pass
     try:
@@ -598,15 +707,16 @@ def clues(r):
 def annotate(rows, sessions, managed=()):
     bypid = {r["pid"]: r for r in rows}
     byleader = {p["leader"]: p for p in sessions}
-    bytty = {p["tty"]: p for p in sessions}
     for r in rows:
         clues(r)
+    current_boot = boot_id()
     owners = {
         x["pid"]: x
         for x in managed
-        if x.get("token")
+        if (x.get("token") or x.get("receipt"))
         and x.get("mode") in ("tmux", "nohup")
         and x["pid"] in bypid
+        and (not x.get("boot") or x["boot"] == current_boot)
         and same(bypid[x["pid"]], x)
     }
     for r in rows:
@@ -629,7 +739,7 @@ def annotate(rows, sessions, managed=()):
         matching = next(
             (byleader[v["pid"]] for v in chain if v["pid"] in byleader), None
         )
-        pane = matching or bytty.get(tty_name(r))
+        pane = matching
         # A pane must be the process's ancestor, or a matching controlling PTY.
         # Do not inherit an interactive session after setsid().
         if pane and (
@@ -640,7 +750,11 @@ def annotate(rows, sessions, managed=()):
         launcher = next((v for v in reversed(chain) if v.get("launcher")), None)
         if launcher:
             r["launcher"] = launcher["launcher"]
-        group = root or launcher or r
+        # An explicitly executed script can own multiple launchers/workers.
+        script_root = next((v for v in reversed(chain)
+                            if v.get("script") and v["sid"] == r["sid"]
+                            and v["pgid"] == r["pgid"] and v["name"] not in PROTECTED), None)
+        group = root or script_root or launcher or r
         r.update(
             group=group["pid"],
             group_start=group["start"],
@@ -654,16 +768,16 @@ def annotate(rows, sessions, managed=()):
         if pane:
             r["tmux"] = pane
             if not root:
-                r.update(origin="tmux", evidence="pane" if matching else "tty")
+                r.update(origin="tmux", evidence="pane")
         if r["origin"] != "unknown":
             continue
-        if r.get("_marker"):
+        if r.get("_marker") and r.get("_marked"):
             r.update(origin=r["_marker"], evidence="marker")
             continue
         for v in chain:
             name = v["name"].lower()
             how = v.get("_ide")
-            if name in ("screen", "screen-4.9.0"):
+            if re.fullmatch(r"screen(?:-\d+(?:\.\d+)*)?", name):
                 how = "screen"
             elif name in ("slurmstepd", "srun", "sbatch"):
                 how = "Slurm"
@@ -679,9 +793,61 @@ def annotate(rows, sessions, managed=()):
                 r.update(origin="Container", evidence="cgroup")
     for r in rows:
         r.pop("_marker", None)
+        r.pop("_marked", None)
         r.pop("_ide", None)
     return rows
 
+
+
+# Shared with telemetry.sample_code. Keep the sampler self-contained.
+def writable_disks():
+    import os
+    import re
+    import shutil
+    paths = [("/", "/"), ("~", os.path.expanduser("~"))]
+    missing = False
+    try:
+        with open("/proc/self/mountinfo", errors="replace") as mounts:
+            for row in mounts:
+                fields, sep, info = row.partition(" - ")
+                left, right = fields.split(), info.split()
+                if not sep or len(left) < 6 or len(right) < 2:
+                    missing = True
+                    continue
+                fs, source = right[:2]
+                if "ro" in left[5].split(",") or fs in ("squashfs", "iso9660", "tmpfs", "devtmpfs", "proc", "sysfs", "ramfs", "autofs"):
+                    continue
+                target = re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), left[4])
+                if (source.startswith("/dev/") or fs == "zfs" or
+                        (fs in ("9p", "drvfs") and re.fullmatch(r"/mnt/[a-zA-Z]", target))):
+                    if not target.startswith(("/proc/", "/sys/", "/dev/", "/run/", "/var/lib/docker/")):
+                        paths.append((target, target))
+                if len(paths) >= 1024:
+                    missing = True
+                    break
+    except OSError:
+        missing = True
+    disks, seen = [], set()
+    for mount, path in paths:
+        try:
+            st = os.stat(path)
+            if st.st_dev in seen or not os.path.isdir(path):
+                continue
+            usage = os.statvfs(path)
+            if usage.f_flag & os.ST_RDONLY:
+                continue
+            size = shutil.disk_usage(path)
+            if size.total <= 0:
+                continue
+            if len(disks) == 128:
+                missing = True
+                break
+            disks.append([mount[:512], max(0, size.free), size.total, size.used])
+            seen.add(st.st_dev)
+        except OSError:
+            missing = True
+    return disks, not missing and bool(disks)
+# End shared disk sampler.
 
 def survey(req):
     limit = min(4096, max(32, int(req.get("limit", 4096))))
@@ -717,11 +883,16 @@ def survey(req):
                     gpu.append([int(pid), i, int(mem) if mem.isdigit() else None, util])
         except (ValueError, OSError, subprocess.SubprocessError):
             gpu = None
+    boot = boot_id()
+    if req.get("action") == "list":
+        for row in rows:
+            row["boot"] = boot
     return {
         "rows": rows,
         "panes": sessions,
+        "storage": writable_disks() if req.get("storage") else None,
         "complete": complete,
-        "boot": boot_id(),
+        "boot": boot,
         "stamp": time.time(),
         "uptime": uptime,
         "uid": uid,
@@ -759,6 +930,8 @@ def dispatch(req):
     if not 0 <= port <= 65535:
         raise ValueError("端口无效")
     items = req.get("items", [])
+    if action in ("end", "pane", "status") and any(x.get("boot") and x["boot"] != boot_id() for x in items):
+        raise ValueError("服务器已重启，请刷新")
     if len(items) > 64:
         raise ValueError("一次最多操作 64 个进程")
     if action == "capabilities":
@@ -773,6 +946,8 @@ def dispatch(req):
         return survey(req)
     if action == "directory":
         return directory(req)
+    if action == "output":
+        return output(req)
     if action == "pane":
         if len(items) != 1:
             raise ValueError("缺少目标")
@@ -784,6 +959,7 @@ def dispatch(req):
                 p
                 for p in panes()
                 if p["tty"] == tty_name(row) and p["pane_id"] == req["pane_id"]
+                and (not req.get("session_id") or req["session_id"] == p["session_id"])
             ),
             None,
         )

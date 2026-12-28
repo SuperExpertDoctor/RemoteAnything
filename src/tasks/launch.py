@@ -4,15 +4,13 @@ import posixpath
 import shlex
 import time
 
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QColor
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
     QComboBox,
     QDialog,
     QLineEdit,
-    QTreeWidgetItem,
 )
 
 from adaptive import confirm_action, details
@@ -20,7 +18,7 @@ from files import Pane
 from i18n import tr
 from tasks.operations import remote
 from tasks.process_watch import add_rule
-from tasks.task_panel import RequestPanel, tree
+from tasks.task_panel import RequestPanel
 from visual import BLUE, GRAY, INK, RED, TEAL, button, frame, label, layout, tone
 
 
@@ -29,6 +27,11 @@ class Launcher(QDialog):
         super().__init__(w)
         self.w, self.n = w, n
         self.generation = n.generation
+        self.previous = None
+        if hasattr(w, "ops"):
+            from tasks.history import restore
+
+            restore(w.ops, n)
         self.setWindowTitle(tr("启动远端脚本"))
         self.resize(660, 463)
         self.setSizeGripEnabled(True)
@@ -171,6 +174,15 @@ class Launcher(QDialog):
             if choices
             else -1
         )
+        if self.previous and not getattr(self, "prefilled", False):
+            self.prefilled = True
+            if self.previous["mode"] in choices:
+                self.mode.setCurrentIndex(self.mode.findData(self.previous["mode"]))
+            exe = self.previous.get("interpreter", "")
+            if exe and self.previous["script"].lower().endswith(".py"):
+                index = self.env.findData(exe)
+                self.env.setCurrentIndex(index if index >= 0 else self.env.count() - 1)
+                self.interpreter.setText(exe)
         self.runtime()
         self.update_hint()
         if self.target() != self.workspace:
@@ -203,9 +215,9 @@ class Launcher(QDialog):
             self.hint.setText(tr("未检测到 tmux 或 nohup，请安装后重新检测。"))
             return
         self.hint.setText(
-            tr("断开 SSH 后继续执行。可在启动记录中复制会话名。")
+            tr("断开 SSH 后继续执行。可在任务管理中打开会话。")
             if self.mode.currentIndex() == 0
-            else tr("断开 SSH 后继续执行。标准输出和错误输出将被丢弃。")
+            else tr("断开 SSH 后继续执行。保留最近的标准输出与错误输出。")
         )
 
     def reject(self):
@@ -306,8 +318,37 @@ class Launcher(QDialog):
             self.panel.message.setText(str(ex))
             return
         transport = self.n.conn.transport
+        previous = self.previous.copy() if self.previous else None
+        if previous and previous.get("has_args") and not options["args"]:
+            self.panel.message.setText(tr("请重新填写脚本参数"))
+            return
+        if previous and previous["running"]:
+            if not confirm_action(
+                self,
+                tr("重启任务"),
+                previous["script"]
+                + " · PID "
+                + str(previous["pid"])
+                + "\n"
+                + tr("先结束原进程组，再启动新任务。未保存的进度可能丢失。"),
+                tr("重启任务"),
+            ):
+                return
+            if not self.connected():
+                return
+
+        def launch_job():
+            if previous and previous["running"]:
+                lines = remote(
+                    transport, "end", items=[previous], boot=previous.get("boot")
+                )
+                if len(lines) != 1 or not lines[0].endswith("已发送退出请求"):
+                    raise ValueError(" · ".join(lines))
+            return remote(transport, "launch", **options)
+
+        self.options = options
         self.panel.run(
-            lambda: remote(transport, "launch", **options),
+            launch_job,
             self.started,
             operation=tr("启动脚本"),
         )
@@ -317,17 +358,30 @@ class Launcher(QDialog):
         row["auto_allowed"] = self.optin.isChecked()
         row["allowed_rules"] = self.authorized[:] if row["auto_allowed"] else []
         row["since"] = time.time()
+        row["args"] = self.options["args"]
+        if not row["running"]:
+            row["ended"] = row["since"]
+        if self.previous and self.previous["running"]:
+            self.previous.update(running=False, ended=row["since"])
         if getattr(w, "ops", None):
             w.ops.record(
                 n,
-                "launch-" + str(row["pid"]) + "-" + str(row.get("start", int(row["since"]))),
+                "launch-"
+                + str(row["pid"])
+                + "-"
+                + str(row.get("start", int(row["since"]))),
                 "启动脚本",
                 row["mode"] + " · PID " + str(row["pid"]),
             )
         if len(n.launches) >= 64:
             n.launches.remove(next(v for v in reversed(n.launches) if not v["running"]))
         n.launches.insert(0, row)
-        n.task_page = 3
+        n.task_page = 4
+        if hasattr(w, "ops"):
+            from tasks.history import persist
+
+            persist(w.ops, n)
+            w.ops.collect(n, True)
         self.accept()
         w.log(
             tr("进程管理"),
@@ -340,199 +394,199 @@ class Launcher(QDialog):
             w.render()
 
 
-def start_dialog(w, n):
+def start_dialog(w, n, previous=None):
     if n.active and n in w.nodes:
         dlg = Launcher(w, n)
+        if previous:
+            dlg.previous = previous
+            dlg.script.setText(previous["script"])
+            dlg.cwd.setText(previous["cwd"])
+            dlg.args.setText(shlex.join(previous.get("args", [])))
+            if previous.get("has_args"):
+                dlg.args.setPlaceholderText(tr("请重新填写脚本参数"))
+            dlg.setWindowTitle(tr("重启任务" if previous["running"] else "重新运行"))
+            dlg.start.setText(dlg.windowTitle())
         dlg.exec()
         dlg.deleteLater()
 
 
 class Launches(RequestPanel):
+    """Inspector for the selected task. Never signal an inferred process group."""
+
     def __init__(self, w, n):
         super().__init__(w, n)
-        top = frame(self.box)
-        label(top, tr("本次会话 · 最近 64 条"), 13, GRAY, 400, 1)
-        button(top, tr("刷新"), self.refresh, "", "refresh")
-        self.grid = tree(
-            self.box,
-            [tr("脚本文件"), "PID", tr("后台方式"), tr("启动时间"), tr("状态")],
-            0,
+        from visual import Plot
+
+        self.box.setSpacing(5)
+        self.job = None
+        self.trends = frame(self.box, gap=16)
+        self.charts = []
+        for text, color in (("显存 GiB", BLUE), ("RSS GiB", TEAL)):
+            lane = frame(self.trends, vertical=True, gap=1, stretch=1)
+            legend = label(lane, tr(text), 12, color, 550)
+            plot = Plot(color)
+            plot.setFixedHeight(86)
+            lane.addWidget(plot)
+            self.charts.append((legend, plot, text))
+        bar = frame(self.box, gap=5)
+        self.message.setMinimumWidth(0)
+        bar.addWidget(self.message, 1)
+        self.attach = button(bar, tr("进入 tmux"), self.enter)
+        self.logs = button(bar, tr("运行日志"), self.output)
+        self.watch = button(bar, tr("添加监视"), self.monitor)
+        self.restart = button(bar, tr("重新运行"), self.rerun)
+        self.stop = button(bar, tr("停止"), self.end, "stop")
+        self.remove = button(bar, tr("移除记录"), self.forget, "stop")
+        self.show_job(None)
+        if n.launches and n.launches[0].get("failed"):
+            self.message.setText(tr("启动失败"))
+
+    def show_job(self, row):
+        old = self.job
+        self.job = row
+        x = row or {}
+        record = x.get("record")
+        live = bool(x.get("children") or x.get("stamp")) and self.n.active
+        managed = bool(record and record.get("running") and x.get("managed") and live)
+        pane = bool(live and x.get("tmux"))
+        self.attach.setVisible(pane)
+        self.logs.setEnabled(
+            bool(self.n.active and (pane or (record and record.get("mode") == "nohup")))
         )
-        self.grid.setMinimumHeight(143)
-        self.grid.setSelectionMode(QAbstractItemView.SingleSelection)
-        for col, size in enumerate((245, 84, 108, 142, 105)):
-            self.grid.setColumnWidth(col, size)
-        self.grid.itemDoubleClicked.connect(self.show_info)
-        self.grid.itemSelectionChanged.connect(self.select)
-        self.preview = frame(self.box, "settingGroup", True, 12, 6)
-        self.title = label(self.preview, "", 13, INK, 600, wrap=True)
-        self.path = label(self.preview, "", 13, GRAY, wrap=True)
-        for f in (self.title, self.path):
-            f.setTextFormat(Qt.PlainText)
-            f.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        self.box.addWidget(self.message)
-        bottom = frame(self.box)
-        self.info = button(bottom, tr("详情"), self.show_info)
-        bottom.addStretch()
-        self.watch = button(bottom, tr("添加监视"), self.add)
-        self.stop = button(
-            bottom, tr("结束进程"), lambda: self.terminate(False), "stop"
+        self.watch.setEnabled(live and not x.get("foreign"))
+        self.restart.setEnabled(
+            bool(self.n.active and record and (managed or not record["running"]))
         )
-        self.kill = button(bottom, tr("强制结束"), lambda: self.terminate(True), "stop")
-        self.update_grid()
-        if n.launches:
-            r = n.launches[0]
-            if r.get("failed"):
-                self.message.setText(
-                    tr("启动失败") + " · " + tr("脚本提前退出，请检查运行环境和参数。")
-                )
-                self.message.setStyleSheet("color:" + tone(RED) + ";")
-            elif r["running"] and n.active and time.time() - r["since"] < 10:
-                self.message.setText(tr("启动成功") + " · PID " + str(r["pid"]))
-                self.message.setStyleSheet("color:" + tone(TEAL) + ";")
-        self.clock = QTimer(self)
-        self.clock.timeout.connect(self.refresh)
-        self.clock.start(6000)
-        QTimer.singleShot(0, self, self.refresh)
-
-    def selected(self):
-        item = self.grid.currentItem()
-        if item and item.isSelected():
-            return self.n.launches[item.data(0, Qt.UserRole)]
-
-    def select(self):
-        r = self.selected()
-        self.info.setEnabled(bool(r))
-        self.preview.parentWidget().setVisible(bool(r))
-        if r:
-            self.title.setText(
-                "PID "
-                + str(r["pid"])
-                + "   ·   "
-                + r["mode"]
-                + ("  ·  " + r["session"] if r.get("session") else "")
-            )
-            self.path.setText(r["script"])
-        for b in (self.watch, self.stop, self.kill):
-            b.setEnabled(bool(r and r["running"] and self.n.active))
-
-    def show_info(self, *_):
-        r = self.selected()
-        if not r:
-            return
-        fields = [
-            (tr("脚本文件"), r["script"]),
-            (tr("工作目录"), r["cwd"]),
-            ("PID", str(r["pid"])),
-            (tr("后台方式"), r["mode"]),
-        ]
-        if r["session"]:
-            fields.append(("tmux", "tmux attach -t " + r["session"]))
-        if r.get("code") is not None:
-            fields.append((tr("退出码"), str(r["code"])))
-        details(self, tr("启动详情"), fields=fields)
-
-    def add(self):
-        r = self.selected()
-        if r and r["running"]:
-            self.n.task_page = 2
-            add_rule(self.w, self.n, "pid", str(r["pid"]))
-
-    def update_grid(self):
-        sel = (
-            self.grid.indexOfTopLevelItem(self.grid.currentItem())
-            if self.grid.currentItem()
-            else 0
-        )
-        self.grid.clear()
-        for i, r in enumerate(self.n.launches):
-            item = QTreeWidgetItem(
-                self.grid,
-                [
-                    posixpath.basename(r["script"]),
-                    str(r["pid"]),
-                    r["mode"],
-                    time.strftime("%m-%d %H:%M:%S", time.localtime(r["since"])),
-                    (
-                        tr("离线")
-                        if not self.n.active
-                        else (
-                            tr("失败")
-                            if r.get("failed")
-                            else tr("运行中")
-                            if r["running"]
-                            else tr("已退出")
-                        )
-                    ),
-                ],
-            )
-            item.setData(0, Qt.UserRole, i)
-            item.setForeground(
-                4,
-                QColor(
-                    tone(
-                        RED
-                        if r.get("failed")
-                        else TEAL
-                        if r["running"] and self.n.active
-                        else GRAY
-                    )
-                ),
-            )
-        if self.n.launches:
-            self.grid.setCurrentItem(self.grid.topLevelItem(sel))
-        else:
+        self.restart.setText(tr("重启任务" if managed else "重新运行"))
+        ended = bool(record and not record["running"])
+        self.remove.setVisible(ended)
+        self.stop.setVisible(not ended)
+        self.stop.setEnabled(managed)
+        if not row or not old or old["key"] != x["key"]:
             self.message.setText(
-                tr("暂无启动记录。点击「启动脚本」运行 Python 或 Shell 文件。")
+                tr("启动失败")
+                if x.get("failed")
+                else ("PID " + str(x["pid"]))
+                if row
+                else ""
             )
-        self.select()
+        series = (
+            self.w.ops.state(self.n).job_traces.get(x.get("key"), ()) if live else ()
+        )
+        self.can_plot = bool(
+            series and any(v is not None for p in series for v in p[1:])
+        )
+        self.fit()
+        if series:
+            for i, (legend, plot, text) in enumerate(self.charts, 1):
+                value = series[-1][i]
+                legend.setText(
+                    tr(text) + "    " + (f"{value:.2f}" if value is not None else "-")
+                )
+                plot.series(
+                    series,
+                    i,
+                    2.5 * self.w.ops.config["interval"],
+                    300,
+                    max((p[i] or 0) for p in series) * 1.12,
+                    "GiB",
+                    end=series[-1][0],
+                )
 
-    def refresh(self):
-        if not self.isVisible() or not self.n.active or self.timer.isActive():
+    def fit(self):
+        self.trends.parentWidget().setVisible(
+            self.can_plot and self.w.scroll.viewport().height() >= 500
+        )
+
+    def enter(self):
+        from ops.views import show_attach
+
+        if self.job and self.job.get("tmux"):
+            show_attach(self.w, self.n, self.job, self.attach)
+
+    def monitor(self):
+        if self.job and self.n.active:
+            self.n.task_page = 2
+            add_rule(self.w, self.n, "pid", str(self.job["pid"]))
+
+    def rerun(self):
+        if self.job and self.restart.isEnabled():
+            start_dialog(self.w, self.n, self.job["record"])
+
+    def output(self):
+        if not self.job or not self.n.active:
             return
-        active = [r for r in self.n.launches if r["running"]]
-        if not active:
-            return
+        row = self.job
+        t = row.get("tmux") or {}
+        target = (
+            {k: row[k] for k in ("pid", "start", "uid", "name", "boot")}
+            if t
+            else row["record"]
+        )
         transport = self.n.conn.transport
+        title = tr("运行日志") + " · PID " + str(row["pid"])
+        self.run(
+            lambda: remote(
+                transport,
+                "output",
+                items=[target],
+                pane_id=t.get("pane_id"),
+                session_id=t.get("session_id"),
+            ),
+            lambda result: details(self.w, title, result["text"] or tr("暂无输出")),
+        )
 
-        def update(states):
-            if len(active) == len(states) and not all(states):
-                for row, state in zip(active, states):
-                    row["running"] = state
-                if self.message.text().startswith(tr("启动成功")):
-                    self.message.clear()
-                self.update_grid()
+    def forget(self):
+        from tasks.history import persist
 
-        self.run(lambda: remote(transport, "status", items=active), update, quiet=True)
-
-    def terminate(self, force):
-        r = self.selected()
-        if not r or not r["running"] or not self.n.active or self.timer.isActive():
+        item = (self.job or {}).get("record")
+        if not item or item["running"]:
             return
-        gen = self.n.generation
-        action = tr("强制结束") if force else tr("结束进程")
+        if (
+            confirm_action(
+                self,
+                tr("移除记录"),
+                item["script"] + "\n" + tr("只移除此设备上的记录，操作无法撤销。"),
+                tr("移除记录"),
+            )
+            and item in self.n.launches
+        ):
+            self.n.launches.remove(item)
+            persist(self.w.ops, self.n)
+            self.w.ops.refresh(self.n)
+
+    def end(self):
+        if not self.job or not self.stop.isEnabled() or not self.n.active:
+            return
+        w, n = self.w, self.n
+        item = self.job["record"]
+        title = tr("停止任务")
+        generation = n.generation
         if not confirm_action(
             self,
-            action,
-            f"{self.n.server.display}\n\n{r['script']}\nPID {r['pid']} · {r['mode']}\n\n"
-            + tr("将停止该脚本所属的独立进程组，未保存的数据可能丢失。"),
-            action,
+            title,
+            item["script"]
+            + " · PID "
+            + str(item["pid"])
+            + "\n"
+            + tr("将请求结束此任务的进程组。未保存的进度可能丢失。"),
+            title,
         ):
             return
-        if gen != self.n.generation or not self.n.active:
+        if generation != n.generation or not n.active or not item["running"]:
             return
-        transport = self.n.conn.transport
+        transport = n.conn.transport
 
         def done(lines):
-            self.w.log(tr("进程管理"), " · ".join(lines), self.n)
-            r["running"] = False
-            self.update_grid()
-            self.message.setText(
-                action + " · " + tr("成功") + " · PID " + str(r["pid"])
-            )
+            from tasks.history import persist
+
+            if len(lines) == 1 and lines[0].endswith("已发送退出请求"):
+                item.update(running=False, ended=time.time())
+                persist(w.ops, n)
+            w.ops.collect(n, True)
 
         self.run(
-            lambda: remote(transport, "end", items=[r], force=force),
+            lambda: remote(transport, "end", items=[item], boot=item["boot"]),
             done,
-            operation=action,
+            operation=title,
         )

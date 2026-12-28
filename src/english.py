@@ -2120,3 +2120,36 @@ MESSAGES["会话已变化"] = "Session changed"
 MESSAGES["事件状态已变化，请刷新"] = "Incident changed. Refresh to continue."
 MESSAGES["最近触发"] = "Last triggered"
 MESSAGES.update({"{0} 个进程": "{0} processes", "未登记目录": "No registered folders"})
+
+MESSAGES.update({
+    "{0} / {1} 块磁盘空间不足": "{0} of {1} disks low on space",
+    "仅剩 0 B": "0 B free",
+    "停止任务": "Stop task",
+    "先结束原进程组，再启动新任务。未保存的进度可能丢失。": "Stop the existing process group before restarting. Unsaved work may be lost.",
+    "只移除此设备上的记录，操作无法撤销。": "Permanently remove this record from this device only.",
+    "启动脚本或等待远端任务采样": "Start a script or wait for a remote task sample",
+    "外部发现": "External",
+    "将请求结束此任务的进程组。未保存的进度可能丢失。": "Request termination of this task's process group. Unsaved work may be lost.",
+    "所有磁盘": "All disks",
+    "断开 SSH 后继续执行。保留最近的标准输出与错误输出。": "Runs after SSH disconnects. Keeps recent standard output and errors.",
+    "断开 SSH 后继续执行。可在任务管理中打开会话。": "Runs after SSH disconnects. Open the session in Tasks.",
+    "无可读取的输出": "No readable output",
+    "日志文件无效": "Invalid log file",
+    "日志目录权限无效": "Check log directory permissions",
+    "暂无输出": "No output yet",
+    "服务器已重启，请刷新": "The server restarted. Please refresh.",
+    "本软件启动": "Managed",
+    "每台服务器独立判断。仅统计可写磁盘，重复挂载只计一次。": "Each server is checked separately. Each writable file system counts once.",
+    "父进程链": "Parent processes",
+    "磁盘数量": "Disk count",
+    "移除记录": "Remove record",
+    "等待完整采样": "Waiting for a full sample",
+    "结束时间": "End time",
+    "至少指定数量": "At least",
+    "请重新填写脚本参数": "Re-enter the script arguments",
+    "运行日志": "Output",
+    "进入 tmux": "View tmux",
+    "进程树": "Process tree",
+    "重启任务": "Restart",
+    "重新运行": "Run again",
+})

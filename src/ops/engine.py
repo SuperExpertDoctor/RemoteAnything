@@ -28,6 +28,9 @@ class State:
     deadline: float = 0
     disk_next: float = 0
     pane_next: float = 0
+    sample_started: float = 0
+    missing: set = field(default_factory=set)
+    job_traces: dict = field(default_factory=dict)
     frame: dict = field(default_factory=dict)
     last: dict = field(default_factory=dict)
     groups: dict = field(default_factory=dict)
@@ -48,6 +51,8 @@ class State:
         self.policy.reset()
         self.frame = {}
         self.groups = {}
+        self.missing.clear()
+        self.job_traces.clear()
         self.last = {}
         self.pending = {}
         self.deferred.clear()
@@ -65,7 +70,16 @@ def sample(transport, managed, options, panes, registry, previous, cancel):
         "items": [
             {
                 k: r[k]
-                for k in ("uid", "pid", "start", "name", "mode", "token")
+                for k in (
+                    "uid",
+                    "pid",
+                    "start",
+                    "name",
+                    "mode",
+                    "token",
+                    "boot",
+                    "receipt",
+                )
                 if k in r
             }
             for r in managed
@@ -136,6 +150,9 @@ class Engine:
         self.w.preferences.setValue("ops/" + key, store.encode(data))
 
     def state(self, n):
+        from tasks.history import restore
+
+        restore(self, n)
         key = self.w.log_key(n)
         st = self.states.get(n)
         if not st or st.key != key or st.generation != n.generation:
@@ -262,6 +279,8 @@ class Engine:
 
     def refresh(self, n, sample=False):
         v = self.view
+        if self.w.page == 2 and n.task_page == 4 and hasattr(n, "task_view"):
+            v = n.task_view()
         if v and isValid(v) and v.isVisible() and getattr(v, "n", None) is n:
             if sample and self.w.page in (12, 13, 14):
                 if hasattr(v, "update_target"):
@@ -278,7 +297,10 @@ class Engine:
                     self.reset(n, "SSH 中断")
                 continue
             view = (
-                self.w.filter is n
+                (
+                    self.w.filter is n
+                    or (self.w.page == 2 and not self.w.filter and n.task_page == 4)
+                )
                 and self.w.page in (2, 11, 12, 13, 14)
                 and self.w.isVisible()
                 and self.w.screens.currentWidget() is self.w.root
@@ -354,6 +376,7 @@ class Engine:
             s.groups = {}
             s.frame = {}
             s.error = msg
+            s.missing.clear()
             s.touched = time.time()
             self.refresh(n, sample=True)
 
@@ -365,6 +388,10 @@ class Engine:
                 s.pane_next = time.time() + 20
             s.error = "" if frame["complete"] else "进程较多，采样不完整"
             s.frame, s.groups = frame, groups
+            s.sample_started = now
+            from tasks.history import reconcile
+
+            reconcile(self, n, s)
             s.last = {x["key"]: x for x in frame["rows"]} if frame["complete"] else {}
             s.touched = time.time()
             if self.enabled(n):

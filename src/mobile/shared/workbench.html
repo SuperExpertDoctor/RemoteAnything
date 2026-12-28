@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-ire0goX6bTS9wQUXEKx0hIt7ndw3yo5Da34XFbCFcLU='; img-src blob: data:; media-src blob: data:; base-uri 'none'; form-action 'none'; frame-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-KVn7H0gJb0iQdN4GYMI9o3DFmb9bKM9bhkoub5cWLkc='; img-src blob: data:; media-src blob: data:; base-uri 'none'; form-action 'none'; frame-src 'none'">
 <title>RemoteAnything</title>
 <style>
 :root{color-scheme:light dark;--bg:#f3f6fc;--paper:#fff;--ink:#162949;--muted:#566987;--rule:#dce4f2;--brand:#3058e3;--tint:#ebf0ff;--ok:#037768;--bad:#ba2740;--soft:#e3f7f1;--danger:#ffedf1;--dark:#121e35;--f:15px}
@@ -153,7 +153,10 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-vis
 .opsTab{display:grid;grid-template-columns:minmax(0,1fr);gap:5px;justify-items:start;padding:12px;border-radius:13px;text-align:left}
 .opsTab b{color:var(--brand)}
 .opsMini{font-size:12px}
-.opsHint{position:relative;box-shadow:0 8px 35px rgba(23,42,87,.19);z-index:1;width:100%}
+.opsHint{position:fixed;bottom:calc(14px + env(safe-area-inset-bottom));right:12px;width:min(362px,calc(100vw - 24px));box-shadow:0 10px 32px rgba(23,42,87,.19);z-index:6;overflow:hidden}
+.opsHint:after{content:'';position:absolute;inset:auto 0 0;height:3px;transform-origin:left;background:var(--brand);animation:shrink 5s linear forwards}
+@keyframes shrink{to{transform:scaleX(0)}}
+@media(hover:hover){.opsHint:hover:after{animation-play-state:paused}}
 .opsHint h3{font-size:16px;line-height:1.35}
 .opsStatus{background:var(--bg);padding:10px;border-radius:10px;white-space:pre-wrap}
 .opsStatus.failure{background:var(--danger);color:var(--bad)}
@@ -943,7 +946,7 @@ const control=(()=>{
  const signs={'>':(a,b)=>a>b,'≥':(a,b)=>a>=b,'<':(a,b)=>a<b,'≤':(a,b)=>a<=b,'=':(a,b)=>a===b};
  const scopes={job:'单个任务',pid:'单个进程',member:'成员汇总'};
  const seed=(name,m,limit,secs)=>({name,conds:[[m,'>',limit]],hold:secs,cool:600,who:'job',all:true,enabled:false,ai:false,only:'',exclude:''});
- const fresh=()=>({version:1,collect:false,interval:10,popup:true,members:[],cases:[],audit:[],records:[],rules:[
+ const fresh=()=>({version:1,diskLimit:5,diskMinimum:0,diskSamples:3,collect:false,interval:10,popup:true,members:[],cases:[],audit:[],records:[],rules:[
    seed('任务内存上限','rss',32,120),seed('单任务 GPU 配额','cards',2,90),
    {...seed('占卡空闲提醒','util',5,600),conds:[['util','<',5],['vram','>',1]]}
  ]});
@@ -955,7 +958,7 @@ const control=(()=>{
  const compact=v=>Number.isFinite(v)?Number(v.toFixed(2)).toString():'—';
  const units=(k,v)=>compact(v)+' '+measures[k][1];
  const trendLabel=t=>new Date(t*1000).toTimeString().slice(0,8);
- const mode=r=>({unknown:'未知',undefined:'未知'}[r.origin]||r.origin||'未知')+(['tty','ancestry','marker'].includes(r.evidence)?' · 推测':'');
+ const mode=r=>r.origin&&r.origin!=='unknown'?r.origin:'-';
  const write=(action,label)=>post({id:0,kind:'report',action,payload:'{}',label,elevate:false});
  const keyOf=r=>r.script||r.name||('PID '+r.pid);
  const valueSum=(items,k)=>items.every(r=>Number.isFinite(r[k]))?items.reduce((n,r)=>n+r[k],0):null;
@@ -975,11 +978,38 @@ const control=(()=>{
  }
  function open(text){
    try{const data=JSON.parse(text);if(data?.version===1)cfg={...fresh(),...data}}catch(_){}
+   for(const j of cfg.launches||[]){
+     if(!j.receipt||!j.boot)continue;
+     const live=jobs.find(x=>x.pid===j.pid&&x.start===j.start&&x.boot===j.boot&&x.uid===j.uid);
+     if(live)Object.assign(live,{...j,alive:live.alive,watched:live.watched});
+     else if(jobs.length<32)jobs.push({...j,points:[],misses:0});
+   }
    for(const e of cfg.cases)if(e.status==='待复核')e.status='待核实';
    if(cfg.collect){cfg.audit.unshift({t:Date.now()/1000,text:'重开工作区 · 前次采样已断开'})}
  }
  function audit(text,id=''){
    cfg.audit.unshift({t:Date.now()/1000,text:strip(text),id});persist();
+ }
+ function remember(){
+   cfg.launches=jobs.filter(j=>j.receipt&&j.boot).map(({pid,uid,start,boot,receipt,script,name,mode,cwd,interpreter,alive,watched,since,has_args})=>
+     ({pid,uid,start,boot,receipt,script:script?.length<=600?script:'',name,mode,cwd,interpreter,alive,watched,since,has_args}));
+   persist();
+ }
+ let diskStreak=0,diskSent=false;
+ function storageAlert(storage){
+   if(!storage){diskStreak=0;return}
+   const [volumes,complete]=storage;
+   const low=volumes.filter(v=>cfg.diskLimit?v[1]<cfg.diskLimit*2**30:v[1]===0);
+   const hit=cfg.diskMinimum?low.length>=cfg.diskMinimum:complete&&volumes.length>0&&low.length===volumes.length;
+   if(!hit){
+     diskStreak=0;
+     if(complete||(!cfg.diskMinimum&&low.length<volumes.length))diskSent=false;
+     return;
+   }
+   if(diskSent||++diskStreak<cfg.diskSamples)return;
+   diskSent=true;
+   const msg=low.length+' / '+volumes.length+' 块磁盘空间不足';
+   audit(msg);emit(msg,low.slice(0,4).map(([p,v])=>p+' · '+(v/2**30).toFixed(2)+' GiB').join('　'),null);
  }
  function emit(title,info,entry,ai=false){
    if(!live||ai&&procPage==='cases'&&entry.id===selected)return;
@@ -987,9 +1017,10 @@ const control=(()=>{
    write(ai?'ai':'review',title);
    document.querySelector('.opsHint')?.remove();clearTimeout(hintTimer);
    const message=box('opsHint opsSignal stack',spread(node('h3','',title),ib('close','关闭',()=>message.remove())),
-     txt(info,'note'),btn('查看复核',()=>{message.remove();selectedRule=0;selected=entry.id;scope='all';showProcess('cases')},'on'));
-   panel.insertBefore(message,procContent);
-   hintTimer=setTimeout(()=>message.remove(),10000);
+     txt(info,'note'),entry?btn('查看复核',()=>{message.remove();selectedRule=0;selected=entry.id;scope='all';showProcess('cases')},'on'):null);
+   document.body.append(message);
+   message.onanimationend=()=>message.remove();
+   if(getComputedStyle(message,'::after').animationName==='none')hintTimer=setTimeout(()=>message.remove(),5000);
  }
  function urlOf(base){
    const raw=base.trim().replace(/\/+$/,'');
@@ -1108,6 +1139,7 @@ const control=(()=>{
      for(const c of cfg.cases)if(c.status==='待复核'){c.status='待核实';changed=true}
      if(changed)persist();
    }
+   storageAlert(f.storage);
    boot=f.boot;stamp=f.stamp;sampledAt=Date.now()/1000;
    const g=new Map();
    for(const [pid,i,v,u] of f.gpu||[]){if(!g.has(pid))g.set(pid,[]);g.get(pid).push([i,v,u])}
@@ -1123,6 +1155,15 @@ const control=(()=>{
    });
    last=f.complete?new Map(list.map(r=>[r.key,r])):null;
    const order=(a,b)=>(b.cards||0)-(a.cards||0)||b.rss-a.rss;
+   if(f.complete){
+     let changed=false;
+     for(const j of jobs.filter(v=>v.alive&&v.receipt&&!v.watched)){
+       const match=list.some(r=>r.uid===j.uid&&r.pid===j.pid&&r.start===j.start&&j.boot===boot);
+       j.misses=match?0:j.misses+1;
+       if(j.misses>=2){j.alive=false;changed=true}
+     }
+     if(changed)saveJobs();
+   }
    tasks=grouped(list,'job').sort(order);members=grouped(list,'member').sort(order);
    procs=f.rows.sort((a,b)=>b.rss-a.rss);loadedProcs=true;
    if(cfg.collect){
@@ -1223,7 +1264,7 @@ const control=(()=>{
    inFlight=true;
    if(manual)feedback('正在采样…','busy');
    try{
-     const f=await agent('survey',{items:jobs.filter(r=>r.token&&r.alive).map(r=>({...identity(r),mode:r.mode})),limit:1000,gpu:true,others:includeOthers});
+     const f=await agent('survey',{items:jobs.filter(r=>(r.token||r.receipt)&&r.alive).map(r=>({...identity(r),mode:r.mode})),limit:1000,gpu:true,storage:true,others:includeOthers});
      if(!live)return;
      acceptSurvey(f);
      if(manual&&f.complete)feedback('已更新 · '+list.length+' 个进程','ok');
@@ -1238,7 +1279,7 @@ const control=(()=>{
        persist();
      }
    }catch(e){
-     last=null;streak.clear();for(const c of cfg.cases)if(c.status==='待复核')c.status='待核实';persist();failure(e,'进程采样')
+     diskStreak=0;last=null;streak.clear();for(const c of cfg.cases)if(c.status==='待复核')c.status='待核实';persist();failure(e,'进程采样')
    }finally{inFlight=false;timerOn()}
  }
  function register(){
@@ -1275,10 +1316,14 @@ const control=(()=>{
      b.append(spread(txt(s.name,'ink'),note('PID '+s.pid)),spread(note('GPU '+(s.cardIds?.join('/')||'—')),note(compact(s.rss)+' GiB RSS')));
      return b;
    });
-   modal(keyOf(r),[flow(badge(mode(r)),txt(r.member),note(r.user)),box('wrap',r.cwd),
+   const launched=r.managed&&jobs.find(j=>j.pid===r.pid&&j.start===r.start&&r.boot===j.boot&&r.uid===j.uid&&j.alive&&j.receipt);
+   const pop=modal(keyOf(r),[flow(badge(mode(r)),txt(r.member),note(r.user)),box('wrap',r.cwd),
      cols(stat('GPU',r.cards??'—'),stat('显存 GiB',compact(r.vram)),stat('内存 GiB',compact(r.rss))),
      r.tmux?note('tmux · '+r.tmux.session):null,
      note('启动依据 · '+({pane:'tmux 窗格',record:'本次启动标记',ancestry:'父进程树',tty:'关联终端',marker:'启动标记',cgroup:'系统控制组'}[r.evidence]||'未识别')),
+     flow(r.tmux||launched&&launched.mode==='nohup'?btn('运行日志',()=>jobOutput(r.tmux?r:launched),'on'):null,
+       launched?btn('结束任务',()=>{pop.close();return stopProc({...r,...identity(launched)})},'warn'):null,
+       launched?.script?btn('重启任务',()=>{pop.close();repeatJob(launched)}):null),
      h('工作进程 · '+total.length),box('',rows)]);
  }
  function gauge(value,total,col){
@@ -1288,7 +1333,7 @@ const control=(()=>{
  function resourceCard(r,i,peak){
    const b=btn('',()=>showTask(r),'opsCard');
    b.append(spread(row(dot(colors[i%colors.length]),txt(keyOf(r),'ink clip')),badge(mode(r))),
-     spread(note(r.member+' · PID '+r.pid),note('GPU '+(r.cardIds?.join('/')||'—'))),
+     spread(note((r.managed?'本软件':'外部')+' · '+r.member+' · PID '+r.pid),note('GPU '+(r.cardIds?.join('/')||'—'))),
      gauge(r.rss,peak,colors[i%colors.length]),
      spread(note('RSS '+units('rss',r.rss)),note('显存 '+units('vram',r.vram))));
    return b;
@@ -1331,19 +1376,27 @@ const control=(()=>{
      people.length?box('',people.map(p=>memberCard(p,peaks))):blank('登记目录后查看任务归属'));
    content(procContent,box('stack opsPeople'+(people.length<=2?' opsShort':''),top,detail));
  }
- let jobFilter='',jobMode='';
+ let jobFilter='',jobMode='',jobSource='';
+ function isTask(r){return r.managed||r.script||r.launcher||r.cards||['tmux','screen','nohup','Slurm'].includes(r.origin)||r.children.length>1}
  function renderJobs(){
    const cards=new Set(list.flatMap(x=>x.cardIds||[])),pending=cfg.cases.filter(e=>['待复核','待核实'].includes(e.status)).length;
-   const top=card(spread(h('任务概览'),ib('reload','刷新任务',()=>poll())),cols(stat('任务',tasks.length),stat('占用 GPU',list.some(x=>x.cards!=null)?cards.size:'—'),stat('待复核',pending)),
+   const top=card(spread(h('任务管理'),row(ib('reload','刷新任务',()=>poll()),btn('启动脚本',()=>showProcess('launch'),'main'))),cols(stat('任务',tasks.filter(isTask).length),stat('占用 GPU',list.some(x=>x.cards!=null)?cards.size:'—'),stat('待复核',pending)),
       note((stamp?trendLabel(stamp)+' 更新  ·  ':'')+(cfg.collect?cfg.interval+' 秒采样':'仅查看实时数据')));
    const find=input('搜索任务、PID 或成员',jobFilter);
-   const source=select([['','全部来源'],...[...new Set(tasks.map(r=>r.origin))].map(m=>[m,m==='unknown'?'未知':m])],jobMode,v=>{jobMode=v;renderJobs()},'启动方式');
+   const source=select([['','全部来源'],...[...new Set(tasks.map(r=>r.origin))].map(m=>[m,m==='unknown'?'-':m])],jobMode,v=>{jobMode=v;renderJobs()},'启动方式');
    source.style.maxWidth='40%';
    const result=box('');
    function fill(){
-     const active=tasks.filter(r=>(!jobMode||r.origin===jobMode)&&r.children.some(v=>[v.pid,v.cwd,v.script,v.name,v.member,v.user].join(' ').toLowerCase().includes(jobFilter.toLowerCase())));
+     const active=tasks.filter(isTask).filter(r=>(!jobSource||(jobSource==='local'?r.managed:jobSource==='external'?!r.managed:false))&&(!jobMode||r.origin===jobMode)&&r.children.some(v=>[v.pid,v.cwd,v.script,v.name,v.member,v.user].join(' ').toLowerCase().includes(jobFilter.toLowerCase())));
      const peak=Math.max(...active.map(r=>r.rss),1);
      content(result,...active.slice(0,batchLimit).map((r,i)=>resourceCard(r,i,peak)));
+     if(jobSource==='history'){
+       const past=jobs.filter(j=>j.receipt&&!j.alive&&(!jobMode||j.mode===jobMode)&&[j.name,j.script,j.pid].join(' ').toLowerCase().includes(jobFilter.toLowerCase()));
+       content(result,...past.map(j=>card(spread(h(j.script?.split('/').pop()||j.name),badge('已结束')),note('PID '+j.pid+' · '+j.mode),
+         flow(j.mode==='nohup'?btn('运行日志',()=>jobOutput(j)):null,j.script?btn('重新运行',()=>repeatJob(j),'on'):null,
+           btn('移除记录',()=>{jobs=jobs.filter(v=>v!==j);saveJobs();fill()},'flat')))));
+       if(!past.length)result.append(blank('暂无已结束的启动记录'));return;
+     }
      if(!active.length)result.append(blank(inFlight&&!stamp?'正在采样…':'暂无匹配任务'));
      if(batchLimit<active.length)result.append(btn('显示更多',()=>{batchLimit+=24;fill()},'flat'));
    }
@@ -1351,7 +1404,7 @@ const control=(()=>{
    content(procContent,box('opsWide',stack(top,card(spread(h('管理'),btn('设置',settings,'flat')),
      box('opsTools',...['people','records','cases','audit'].map((k,i)=>{
        const b=btn('',()=>showProcess(k),'opsTab');b.append(node('b','',['用户管理','进程历史','异常复核','处置记录'][i]),note([cfg.members.length+' 个目录',cfg.collect?'采样中':'查看记录',pending+' 待复核',cfg.audit.length+' 条'][i]));return b;
-     })))),card(row(find,source),result)));
+     })))),card(segment([['','运行中'],['local','本软件'],['external','外部'],['history','历史']],jobSource,v=>{jobSource=v;renderJobs()}),row(find,source),result)));
  }
  function renderRecords(){
    const filter=input('名称、成员、PID 或启动方式',filterName),table=box('');
@@ -1521,6 +1574,11 @@ const control=(()=>{
  function resetRules(){for(const c of cfg.cases)if(c.status==='待复核')c.status='待核实';streak.clear();cooldown.clear();audit('管理规则已更新');timerOn(300)}
  function settings(){
    const go=fn=>()=>{pop.close();fn()};
+   function diskOption(key,title,min,max){
+     const v=input('',cfg[key]);v.type='number';v.min=min;v.max=max;
+     v.onchange=()=>{cfg[key]=Math.min(max,Math.max(min,Math.floor(Number(v.value)||0)));v.value=cfg[key];diskStreak=0;diskSent=false;persist()};
+     return field(title,v);
+   }
    const rules=stack(...cfg.rules.map((r,i)=>{
      const b=btn('',go(()=>ruleEditor(r,i)),'opsCard');
      b.append(spread(txt(r.name,'ink'),badge(r.enabled?'启用':'暂停',r.enabled?'ok':'')),ruleSummary(r));return b;
@@ -1530,6 +1588,9 @@ const control=(()=>{
      field('采样间隔',select([5,10,15,30,60].map(x=>[x,x+' 秒']),cfg.interval,v=>{cfg.interval=Number(v);persist();timerOn()})),
      check('弹出资源异常提醒',cfg.popup,v=>{cfg.popup=v;persist()}),
      note('当前进程工作区可见时采样。切到后台会暂停，恢复后重新计时。')),
+     card(h('磁盘空间预警'),diskOption('diskLimit','单盘可用空间低于 (GiB)，0 表示用尽',0,100000),
+       diskOption('diskMinimum','至少几块磁盘，0 表示所有磁盘',0,128),diskOption('diskSamples','连续采样次数',1,100),
+       note('进程工作区可见时随任务采样。数据缺失不视为用尽。')),
      btn('AI 管理 · '+(llm.on?'已启用':'已关闭'),go(aiSheet),'on'),
      spread(h('管理规则'),btn('新建规则',go(()=>ruleEditor(seed('新规则','rss',32,120),-1)),'flat',cfg.rules.length>=12)),rules,
      btn('清除本机管理数据',async()=>{
@@ -1550,8 +1611,8 @@ const control=(()=>{
    if(page==='audit')content(procContent,card(h('处置记录'),cfg.audit.length?stack(...cfg.audit.map(a=>spread(txt(a.text),note(when(a.t))))):blank('暂无处置记录')));
  }
  function nav(page){
-   const states=[['jobs','概览'],['list','进程'],['watch','监视'],['launch','启动'],['ports','端口'],['people','成员'],['records','历史'],['cases','复核'],['audit','记录']];
-   const rail=box('rail opsBar',...states.map(([k,t])=>btn(t,()=>showProcess(k),k===page?'on':'')));
+   const states=[['jobs','任务管理'],['list','进程列表'],['watch','进程监视'],['ports','端口'],['people','成员'],['records','历史'],['cases','复核'],['audit','记录']];
+   const rail=box('rail opsBar',...states.map(([k,t])=>btn(t,()=>showProcess(k),k===page||page==='launch'&&k==='jobs'?'on':'')));
    requestAnimationFrame(()=>{
      const b=rail.querySelector('.on');
      if(!b||!b.isConnected)return;
@@ -1561,8 +1622,8 @@ const control=(()=>{
    });
    return box('opsNav',rail,settingsButton());
  }
- function pause(){last=null;streak.clear();clearTimeout(sampleTimer);clearTimeout(hintTimer);document.querySelector('.opsHint')?.remove();apiGeneration++}
- return {nav,open,render,timerOn,poll,settings,audit,pause,entered(page){
+ function pause(){diskStreak=0;last=null;streak.clear();clearTimeout(sampleTimer);clearTimeout(hintTimer);document.querySelector('.opsHint')?.remove();apiGeneration++}
+ return {nav,open,render,timerOn,poll,settings,audit,pause,remember,resetJobs(){jobFilter=jobMode=jobSource=''},entered(page){
    render(page);
    if(['jobs','people','cases'].includes(page)&&(!last||Date.now()/1000-sampledAt>cfg.interval))poll(false);
    else timerOn()
@@ -1573,16 +1634,17 @@ const control=(()=>{
 let procPage='list',procs=[],jobs=[],includeOthers=false,processSearch='',ports='',batchLimit=32,loadedProcs=false;
 const procContent=box('stack');
 function identity(r){
-  const {pid,start,uid,name,token}=r;
-  return {pid,start,uid,name,...(token?{token}:{})};
+  const {pid,start,uid,name,token,receipt,boot}=r;
+  return {pid,start,uid,name,boot,receipt,...(token?{token}:{})};
 }
 const agent=(action,body={},label='',admin=false)=>request('agent',action,body,label,admin);
 function saveJobs(){
-  const list=jobs.map(j=>({...identity(j),alive:j.alive,watched:j.watched,mode:j.mode||'',session:j.session||''}));
+  control.remember();
+  const list=jobs.map(j=>({...identity(j),token:undefined,alive:j.alive,watched:j.watched,mode:j.mode||'',session:j.session||''}));
   post({id:0,kind:'watch',action:'save',payload:JSON.stringify(list),label:'',elevate:false});
 }
 function addWatch(r,watched=true){
-  const prior=jobs.find(j=>j.pid===r.pid&&j.start===r.start);
+  const prior=jobs.find(j=>j.pid===r.pid&&j.start===r.start&&j.boot===r.boot&&j.uid===r.uid);
   if(prior)prior.watched=watched;
   else{
     if(jobs.length>=32)throw new Error('已保留 32 条记录，请先移除旧记录');
@@ -1600,7 +1662,7 @@ async function stopProc(r,force=false,port=0,admin=false){
   return perform(action,async()=>{
     const result=await agent('end',{items:[identity(r)],force,port},action+'\n'+detail,admin||r.foreign);
     if(result.some(t=>/跳过|无法|受保护|仍在运行|未释放/.test(t)))throw new Error(result.join('\n'));
-    for(const j of jobs)if(j.pid===r.pid&&j.start===r.start)j.alive=false;
+    for(const j of jobs)if(j.pid===r.pid&&j.start===r.start&&j.uid===r.uid&&j.boot===r.boot)j.alive=false;
     saveJobs();loadedProcs=false;
     if(procPage==='ports')await inspectPort(false);
     else if(procPage==='list')await loadProcesses(false);
@@ -1609,7 +1671,7 @@ async function stopProc(r,force=false,port=0,admin=false){
   });
 }
 function detail(r){
-  const who=stack(row(badge('PID '+r.pid),txt(r.user),badge(r.origin&&r.origin!=='unknown'?r.origin:r.mode||'未知')),r.tmux?note('tmux · '+r.tmux.session):null,note('工作目录'),box('wrap',r.cwd),note('启动时间'),txt(when(r.since)),
+  const who=stack(row(badge('PID '+r.pid),txt(r.user),badge(r.origin&&r.origin!=='unknown'?r.origin:r.mode||'-')),r.tmux?note('tmux · '+r.tmux.session):null,note('工作目录'),box('wrap',r.cwd),note('启动时间'),txt(when(r.since)),
     box('grid stats',stat('平均 CPU',r.cpu+'%'),stat('RSS · MiB',val(r.rss)),stat('进程组',r.pgid)));
   const pop=modal(r.name,[who,flow(
     btn('监视',()=>{pop.close();addWatch(r);showProcess('watch');feedback('已加入监视','ok')},'main',r.foreign),
@@ -1634,8 +1696,8 @@ function renderProcesses(){
     if(!rows.length)list.append(blank('暂无匹配的进程'));
     for(const r of rows.slice(0,batchLimit)){
       const b=btn('',()=>detail(r),'commit');
-      b.append(row(txt(r.name,'ink grow clip'),note('PID '+r.pid)),
-        spread(note(r.user+' · '+(r.origin&&r.origin!=='unknown'?r.origin:'未知')),txt(r.cpu+'% CPU · '+val(r.rss)+' MiB','note')));
+      b.append(row(txt(r.name,'ink grow clip'),note('PID '+r.pid+(r.ppid?' · PPID '+r.ppid:''))),
+        spread(note(r.user+' · '+(r.origin&&r.origin!=='unknown'?r.origin:'-')),txt(r.cpu+'% CPU · '+val(r.rss)+' MiB','note')));
       b.style.width='100%';list.append(box('item',b));
     }
     if(rows.length>batchLimit)list.append(btn('显示更多',()=>{batchLimit+=32;fill()},'flat'));
@@ -1646,7 +1708,8 @@ function renderProcesses(){
 async function watchTick(){
   if(!jobs.length){if(procPage==='watch')renderWatches();return}
   try{
-    const list=jobs.slice(),rows=await agent('watch',{items:list.map(identity)});
+    const list=jobs.filter(j=>j.alive&&j.watched);if(!list.length)return;
+    const rows=await agent('watch',{items:list.map(identity)});
     let changed=false;
     list.forEach((j,i)=>{
       const r=rows[i];
@@ -1662,25 +1725,36 @@ async function watchTick(){
     });
     if(changed)saveJobs();if(procPage==='watch')positioned(renderWatches);
   }catch(e){failure(e,'进程监视')}
-  finally{if(jobs.some(j=>j.alive))schedule(watchTick,5000)}
+  finally{if(jobs.some(j=>j.alive&&j.watched))schedule(watchTick,5000)}
 }
 function renderWatches(){
   if(procPage!=='watch')return;
-  content(procContent,spread(h('监督与启动记录'),note(jobs.length+' / 32')), ...jobs.map(j=>{
+  const watched=jobs.filter(j=>j.watched);
+  content(procContent,spread(h('进程监视'),note(watched.length+' / 32')), ...watched.map(j=>{
     const state=j.alive?(j.misses?'待确认':'运行中'):'已退出';
     return card(spread(h(j.name),badge(state,j.alive?'ok':'')),note(['PID '+j.pid,j.mode,j.session].filter(Boolean).join(' · ')),
       j.cwd?note(j.cwd):null,j.watched&&j.points.length?stack(spread(note('RSS · MiB'),txt(val(j.rss),'ink')),
         seriesPlot([{values:j.points,col:colors[0]}],j.points.at(-1)[0])):null,
-      flow(j.alive?btn(j.watched?'取消监视':'加入监视',()=>{j.watched=!j.watched;saveJobs();renderWatches()},'on'):null,
+      flow(j.alive?btn(j.watched?'取消监视':'加入监视',()=>{j.watched=!j.watched;if(!j.watched&&!j.receipt)jobs=jobs.filter(v=>v!==j);saveJobs();renderWatches()},'on'):null,
         j.alive&&j.user?btn('停止',()=>stopProc(j),'warn'):null,
-        btn('移除记录',()=>{jobs=jobs.filter(r=>r!==j);saveJobs();renderWatches()},'flat')));
+        !j.receipt?btn('移除记录',()=>{jobs=jobs.filter(r=>r!==j);saveJobs();renderWatches()},'flat'):null));
   }));
-  if(!jobs.length)procContent.append(card(blank('从进程列表添加监视，或启动一个脚本。'),btn('启动脚本',()=>showProcess('launch'),'on')));
+  if(!watched.length)procContent.append(card(blank('从进程列表添加监视，或启动一个脚本。'),btn('启动脚本',()=>showProcess('launch'),'on')));
 }
+async function jobOutput(j){
+  await perform('读取运行日志',async()=>{
+    const r=await agent('output',{items:[{...identity(j),mode:j.mode}],pane_id:j.tmux?.pane_id,session_id:j.tmux?.session_id});
+    modal('运行日志',[code(r.text||'暂无输出')]);
+  });
+}
+let restartTarget=null;
+function repeatJob(j){restartTarget=j;showProcess('launch')}
 function launcher(){
+  const targetJob=restartTarget;restartTarget=null;
   const script=input('例如 ~/train.py 或 /data/run.sh'),workspace=input('默认使用脚本所在目录'),args=input('可选，含空格的参数请加引号');
   const picker=stack(),tools=box('flow'),go=btn('启动脚本',launch,'main',true);
   let caps,mode='',exe='',watch=true,custom=input('解释器绝对路径');
+  if(targetJob){script.value=targetJob.script;workspace.value=targetJob.cwd||'';mode=targetJob.mode;exe=targetJob.interpreter||''}
   const detect=()=>{
     const target=workspace.value.trim()||script.value.trim().split('/').slice(0,-1).join('/');
     return perform('检测远程环境',async()=>{
@@ -1711,16 +1785,23 @@ function launcher(){
     const body={script:script.value.trim(),cwd:workspace.value.trim(),mode,interpreter:exe==='manual'?custom.value.trim():exe,args:args.value};
     if(/\.py$/i.test(body.script)&&!body.interpreter)throw new Error('请选择 Python 解释器');
     const desc=[body.script,mode+' · '+(/\.sh$/i.test(body.script)?'Bash':body.interpreter),body.cwd,body.args].filter(Boolean).join('\n');
-    if(!await ask('确认启动',desc,'启动'))return;
+    if(targetJob?.has_args&&!args.value.trim())throw new Error('请重新输入原任务参数');
+    const restart=targetJob?.alive;
+    if(!await ask(restart?'确认先停止原任务并重新启动？':'确认启动',desc,restart?'重启任务':'启动',restart))return;
     await perform('启动脚本',async()=>{
+      if(restart){
+        const result=await agent('end',{items:[identity(targetJob)]},'停止原任务 · PID '+targetJob.pid);
+        if(!result[0]?.endsWith('已发送退出请求'))throw new Error(result.join(' · '));
+        targetJob.alive=false;saveJobs();
+      }
       const r=await agent('launch',body,'在当前账户启动\n'+desc);
-      addWatch(r,watch&&r.running);control.audit('启动脚本 · PID '+r.pid+' · '+mode);loadedProcs=false;
+      r.since=Date.now()/1000;addWatch(r,watch&&r.running);control.audit('启动脚本 · PID '+r.pid+' · '+mode);loadedProcs=false;
       if(!r.running&&r.code!==0)throw new Error('脚本提前退出，请检查参数和运行环境');
-      showProcess('watch');return r.running?'PID '+r.pid:'已完成';
+      control.resetJobs();showProcess('jobs');await control.poll();return r.running?'PID '+r.pid:'已完成';
     });
   }
   script.oninput=configure;
-  content(procContent,card(spread(h('脚本启动'),btn('重新检测',detect,'on')),field('远程脚本',script),field('工作目录',workspace),field('启动参数',args),picker,check('启动后自动监视',watch,v=>watch=v),go),card(h('服务器环境'),tools));
+  content(procContent,card(spread(h('脚本启动'),btn('重新检测',detect,'on')),targetJob?note('请核对脚本与环境，启动参数需重新填写。'):null,field('远程脚本',script),field('工作目录',workspace),field('启动参数',args),picker,check('启动后自动监视',watch,v=>watch=v),go),card(h('服务器环境'),tools));
   detect();
 }
 let portInput,portOutput;

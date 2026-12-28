@@ -26,7 +26,7 @@ from i18n import change_language, language, tr
 from titlebar import TitleBar
 from visual import GRAY, INK, button, frame, icon, label, layout, line
 
-VERSION = "1.9.0"
+VERSION = "1.10.0"
 MODES = {
     "ask": "每次询问",
     "tray": "最小化到系统托盘",
@@ -496,7 +496,60 @@ class Preferences(QDialog):
         checkbox(box, "notify/critical", "严重异常仍提醒", True)
         box.addStretch()
         box = page("资源告警")
-        spin(box, "alerts/free", "磁盘可用空间低于", 5, 100000, "GiB")
+        threshold = setting(box, "磁盘可用空间低于", QSpinBox())
+        threshold.setObjectName("alerts/free")
+        threshold.setRange(0, 100000)
+        threshold.setSpecialValueText(tr("仅剩 0 B"))
+        threshold.setSuffix(" GiB")
+        threshold.setValue(prefs.value("alerts/free", 5, type=int))
+        scope = setting(box, "触发条件", QComboBox())
+        scope.addItems([tr("所有磁盘"), tr("至少指定数量")])
+        count = setting(box, "磁盘数量", QSpinBox())
+        count.setObjectName("alerts/diskCount")
+        count.setRange(1, 128)
+        current = prefs.value("alerts/diskCount", 0, type=int)
+        scope.setCurrentIndex(int(current > 0))
+        count.setValue(max(1, current))
+        disk_preview = label(box, "", 13, GRAY, wrap=True)
+
+        def update_disks(*_, save=True):
+            from telemetry import disk_condition
+
+            count.setEnabled(scope.currentIndex() == 1)
+            limit = threshold.value()
+            minimum = count.value() if count.isEnabled() else 0
+            if save:
+                self.update_value("alerts/free", limit)
+                self.update_value("alerts/diskCount", minimum)
+            note = tr("每台服务器独立判断。仅统计可写磁盘，重复挂载只计一次。")
+            active = [
+                n for n in w.nodes if n.active and (not w.filter or w.filter is n)
+            ]
+            for n in active[:4]:
+                state, low = disk_condition(
+                    n.host.disks, n.host.disk_complete, limit, minimum
+                )
+                note += (
+                    "\n"
+                    + n.server.display
+                    + "  ·  "
+                    + (
+                        tr("等待完整采样")
+                        if state is None
+                        else tr("{0} / {1} 块磁盘空间不足").format(
+                            len(low), len(n.host.disks)
+                        )
+                    )
+                )
+            disk_preview.setText(note)
+
+        for signal in (
+            threshold.valueChanged,
+            scope.currentIndexChanged,
+            count.valueChanged,
+        ):
+            signal.connect(update_disks)
+        update_disks(save=False)
         spin(box, "alerts/vram", "显存占用达到", 98, 100, "%")
         spin(box, "alerts/samples", "连续样本数", 3, 100, "次")
         box.addStretch()
@@ -559,13 +612,18 @@ class Preferences(QDialog):
             w.training.clear()
             from ops.domain import DEFAULTS, examples
 
-            folder=w.ops.config["folder"]
-            preserved={k:w.preferences.value(k) for k in w.preferences.allKeys() if k.startswith(("ops/members/","ops/archives","ops/logdir"))}
-            w.ops.configure(**DEFAULTS,folder=folder,cli={},probe="")
+            folder = w.ops.config["folder"]
+            preserved = {
+                k: w.preferences.value(k)
+                for k in w.preferences.allKeys()
+                if k.startswith(("ops/members/", "ops/archives", "ops/logdir"))
+            }
+            w.ops.configure(**DEFAULTS, folder=folder, cli={}, probe="")
             w.ops.set_rules(examples())
             w.preferences.clear()
-            w.ops.save("config",w.ops.config)
-            for k,v in preserved.items():w.preferences.setValue(k,v)
+            w.ops.save("config", w.ops.config)
+            for k, v in preserved.items():
+                w.preferences.setValue(k, v)
             w.ops.discover()
             w.preferences.sync()
             if w.preferences.status() != w.preferences.Status.NoError:
@@ -590,6 +648,15 @@ class Preferences(QDialog):
         from connection import RetryPolicy
 
         self.w.preferences.setValue(key, value)
+        if key.startswith("alerts/"):
+            from notifications import Event
+
+            counters = self.w.training.resource
+            for k in list(counters):
+                if key == "alerts/samples" or k[1] == (
+                    Event.VRAM if key == "alerts/vram" else Event.DISK
+                ):
+                    counters.pop(k, None)
         self.w.policy = RetryPolicy.load(self.w.preferences)
 
     def display_editors(self):
@@ -661,7 +728,7 @@ def context_manual(w):
         return manual("ssh")
     topic = MANUAL.get(w.page, "index")
     if w.page == 2 and w.filter:
-        topic += {0: "#ports", 1: "#list", 3: "#launch", 4: "#tasks"}.get(
+        topic += {0: "#ports", 1: "#list", 4: "#tasks"}.get(
             w.filter.task_page, "#watch"
         )
     manual(topic)
@@ -676,10 +743,12 @@ def settings(w, name=None):
                 break
     dialog.exec()
     change_language(w, dialog.selector.currentData())
-    v=w.ops.view
-    if v is not None and w.page in (2,11,12,13,14):
-        if w.page==12:w.render()
-        elif w.filter is not None:w.ops.refresh(w.filter)
+    v = w.ops.view
+    if v is not None and w.page in (2, 11, 12, 13, 14):
+        if w.page == 12:
+            w.render()
+        elif w.filter is not None:
+            w.ops.refresh(w.filter)
     w.preferences.sync()
     dialog.deleteLater()
 

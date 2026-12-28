@@ -89,7 +89,7 @@ class Jobs(unittest.TestCase):
             root = Path(d)
             path = root / ("file with $ ' and ;" + extension)
             path.write_text(
-                'import time,sys\nopen("result","w").write(sys.argv[1])\ntime.sleep(16)\n'
+                'import time,sys\nprint("started",flush=True)\nopen("result","w").write(sys.argv[1])\ntime.sleep(16)\n'
                 if extension == ".py"
                 else 'printf "%s" "$1" > result\nsleep 16\n'
             )
@@ -108,7 +108,27 @@ class Jobs(unittest.TestCase):
                     "跳过", agent.act(dict(row, start=row["start"] - 1), 0, False)
                 )
                 self.assertIn("跳过", agent.act(dict(row, token="1" * 24), 0, False))
-                agent.dispatch(dict(action="end", items=[row]))
+                restored = {k: v for k, v in row.items() if k != "token"}
+                self.assertTrue(agent.same(agent.ident(row["pid"]), restored))
+                self.assertFalse(
+                    agent.same(agent.ident(row["pid"]), dict(restored, boot="bad"))
+                )
+                self.assertFalse(
+                    agent.same(
+                        agent.ident(row["pid"]), dict(restored, receipt="0" * 64)
+                    )
+                )
+                if mode == "nohup":
+                    self.assertIn(
+                        "started",
+                        agent.dispatch(dict(action="output", items=[restored]))["text"],
+                    )
+                    annotated = agent.annotate(
+                        [agent.ident(row["pid"])], [], [restored]
+                    )
+                    self.assertTrue(annotated[0]["managed"])
+                    self.assertEqual(annotated[0]["origin"], "nohup")
+                agent.dispatch(dict(action="end", items=[restored]))
                 self.assertEqual(
                     agent.dispatch(dict(action="status", items=[row])), [False]
                 )

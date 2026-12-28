@@ -4,6 +4,7 @@
 /logs/*
 !/logs/.gitkeep
 /data/
+/samples/
 /work/
 /tests/work/
 /build/

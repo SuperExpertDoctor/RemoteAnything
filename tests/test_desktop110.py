@@ -239,17 +239,89 @@ class PanelTests(unittest.TestCase):
         self.app.processEvents()
         self.tmp.cleanup()
 
-    def test_process_management_preserves_monitor_and_ports_on_switch(self):
+    def test_process_tree_keeps_ancestors_and_identity(self):
+        from tasks.task_panel import Processes
+
+        panel = Processes(self.w, self.n)
+
+        def row(pid, ppid):
+            return dict(
+                pid=pid,
+                ppid=ppid,
+                start=pid,
+                uid=10,
+                name="worker" + str(pid),
+                user="train",
+                cpu=5,
+                rss=42,
+                since=100,
+                cwd="/data",
+            )
+
+        panel.fill([row(3, 2), row(1, 0), row(2, 1), row(8, 0)])
+        self.assertEqual(panel.grid.topLevelItemCount(), 4)
+        panel.hierarchical.setChecked(True)
+        self.assertEqual(panel.grid.topLevelItemCount(), 2)
+        panel.find.setText("worker3")
+        child = panel.items[0]
+        self.assertFalse(child.parent().isHidden())
+        self.assertTrue(child.parent().isExpanded())
+        self.assertTrue(panel.items[3].isHidden())
+        child.setSelected(True)
+        self.assertEqual(panel.selected()[0]["pid"], 3)
+        panel.hierarchical.setChecked(False)
+        self.assertEqual(panel.grid.topLevelItemCount(), 4)
+        self.assertFalse(panel.selected())
+        panel.deleteLater()
+
+    def test_task_table_and_timed_notification(self):
+        from ops.views import Toast, toast, HEADS, AdaptiveGrid
+        from notifications import Event, Message
+
+        for page, columns in AdaptiveGrid.priorities.items():
+            self.assertLess(max(columns), len(HEADS[page]))
         w, n = self.w, self.n
         w.activate(n, 2)
-        self.assertIn(n, w.watch_fields)
+        w.resize(880, 625)
+        self.app.processEvents()
+        toast(w, n, Message("lab", "demo", Event.DISK, "12:34:56", detail="disk"))
+        c = w.findChild(Toast)
+        self.assertEqual(w.width() - c.geometry().right(), 17)
+        self.assertEqual(w.height() - c.geometry().bottom(), 17)
+        c.paused = True
+        before = c.remaining
+        c.last -= 6
+        c.count()
+        self.assertEqual(c.remaining, before)
+        c.paused = False
+        c.last -= 6
+        c.count()
+        self.assertTrue(c.isHidden())
+        self.assertFalse(c.timer.isActive())
+
+    def test_process_management_preserves_monitor_and_ports_on_switch(self):
+        w, n = self.w, self.n
+        from PySide6.QtWidgets import QPushButton
+        from tasks.launch import Launches
+
+        def monitor():
+            self.assertIsNotNone(w.findChild(Launches))
+            next(
+                b
+                for b in w.root.findChildren(QPushButton)
+                if b.text().strip() == "进程监视"
+            ).click()
+            self.assertIn(n, w.watch_fields)
+
+        w.activate(n, 2)
+        monitor()
         self.assertFalse(w.findChildren(Ports))
         w.view(7)
         self.assertNotIn(n, w.watch_fields)
         panel = w.findChild(Ports)
         panel.rows[0][1].setText("6010")
         w.view(2)
-        self.assertIn(n, w.watch_fields)
+        monitor()
         self.assertEqual(n.port_values[0], "6010")
         self.assertEqual(w.page, 2)
 
