@@ -2153,3 +2153,4 @@ MESSAGES.update({
     "重启任务": "Restart",
     "重新运行": "Run again",
 })
+MESSAGES.update({"全部任务": "All jobs", "历史记录": "History"})

@@ -257,6 +257,7 @@ def show_attach(w, n, r, button_widget):
         return
     generation = n.generation
     pane = r["tmux"]
+    transport = n.conn.transport
 
     def attach(result):
         if generation != n.generation or not n.active:
@@ -287,7 +288,13 @@ def show_attach(w, n, r, button_widget):
 
     w.ops.submit(
         ("attach", w.log_key(n)),
-        lambda: remote(n.conn.transport, "pane", items=[r], pane_id=pane["pane_id"]),
+        lambda: remote(
+            transport,
+            "pane",
+            items=[r],
+            pane_id=pane["pane_id"],
+            session_id=pane["session_id"],
+        ),
         attach,
         failed,
         button_widget,

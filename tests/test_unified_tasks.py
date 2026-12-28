@@ -83,6 +83,12 @@ class LedgerTests(unittest.TestCase):
         self.assertFalse(self.item["running"])
         self.engine.save.assert_called_once()
 
+    def test_english_filters(self):
+        from english import MESSAGES
+
+        for key in ("全部任务", "使用 GPU", "本软件启动", "外部发现", "历史记录"):
+            self.assertTrue(MESSAGES[key].isascii())
+
     def test_memory_bounds(self):
         state = State("server-a", sample_started=20)
         state.frame = dict(boot="boot", complete=True, stamp=40, rows=[self.item])
