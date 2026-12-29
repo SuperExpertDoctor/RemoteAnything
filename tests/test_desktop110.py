@@ -239,6 +239,72 @@ class PanelTests(unittest.TestCase):
         self.app.processEvents()
         self.tmp.cleanup()
 
+    def test_members_empty_registered_and_directory_search(self):
+        from ops.views import View
+        from i18n import tr
+        from PySide6.QtWidgets import QPushButton
+
+        registry = []
+        self.n.state = "在线"
+        with (
+            patch.object(self.w.ops, "collect"),
+            patch.object(self.w.ops, "members", return_value=registry),
+        ):
+            panel = View(self.w, self.n, 11)
+            self.addCleanup(panel.deleteLater)
+            self.assertEqual(panel.blank.text(), tr("登记远端目录后查看成员资源"))
+            self.assertFalse(panel.member_guide.isHidden())
+            self.assertTrue(
+                any(
+                    b.text() == tr("登记目录") and b.isEnabled()
+                    for b in panel.findChildren(QPushButton)
+                )
+            )
+            registry.extend(
+                [
+                    {"name": "Amy", "path": "/work/vision", "size": 2**30},
+                    {"name": "Bo", "path": "/work/control", "size": 2**31},
+                ]
+            )
+            panel.live()
+            self.assertEqual(panel.list.topLevelItemCount(), 2)
+            for query, count in [("VISION", 1), ("Bo", 1), ("absent", 0), ("", 2)]:
+                panel.search.setText(query)
+                panel.live()
+                self.assertEqual(panel.list.topLevelItemCount(), count, query)
+                self.assertEqual(panel.blank.isHidden(), count > 0)
+                self.assertTrue(panel.member_guide.isHidden())
+                if not count:
+                    self.assertEqual(
+                        panel.blank.text(), tr("暂无匹配成员，试试其他名称或目录")
+                    )
+
+    def test_history_and_audit_callbacks_do_not_read_task_filters(self):
+        from ops.views import View
+        from i18n import tr
+
+        with (
+            patch.object(self.w.ops, "collect"),
+            patch.object(self.w.ops, "submit", return_value=True) as submit,
+        ):
+            for page, empty, title in (
+                (12, ([], [], None), "暂无历史，开启持续记录后将自动保存"),
+                (14, [], "暂无处置记录"),
+            ):
+                panel = View(self.w, self.n, page)
+                self.addCleanup(panel.deleteLater)
+                submit.call_args.args[2](empty)
+                self.assertEqual(panel.blank.text(), tr(title))
+                self.assertFalse(panel.querying)
+                panel.search.setText("missing")
+                panel.update_rows()
+                submit.call_args.args[2](empty)
+                self.assertEqual(panel.blank.text(), tr("暂无匹配记录，请调整筛选条件"))
+                panel.search.clear()
+                panel.update_rows()
+                submit.call_args.args[2](empty)
+                self.assertEqual(panel.blank.text(), tr(title))
+
     def test_process_tree_keeps_ancestors_and_identity(self):
         from tasks.task_panel import Processes
 

@@ -126,7 +126,7 @@ Windows 安装包检测当前用户的正式安装记录。旧版本可更新，
 
 1. **选曲线**　勾选一个或多个 Tag。各指标可以分别设置统计区间、单位、精度和最优方向。需要比较前后区间时，复制同一个指标再修改 Step 范围。
 2. **核对数值**　每格对应某次运行的一条标量曲线。点击单元格可追溯到原始采样点。多条曲线同时匹配时，选择其中一条或将 Seed 加入分层。缺失值显示为 `—`，只有一个有效点时样本方差留空。
-3. **交付结果**　保存可复用的制表方案，复制到 Excel，或导出包含数值表、统计明细和采样点的 XLSX。还可以单独导出 CSV 或论文表格 PDF。手机和平板在本机归档上制表，支持 CSV 导出。
+3. **交付结果**　保存可复用的制表方案，复制到 Excel，或导出包含分组表、数值矩阵和统计明细的 XLSX。需要逐点复算时，选择 **原始曲线 CSV**。还可以导出论文表格 PDF。手机和平板在本机归档上制表，支持 CSV 导出。
 
 [图解与统计口径](https://superexpertdoctor.github.io/RemoteAnything.github.io/experiments.html#statistics) · [下载可复算示例（模拟 CSV、JSON 方案、XLSX、PDF）](https://superexpertdoctor.github.io/RemoteAnything.github.io/assets/statistics-example.zip)
 

@@ -671,6 +671,37 @@ class View(QFrame):
         self.blank.setAlignment(Qt.AlignCenter)
         self.blank.setMinimumHeight(68)
         self.blank.hide()
+        if page == 11:
+            self.member_guide = QFrame()
+            self.member_guide.hide()
+            b.addWidget(self.member_guide, 1)
+            area = layout(self.member_guide, True, 0, 8)
+            area.addStretch()
+            heading = label(area, tr("为共享账号登记成员目录"), 17, INK, 650, wrap=True)
+            heading.setAlignment(Qt.AlignCenter)
+            for number, title, description in (
+                (
+                    "01",
+                    "登记目录",
+                    "例如，登记 /data/team/lin 时留空姓名，成员名会自动使用 lin。",
+                ),
+                (
+                    "02",
+                    "按目录归属任务",
+                    "采样时按进程工作目录归属任务。同一成员可登记多个独立目录。",
+                ),
+                ("03", "核对用量", "选择成员查看任务、GPU 和内存。目录空间单独统计。"),
+            ):
+                band = frame(area, gap=0)
+                band.addStretch()
+                body = frame(band, "card", pad=(12, 8, 12, 8), gap=12, stretch=1)
+                body.parentWidget().setMaximumWidth(660)
+                badge(body, number, 2)
+                words = frame(body, vertical=True, gap=3, stretch=1)
+                label(words, tr(title), 13, INK, 600)
+                label(words, tr(description), 12, GRAY, wrap=True)
+                band.addStretch()
+            area.addStretch()
         row = frame(b)
         self.msg = label(row, "", 12, GRAY, 500, 1, True)
         self.prev = button(
@@ -847,8 +878,9 @@ class View(QFrame):
     def live(self):
         s = self.engine.state(self.n)
         items = s.groups.get("job" if self.page == 2 else "member", [])
+        registered = self.engine.members(self.n) if self.page == 11 else []
         if not items and self.page == 11:
-            items = domain.aggregate([], "member", self.engine.members(self.n))
+            items = domain.aggregate([], "member", registered)
         if self.page == 2:
             from tasks.history import combined
 
@@ -874,10 +906,12 @@ class View(QFrame):
             ]
         q = self.search.text().strip().casefold()
         if q:
+            matches = {m["name"] for m in registered if q in m["path"].casefold()}
             items = [
                 x
                 for x in items
-                if any(
+                if x.get("member") in matches
+                or any(
                     q in str(r.get(k, "")).casefold()
                     for r in [x, *x["children"]]
                     for k in (
@@ -913,7 +947,6 @@ class View(QFrame):
                 )
             )
         else:
-            registered = self.engine.members(self.n)
             self.directories = {}
             for entry in registered:
                 self.directories.setdefault(entry["name"], []).append(entry)
@@ -1072,24 +1105,35 @@ class View(QFrame):
         self.prev.setEnabled(self.offset > 0)
         self.next.setVisible(bool(self.offset or more))
         self.next.setEnabled(more)
-        self.blank.setVisible(not self.data)
+        guide = self.page == 11 and not self.data and not self.search.text().strip()
+        if self.page == 11:
+            self.member_guide.setVisible(guide)
+        self.blank.setVisible(not self.data and not guide)
         self.list.setVisible(bool(self.data))
         self.blank.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.box.setStretch(self.box.indexOf(self.blank), 1)
-        self.blank.setText(
-            tr(
-                {
-                    2: "暂无匹配任务"
-                    if self.search.text()
-                    or self.mode.currentData()
-                    or self.mode_task.currentData()
-                    else "启动脚本或等待远端任务采样",
-                    11: "登记远端目录后查看成员资源",
-                    12: "暂无历史，开启持续记录后将自动保存",
-                    13: "目前没有异常事件",
-                    14: "暂无处置记录",
-                }[self.page]
-            )
+        if not self.data:
+            self.blank.setText(self.empty_message())
+
+    def empty_message(self):
+        # Each page owns a different set of filter widgets.
+        query = self.search.text().strip()
+        if self.page == 2:
+            if query or self.mode.currentData() or self.mode_task.currentData():
+                return tr("暂无匹配任务")
+            return tr("启动脚本或等待远端任务采样")
+        if self.page == 11:
+            if query:
+                return tr("暂无匹配成员，试试其他名称或目录")
+            return tr("登记远端目录后查看成员资源")
+        if query or (self.page == 12 and self.mode.currentData()):
+            return tr("暂无匹配记录，请调整筛选条件")
+        return tr(
+            {
+                12: "暂无历史，开启持续记录后将自动保存",
+                13: "目前没有异常事件",
+                14: "暂无处置记录",
+            }[self.page]
         )
 
     def open(self):
