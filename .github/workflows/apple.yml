@@ -112,7 +112,7 @@ jobs:
           verify_version "$device"
           test -f "$device/probe.py"
           test -f "$device/events.py"
-          for resource in worker.py related_agent.py mobile_board.py agent.py mobile_rpc.py reader.py worktree.py workbench.html; do
+          for resource in worker.py related_agent.py mobile_board.py agent.py mobile_rpc.py artifacts.py reader.py worktree.py workbench.html; do
             test -s "$device/$resource"
           done
           test -d "$device/PlugIns/Monitor.appex"

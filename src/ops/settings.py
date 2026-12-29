@@ -509,6 +509,23 @@ def rule_editor(dlg, initial, accept):
     run_dialog(p)
 
 
+def toggle_rule(w, rule):
+    """Keep the same opt-in for automated exits in settings and the incident view."""
+    if (
+        not rule["enabled"]
+        and rule["action"] == "stop"
+        and not w.ask(tr("允许对已授权的受管任务自动请求退出？"))
+    ):
+        return
+    if rule in w.ops.rules:
+        w.ops.set_rules(
+            [
+                dict(r, enabled=not r["enabled"]) if r["id"] == rule["id"] else r
+                for r in w.ops.rules
+            ]
+        )
+
+
 def policy(dlg, out):
     e = dlg.w.ops
     row = frame(out)
@@ -656,15 +673,7 @@ def policy(dlg, out):
                 )
             )
         if what == "toggle":
-            if (
-                not r["enabled"]
-                and r["action"] == "stop"
-                and not dlg.w.ask(tr("允许对已授权的受管任务自动请求退出？"))
-            ):
-                return
-            e.set_rules(
-                [dict(x, enabled=not x["enabled"]) if x is r else x for x in e.rules]
-            )
+            toggle_rule(dlg.w, r)
         if what == "delete" and dlg.w.ask(tr("确认删除规则？") + "  " + r["name"]):
             e.set_rules([x for x in e.rules if x is not r])
         fill()
@@ -923,27 +932,58 @@ def build(dlg, page):
     policy(dlg, page("管理规则"))
     ai_panel(dlg, page("AI 管理"))
     out = page("异常提醒")
-    toggle(
+    label(out, tr("通知方式"), 15, INK, 650)
+    modes = frame(out, "settingGroup", True, (14, 11, 14, 11), 8)
+    for index, (key, title, help_text) in enumerate(
+        (
+            ("popup", "应用内弹窗", "窗口打开时在右下角显示 5 秒，悬停可暂停。"),
+            (
+                "system_popup",
+                "系统通知",
+                "最小化到任务栏或收至系统托盘时使用系统通知。",
+            ),
+            (
+                "system_private",
+                "隐藏系统通知详情",
+                "仅显示提醒类型，服务器与任务详情保留在通知中心。",
+            ),
+        )
+    ):
+        if index:
+            line(modes)
+        row = frame(modes, gap=15)
+        control = toggle(
+            row, title, e.config[key], lambda v, k=key: e.configure(**{k: v})
+        )
+        control.setObjectName("ops/" + key)
+        control.setMinimumWidth(166)
+        control.setAccessibleDescription(tr(help_text))
+        label(row, tr(help_text), 12, GRAY, 400, 1, wrap=True)
+    label(
         out,
-        "显示前台弹窗与托盘系统通知",
-        e.config["popup"],
-        lambda v: e.configure(popup=v),
+        tr("关闭弹窗不影响通知中心。系统横幅及停留时间由操作系统控制。"),
+        12,
+        GRAY,
+        wrap=True,
     )
+    line(out)
+    label(out, tr("提醒类别"), 15, INK, 650)
     for key, title in (
         ("POLICY", "资源规范异常"),
         ("ANALYSIS", "AI 分析完成"),
         ("OPERATION", "操作失败"),
     ):
-        toggle(
+        control = toggle(
             out,
             title,
             dlg.w.preferences.value("notify/" + key, True, type=bool),
             lambda v, k=key: dlg.w.preferences.setValue("notify/" + k, v),
         )
+        control.setObjectName("notify/" + key)
     label(
         out,
         tr(
-            "前台使用应用通知，最小化后发送系统通知。已读与清空消息不会删除历史或处置记录。"
+            "AI 结果还需在 AI 管理中启用弹窗。已读与清空通知不会改变复核状态或删除处置记录。"
         ),
         13,
         GRAY,

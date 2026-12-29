@@ -530,6 +530,7 @@ def points(path, ident, a, b, width=600, kind="pid"):
 
 
 PENDING = ("待复核", "等待退出", "未完成", "待核实", "核验中")
+REVIEWABLE = ("待复核", "待核实", "未完成")
 PENDING_SQL = "status IN (" + ",".join("?" for _ in PENDING) + ")"
 
 
@@ -656,6 +657,25 @@ def reconcile(path):
                             WHERE status IN ('等待退出','核验中','已暂缓')""").rowcount
 
 
+def mark_reviewed(path, incident, note):
+    """Only acknowledge the exact evidence the user saw. No process action."""
+    rid, status = incident["id"], incident["status"]
+    if status not in REVIEWABLE or not Path(path).is_file():
+        return False
+    with database(path) as db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute(
+            "SELECT data FROM events WHERE id=? AND status=?", (rid, status)
+        ).fetchone()
+        if not row:
+            return False
+        saved = json.loads(row["data"])
+        if dict(saved, status=status, analysis="") != dict(incident, analysis=""):
+            return False
+        record(path, rid, "已复核", note.strip(), status="已复核", _connection=db)
+        return True
+
+
 def claim(path, rid, automatic, pid):
     """Persist a one-shot intent before requesting an exit. Fail closed on stale events."""
     with database(path) as db:
@@ -734,7 +754,7 @@ def record(
             )
         if status:
             db.execute(
-                "UPDATE events SET status=? WHERE id=? AND status NOT IN ('已结束','已忽略','已取消') AND NOT (? IN ('已恢复','待核实') AND status IN ('核验中','未完成') AND ? = '自动')",
+                "UPDATE events SET status=? WHERE id=? AND status NOT IN ('已结束','已忽略','已取消','已复核') AND NOT (? IN ('已恢复','待核实') AND status IN ('核验中','未完成') AND ? = '自动')",
                 (
                     status,
                     id,

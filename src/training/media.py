@@ -119,6 +119,7 @@ class MediaPool(QObject):
 
     def __init__(self, parent):
         super().__init__(parent)
+        self.local_reader = None
         self.items = OrderedDict()
         self.jobs = {}
         self.waiting = OrderedDict()
@@ -170,8 +171,7 @@ class MediaPool(QObject):
         if (
             key not in self.jobs
             and not src.cancel.is_set()
-            and src.node.active
-            and src.node.conn
+            and (self.local_reader or (src.node.active and src.node.conn))
         ):
             self.waiting[key] = (src, loc)
             self.waiting.move_to_end(key)
@@ -206,19 +206,18 @@ class MediaPool(QObject):
             key, (src, loc) = self.waiting.popitem()
             if (
                 src.cancel.is_set()
-                or not src.node.active
-                or not src.node.conn
+                or (not self.local_reader and (not src.node.active or not src.node.conn))
                 or src.node.generation != src.generation
             ):
                 continue
             mode = "sftp" if src.fallback else src.config.get("mode", "auto")
-            reader = Reader(
+            reader = self.local_reader() if self.local_reader else Reader(
                 src.job.board.logdir, src.config.get("recursive", True), mode
             )
             cancel = threading.Event()
             self.jobs[key] = (cancel, reader)
             background(
-                load, reader, src.node.conn.transport, loc, key, cancel, self.output
+                load, reader, None if self.local_reader else src.node.conn.transport, loc, key, cancel, self.output
             )
         if not self.jobs and not self.waiting:
             self.timer.stop()

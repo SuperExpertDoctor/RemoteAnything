@@ -452,6 +452,8 @@ class Instances:
         self.compare_btn = button(
             foot, tr("对比选中实验"), self.compare, "primary", "chart"
         )
+        self.archive_btn = button(foot, tr("批量归档") if self.wide else "",
+            lambda: w.archive_experiments(self.selected()), "", "archive", tr("批量归档"))
         self.detail = frame(w.stack, "card", True, (18, 12, 18, 16), 10, 3)
         self.filter(self.status)
         if self.focus:
@@ -505,6 +507,7 @@ class Instances:
         self.detail.parentWidget().setVisible(bool(visible))
         chosen = self.selected()
         self.total.setText(tr("已选 {0} 个实验").format(len(chosen)))
+        self.archive_btn.setEnabled(bool(chosen) and all(n.active and j.board.mode=="launch" for n,j in chosen))
         self.start_btn.setEnabled(any(self.can_start(n, j) for n, j in chosen))
         self.stop_btn.setEnabled(any(self.can_stop(n, j) for n, j in chosen))
         self.compare_btn.setEnabled(

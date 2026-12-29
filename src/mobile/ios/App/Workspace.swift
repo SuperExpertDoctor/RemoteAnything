@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import UserNotifications
 
 struct Notice: Identifiable {
@@ -112,6 +113,7 @@ final class Workspace: ObservableObject {
     @Published var sessions: [HostSession] = []
     @Published var current: UUID?
     @Published var notices: [Notice] = []
+    @Published var banner: Notice?
     @Published var issue: String?
     @Published var showServers = false
     @Published var showNotices = false
@@ -202,6 +204,7 @@ final class Workspace: ObservableObject {
     }
     func foreground(_ state: Bool) {
         active = state
+        if !state { banner = nil }
         sessions.forEach { $0.watch(state, workspace: self) }
     }
     func disconnect(_ id: UUID) {
@@ -212,16 +215,49 @@ final class Workspace: ObservableObject {
         if current == id { current = sessions.first?.id }
         if sessions.isEmpty { showServers = false }
     }
-    func notify(_ title: String, host: HostProfile, simulated: Bool = false) {
-        notices.insert(Notice(title: title, host: host.name, endpoint: host.endpoint), at: 0)
+    func notify(_ title: String, host: HostProfile, simulated: Bool = false, shown: Bool = false) {
+        let item = Notice(title: title, host: host.name, endpoint: host.endpoint)
+        notices.insert(item, at: 0)
         if notices.count > 80 { notices.removeLast(notices.count - 80) }
+        if active || UIApplication.shared.applicationState != .background {
+            if active && !simulated && !shown && !showNotices && !UserDefaults.standard.bool(forKey:"muteInside") {
+                banner = item
+            }
+            return
+        }
         guard !simulated, UserDefaults.standard.bool(forKey: "alerts") else { return }
         let content = UNMutableNotificationContent()
-        content.title = host.alias.isEmpty ? "RemoteAnything" : host.alias
-        content.body = title
+        let details = UserDefaults.standard.bool(forKey:"showAlertDetails")
+        content.title = details && !host.alias.isEmpty ? host.alias : "RemoteAnything"
+        content.body = details ? title : "有新消息，请打开应用查看"
         content.sound = .default
         UNUserNotificationCenter.current().add(UNNotificationRequest(
             identifier: host.id.uuidString + (title.contains("GPU") ? ".gpu" : ".ssh"),
             content: content, trigger: nil)) { _ in }
+    }
+}
+
+struct MessageBanner: View {
+    @EnvironmentObject var workspace: Workspace
+    var body: some View {
+        if let item = workspace.banner {
+            HStack(spacing:10) {
+                Image(systemName:"bell.badge").foregroundStyle(.tint)
+                Text(item.host + " · " + item.title).font(.subheadline.weight(.medium)).lineLimit(3)
+                Spacer(minLength:0)
+                Button { workspace.banner = nil } label: {
+                    Image(systemName:"xmark").frame(width:36,height:36)
+                }.accessibilityLabel("关闭提醒")
+            }
+            .padding(10)
+            .frame(maxWidth:540)
+            .background(.regularMaterial,in:RoundedRectangle(cornerRadius:16))
+            .shadow(color:.black.opacity(0.12),radius:7,y:4)
+            .padding(10)
+            .task(id:item.id) {
+                try? await Task.sleep(for:.seconds(4))
+                if !Task.isCancelled && item.id == workspace.banner?.id { workspace.banner = nil }
+            }
+        }
     }
 }

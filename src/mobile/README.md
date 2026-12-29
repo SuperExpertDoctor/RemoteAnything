@@ -8,12 +8,26 @@ Android 使用 Kotlin 和原生 View。HarmonyOS 使用 ArkTS、ArkUI 和 N-API�
 |---|---|
 | 看一眼训练趋势 | 打开原生训练页。小窗或锁屏读数优先使用这条路径。 |
 | 对照多种指标 | 打开 **训练 → 综合看板**，选择实验、Tag 和 Step。支持标量、直方图与分布、图片、GIF 回放、文本、WAV 和超参数。[示例日志生成器](../examples/training_log.py) |
+| 复查归档或对比实验 | 连接后打开 **综合看板 → 实验库**。未连接时从服务器页打开 **本机实验库 · 离线分析**。 |
 | 检查配置差异 | 在文本卡片选 **自动展示 / 表格 / 原文**。同一 Tag 的多组 JSON 配置按字段对齐，支持只看差异、展开字段和放大搜索。 |
 | 使用原版 TensorBoard | 打开链接页，选择 **SSH 直连** 或 **tmux 常驻**，启动后访问本机回环地址。切换前先停止服务。 |
 | 查找任务 | **任务管理** 按任务归并工作进程，筛选本软件启动、外部任务和历史记录。**进程列表** 显示每个 PID 及其父 PID。无法识别的启动方式显示 `-`。 |
 | 磁盘提醒 | 在进程工作区选全部可写盘或指定挂载点，设置阈值、全部选中盘或至少 N 块，以及连续采样次数。进程工作区采样时检查，后台受系统限制。 |
 | 管理脚本和端口 | 在 **更多 → 进程管理** 检测目标机上的 tmux、nohup、Bash 与 Python 环境，选择脚本、参数和是否监视。停止、释放端口和额外授权均需确认。 |
 | 检查仓库 | 在 **更多 → Git Graph** 打开远端仓库。默认只读，确认解锁后才可暂存、提交、管理分支和同步。移动端终端会预填切换目录的命令，先检查当前会话再发送。 |
+
+### 实验库与数据分析
+
+1. 在 **综合看板** 点一次运行名称，显示该运行的所有 Tag。勾选其他运行可叠加最多 5 条曲线。点分支查看子指标，点叶子聚焦单项。**仅看共有** 可筛出各次运行都有的指标。
+2. 点 **归档到本机**。同一条件的多次运行可一起保存，每组最多 32 次。不同条件请分别归档。默认保存已载入的有限标量历史，可附带超参数及最多 120 条近期主机资源样本。样本反映整台主机。归档只包含已读取的数据，长曲线会采样。
+3. 如需配置和权重，核对目录后点 **读取清单**。查看筛选后的字段，确认没有敏感信息后再保存。默认仅记权重清单，勾选后才复制文件，分片权重请勾选所需的所有分片。下载期间保持应用在前台。移除归档只影响本机。
+4. 在 **实验库** 勾选最多 8 组实验，点 **数据分析**。点 **＋ 新建视图** 创建一组对比图，最多 8 张。每张图可分别选取各实验的原始 Tag。例如在「准确率」图为 A 选 `eval/accuracy`、为 B 选 `test/acc`，再用 **添加指标图** 对齐 A 的 `train/loss` 和 B 的 `fit/loss`。个别实验可选「不参与此图」。
+5. 选主指标、参照组和 Step。每次运行取不晚于目标 Step 的最近记录，也可取截至该处最近 5 次观测的均值。范围外的运行跳过，再按有效运行计算均值与样本标准差。至少两次有效运行才显示 ± SD。点图例查看原始 Tag、实际 Step 和运行记录，打开 **超参数 → 仅看差异** 核对设置。
+6. **保存视图** 会保留实验、指标映射、对齐条件和笔记。点上方的视图名称切换指标组，或从 **实验库 → 已存视图** 打开。导出 CSV、LaTeX 或 JSON 前请核对预览。JSON 包含逐次运行结果与原始 Tag。已复制的权重可在 **查看详情 → 权重** 中单独导出。
+
+本机实验库保存在应用私有目录，最多 32 组实验、24 个视图。指标与配置每组最多 1 MiB，单个权重最多 512 MiB，合计最多 1 GiB 和 192 个数据文件。中断后可从 **实验库 → 存储** 清理未引用文件。卸载或清除应用数据前请先导出所需结果。
+
+应用在前台时使用应用内提醒。后台系统通知需手动开启并授权，默认隐藏消息详情。系统暂停采样或回收应用后无法持续发送新提醒。
 
 ### 移动端进程管理
 
@@ -46,7 +60,7 @@ Android 使用 Kotlin 和原生 View。HarmonyOS 使用 ArkTS、ArkUI 和 N-API�
 | 功能 | Android | HarmonyOS |
 |---|---|---|
 | 多台服务器、资源监测 | 跨主机 GPU 雷达、阈值设置、单卡曲线 | 可切换服务器，GPU 默认上限 5% 与 1024 MiB |
-| 训练看板 | 同指标最多 5 组曲线对比，滑动取值、双指缩放、平滑与极值 | 按 Tag 分组，每个指标显示单个实验的曲线，可切换实验 |
+| 训练看板 | 同指标最多 5 组曲线对比，滑动取值、双指缩放、平滑与极值 | 按 Tag 分组，同指标最多叠加 5 组曲线，可单选运行 |
 | TensorBoard | 直连或 tmux，远端与本机端口支持自动或手动选择 | 直连或 tmux，远端与本机端口支持自动或手动选择 |
 | 小窗 | 资源和训练页点“小窗”进入系统画中画，保留数值、趋势和缓存时间 | 系统自由窗口变窄时自动精简显示，依赖设备的窗口能力 |
 | 文件 | 浏览目录、上传下载，长按路径用于看板 | 输入完整远程路径，选择本地文件上传或保存下载 |
@@ -67,9 +81,9 @@ gradle -p src/mobile/android :app:assembleDebug
 
 ## 构建 HarmonyOS
 
-**手机和平板**　RemoteAnything 1.11.0 的鸿蒙包名为 `io.github.superexpertdoctor.remoteanything`。下载[独立工程](https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.11.0/RemoteAnything-HarmonyOS-DevEco26-project.zip)并对照[鸿蒙校验清单](https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.11.0/SHA256SUMS-HarmonyOS-DevEco26.txt)。公开下载的 APP 和 HAP 均未签名。
+**手机和平板**　RemoteAnything 1.12.0 的鸿蒙包名为 `io.github.superexpertdoctor.remoteanything`。下载[独立工程](https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.12.0/RemoteAnything-HarmonyOS-DevEco26-project.zip)并对照[鸿蒙校验清单](https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.12.0/SHA256SUMS-HarmonyOS-DevEco26.txt)。公开下载的 APP 和 HAP 均未签名。
 
-1. 解压到短英文路径，用 DevEco Studio 打开 `Harmony-RemoteAything/DevEcoProject`。独立工程已用 DevEco Studio 26.0.1 验证，该工程使用 SDK 26.0.0，最低兼容 HarmonyOS 6.1.0（API 23），目标架构为 ARM64。另提供 [API 18 版工程与未签名包](https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.11.0/Harmony-RemoteAything.zip)。
+1. 解压到短英文路径，用 DevEco Studio 打开 `Harmony-RemoteAything/DevEcoProject`。独立工程已用 DevEco Studio 26.0.1 验证，该工程使用 SDK 26.0.0，最低兼容 HarmonyOS 6.1.0（API 23），目标架构为 ARM64。另提供 [API 18 版工程与未签名包](https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.12.0/Harmony-RemoteAything.zip)。
 2. 用 Previewer 打开 `entry/src/main/ets/pages/Index.ets`，可查看密码、密钥文件和粘贴密钥三种 SSH 登录方式。预览器使用模拟存储和原生接口，不连接服务器。调试包和发行包均使用真实接口。
 3. 真机调试时，在 **File → Project Structure → Project → Signing Configs** 配置[调试签名](https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/ide-signing-auto/)，选择匹配的设备并运行 `entry`。自行分发时，先将 `AppScope/app.json5` 改为自己注册的包名并重新构建。
 4. 发布时，DevEco Studio 26.0.0 及以上正式版可通过 **Build → Upload Product** 选择 Release APP 和云管理签名。该操作会上传软件包，提交审核需另行操作。详见[华为发布应用指南](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-Guides/ide-publish-app/)。

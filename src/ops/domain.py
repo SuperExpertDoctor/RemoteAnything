@@ -31,6 +31,8 @@ DEFAULTS = {
     "scope": False,
     "disk_minutes": 30,
     "popup": True,
+    "system_popup": True,
+    "system_private": False,
     "ai_popup": False,
     "ai": False,
     "auto": True,
@@ -265,9 +267,12 @@ def values(item):
     }
 
 
-def matches(rule, obj):
+def applies(rule, obj):
+    """Check scope filters separately from threshold and missing-data tests."""
     if rule["scope"] == "member" and obj["member"] in (AMBIGUOUS, UNASSIGNED):
         return False
+    if not rule.get("include") and not rule.get("exclude"):
+        return True
     words = " ".join(
         str(obj.get(k) or "")
         for k in ("name", "script", "member", "origin", "launcher", "cwd")
@@ -280,8 +285,14 @@ def matches(rule, obj):
             if x.strip()
         )
 
-    if rule.get("include") and not contains("include") or contains("exclude"):
-        return False
+    return (not rule.get("include") or contains("include")) and not contains("exclude")
+
+
+def matches(rule, obj):
+    return applies(rule, obj) and thresholds(rule, obj)
+
+
+def thresholds(rule, obj):
     data = values(obj)
     tests = []
     for k, op, n in rule["conditions"]:
@@ -323,12 +334,14 @@ def describe(rule, translate=str):
 class Evaluator:
     def __init__(self):
         self.state = {}
+        self.coverage = {}
         self.muted = {}
         self.cancelled = set()
 
     def reset(self):
         closed = {x["event"] for x in self.state.values() if x.get("event")}
         self.state.clear()
+        self.coverage.clear()
         self.cancelled.clear()
         return closed
 
@@ -338,12 +351,18 @@ class Evaluator:
         hits = defaultdict(list)
         pending, closed = {}, {}
         actions = []
+        self.coverage.clear()
         for rule in rules:
             if not rule.get("enabled"):
                 continue
+            eligible = measured = 0
             for item in groups[rule["scope"]]:
+                if not applies(rule, item):
+                    continue
+                eligible += 1
                 k = (rule["id"], rule["version"], item["key"])
-                matches_now = matches(rule, item)
+                matches_now = thresholds(rule, item)
+                measured += matches_now is not None
                 if matches_now is not True:
                     if matches_now is None:
                         uncertain.add(k)
@@ -384,6 +403,7 @@ class Evaluator:
                     continue
                 key = (rule["scope"], item["key"])
                 hits[key].append((rule, item, old, k))
+            self.coverage[rule["id"]] = (measured, eligible)
         for k in set(self.state) - seen:
             v = self.state.pop(k)
             if v.get("event"):

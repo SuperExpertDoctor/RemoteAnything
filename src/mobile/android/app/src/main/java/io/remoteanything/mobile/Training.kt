@@ -227,10 +227,13 @@ fun MainActivity.training(body: LinearLayout,s: Server) = with(body) {
         return@with
     }
     val runs=tr.lines.keys.map { it.run }.distinct()
+    if(runs.all { it in tr.hidden }) tr.hidden.clear()
     val visible=runs.filterNot { it in tr.hidden }
-    val allTags=tr.tags()
-    val sections=tr.sections(allTags)
     val byTag=tr.lines.entries.filter { it.key.run !in tr.hidden }.groupBy { it.key.tag }
+    val allTags=byTag.keys.sorted()
+    if((tr.leaf.isNotEmpty() && tr.leaf !in byTag) ||
+        (tr.branch.isNotEmpty() && allTags.none { it.startsWith(tr.branch+"/") })) tr.drill("")
+    val sections=tr.sections(allTags)
     if(tr.selected !in byTag && byTag.isNotEmpty()) tr.selected=byTag.keys.first()
     val step=byTag[tr.selected]?.take(5)?.maxOfOrNull { it.value.lastKey() }
     card {
@@ -262,10 +265,23 @@ fun MainActivity.training(body: LinearLayout,s: Server) = with(body) {
         for(run in runs) {
             val on=run !in tr.hidden
             val color=if(on) palette[visible.indexOf(run)%palette.size] else SUB
-            button((if(on) "●  " else "")+run.ifRoot()) {
-                if(!tr.hidden.remove(run)) tr.hidden.add(run)
+            attach(android.widget.CheckBox(context).apply {
+                isChecked=on
+                isEnabled=(!on && visible.size<5) || (on && visible.size>1)
+                contentDescription="叠加 "+run.ifRoot()
+                setOnCheckedChangeListener { _,checked ->
+                    if(checked)tr.hidden.remove(run) else tr.hidden.add(run)
+                    render()
+                }
+            })
+            button(run.ifRoot()) {
+                tr.hidden.clear()
+                tr.hidden.addAll(runs.filter { it!=run })
+                tr.drill("")
                 render()
             }.apply {
+                contentDescription="查看 "+run.ifRoot()+" 的全部指标"
+                maxWidth=dp(225);maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.MIDDLE
                 setTextColor(color)
                 background=rounded(if(on) (color and 0xffffff) or 0x14000000 else WHITE,12)
                     .apply { setStroke(dp(1),if(on) (color and 0xffffff) or 0x55000000 else LIGHT) }
@@ -273,10 +289,7 @@ fun MainActivity.training(body: LinearLayout,s: Server) = with(body) {
             }
         }
     }
-    if(visible.isEmpty()) {
-        label("请至少选择一个实验",14,SUB)
-        return@with
-    }
+    label("点名称看全部指标，勾选可叠加曲线。",12,SUB)
     if(visible.size>5) label("每个指标最多对比前 5 个有数据的实验。",12,SUB)
     // A horizontal level at a time keeps the whole chart width on narrow screens.
     val parent = tr.branch.takeIf { it.isNotEmpty() }?.plus("/").orEmpty()

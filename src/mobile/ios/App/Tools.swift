@@ -6,6 +6,8 @@ struct ToolsView: View {
     @ObservedObject var session: HostSession
     @ObservedObject var live: LiveMonitor
     @AppStorage("alerts") private var alerts = false
+    @AppStorage("muteInside") private var muteInside = false
+    @AppStorage("showAlertDetails") private var showAlertDetails = false
     @State private var asking = false
     var body: some View {
         List {
@@ -32,7 +34,8 @@ struct ToolsView: View {
                 }
             }
             Section {
-                Toggle("允许系统通知",isOn:Binding(get:{ alerts },set:{ flag in
+                Toggle("前台应用内提醒",isOn:Binding(get:{ !muteInside },set:{ muteInside = !$0 }))
+                Toggle("后台系统通知",isOn:Binding(get:{ alerts },set:{ flag in
                     guard flag else { alerts = false; return }
                     asking = true
                     Task {
@@ -41,6 +44,7 @@ struct ToolsView: View {
                         if !alerts { workspace.issue = "请在系统设置中允许通知" }
                     }
                 })).disabled(asking)
+                Toggle("显示系统通知详情",isOn:$showAlertDetails).disabled(!alerts)
                 NavigationLink("开源许可") { Licenses() }
             } footer: { Text("后台可能暂停采样。通知中心最多保留本次使用期间的 80 条消息。") }
         }

@@ -22,31 +22,41 @@ class BoardCandidate {
   .width('100%').backgroundColor('#FFFFFF').padding(16).borderRadius(18)
 }
 
-function drawSeries(c: CanvasRenderingContext2D, points: number[]): void {
+const chartColors: string[] = [blue,'#008C79','#8650BE','#AE671F','#B13C7B']
+
+function drawSeries(c: CanvasRenderingContext2D, lines: number[][]): void {
   c.clearRect(0,0,c.width,c.height)
-  if (!points || points.length < 2) return
-  let low = points[1]
-  let high = low
-  for (let i = 1; i < points.length; i+=2) {
-    low = Math.min(low,points[i])
-    high = Math.max(high,points[i])
-  }
-  c.strokeStyle = blue
+  let low = Infinity
+  let high = -Infinity
+  let left = Infinity
+  let right = -Infinity
+  lines.forEach((points:number[])=>{
+    for (let i = 0; i < points.length; i+=2) {
+      low = Math.min(low,points[i+1])
+      high = Math.max(high,points[i+1])
+      left = Math.min(left,points[i])
+      right = Math.max(right,points[i])
+    }
+  })
   c.lineWidth = 2
-  c.beginPath()
-  for (let i=0; i<points.length; i+=2) {
-    const x = 4+(c.width-8)*(points[i]-points[0])/Math.max(1,points[points.length-2]-points[0])
-    const y = c.height-6-(c.height-12)*(points[i+1]-low)/Math.max(1e-15,high-low)
-    if (i === 0) c.moveTo(x,y)
-    else c.lineTo(x,y)
-  }
-  c.stroke()
+  lines.forEach((points:number[],index:number)=>{
+    c.strokeStyle = chartColors[index%5]
+    c.beginPath()
+    for (let i=0; i<points.length; i+=2) {
+      const x = 4+(c.width-8)*(points[i]-left)/Math.max(1,right-left)
+      const y = high===low ? c.height/2 : c.height-6-(c.height-12)*(points[i+1]-low)/(high-low)
+      if (points.length===2) c.arc(x,y,2.5,0,Math.PI*2)
+      else if (i === 0) c.moveTo(x,y)
+      else c.lineTo(x,y)
+    }
+    c.stroke()
+  })
 }
 
 @Component
 struct MetricPlot {
   @Prop @Watch('redraw') revision: number = 0
-  read: () => number[] = (): number[] => []
+  read: () => number[][] = (): number[][] => []
   private visible: boolean = false
   private canvas: CanvasRenderingContext2D = new CanvasRenderingContext2D(new RenderingContextSettings(true))
 
@@ -96,6 +106,7 @@ struct Index {
   @State private path: string = ''
   @State @Watch('chartsChanged') private metrics: Trace[] = []
   @State @Watch('chartsChanged') private metric: number = 0
+  @State @Watch('chartsChanged') private chosenRuns: string[] = []
   @State private revision: number = 0
   @State private collapsed: string[] = []
   @State private branch: string = ''
@@ -116,6 +127,12 @@ struct Index {
   @State private remotePort: string = ''
   @State private localPort: string = ''
   @State private notificationsEnabled: boolean = false
+  @State private inside: boolean = true
+  @State private showDetails: boolean = false
+  @State private banner: string = ''
+  private bannerTimer: number = -1
+  private notificationID: number = 0
+  private localLibrary: Server = new Server({name:'本机',host:'',port:'',user:'',id:''},'')
   @State private info: string = ''
   private tabs: string[] = ['服务器','资源','训练','终端','文件','更多']
   private timer: number = -1
@@ -153,6 +170,9 @@ struct Index {
         typeof h.port === 'string' && typeof h.user === 'string')) throw new Error('Invalid profiles')
       this.hosts = saved
       this.prefs = store
+      this.inside = store.getSync('inside',true) as boolean
+      this.showDetails = store.getSync('alertDetails',false) as boolean
+      this.notificationsEnabled = store.getSync('systemAlerts',false) as boolean
     } catch {
       // Never write a blank list over an existing store or silently forget host pins.
       this.prefs = undefined
@@ -171,6 +191,8 @@ struct Index {
   }
   onPageHide(): void {
     this.foreground = false
+    clearTimeout(this.bannerTimer)
+    this.banner = ''
     this.stopPolling()
     if (this.terminal.length > 24000) this.terminal=this.terminal.slice(-24000)
   }
@@ -196,7 +218,7 @@ struct Index {
   }
   private help(): void {
     let slug = 'mobile'
-    if (this.lab==='training' || (!this.lab && this.page==='训练')) slug='tensorboard'
+    if (this.lab==='training' || this.lab==='archive' || (!this.lab && this.page==='训练')) slug='tensorboard'
     else if (this.lab==='process') slug='processes'
     else if (this.lab==='git') slug='git-graph'
     else if (this.page==='终端' || this.page==='文件') slug='files'
@@ -207,6 +229,7 @@ struct Index {
       .catch(() => { this.event('没有可用的浏览器') })
   }
   aboutToDisappear(): void {
+    clearTimeout(this.bannerTimer)
     this.lifetime++
     this.formRevision++
     this.connecting = false
@@ -224,22 +247,40 @@ struct Index {
       throw new Error('无法读取内置资源 ' + name + '，请检查安装包是否完整')
     }
   }
-  private async event(message: string): Promise<void> {
+  private async event(message: string, shown: boolean = false): Promise<void> {
     this.notices = [new Date().toLocaleTimeString() + '    ' + message].concat(this.notices).slice(0,100)
+    if (this.foreground) {
+      if (this.inside && !shown && (this.page!=='更多'||this.lab)) {
+        clearTimeout(this.bannerTimer)
+        this.banner = message
+        this.bannerTimer = setTimeout(()=>{ this.banner='' },4400)
+      }
+      return
+    }
     if (!this.notificationsEnabled) return
     try {
       await notificationManager.publish({
-        id: Math.floor(Date.now()/1000) % 100000,
+        id: ++this.notificationID % 100000,
         content: {notificationContentType:notificationManager.ContentType.NOTIFICATION_CONTENT_BASIC_TEXT,
-          normal:{title:'RemoteAnything',text:message}}
+          normal:{title:'RemoteAnything',text:this.showDetails?message:'有新消息，请打开应用查看'}}
       })
-    } catch { this.notificationsEnabled = false }
+    } catch { this.notificationsEnabled = false; this.storeAlerts() }
+  }
+  private storeAlerts(): void {
+    if (!this.prefs) return
+    try {
+      this.prefs.putSync('inside',this.inside)
+      this.prefs.putSync('alertDetails',this.showDetails)
+      this.prefs.putSync('systemAlerts',this.notificationsEnabled)
+      this.prefs.flush().catch(()=>{ this.info='无法保存提醒设置' })
+    } catch { this.info='无法保存提醒设置' }
   }
   private async alerts(): Promise<void> {
-    if (this.notificationsEnabled) { this.notificationsEnabled = false; return }
+    if (this.notificationsEnabled) { this.notificationsEnabled = false; this.storeAlerts(); return }
     try {
       await notificationManager.requestEnableNotification(this.ctx)
       this.notificationsEnabled = await notificationManager.isNotificationEnabled()
+      this.storeAlerts()
     } catch { this.info = '请在系统设置中开启通知' }
   }
   private async close(s: Server): Promise<void> {
@@ -272,6 +313,7 @@ struct Index {
     this.terminal = s.terminal
     this.path = s.log.path
     this.metrics = s.trace.slice()
+    this.chosenRuns = this.runs().slice(0,2)
     this.metric = 0
     this.collapsed = []
     this.branch = this.leaf = ''
@@ -416,11 +458,14 @@ struct Index {
         if (s === this.selected) {
           const previous = this.metrics[this.metric]
           this.metrics = s.trace.slice()
+          const nextRuns = this.runs()
+          this.chosenRuns = this.chosenRuns.filter((r:string)=>nextRuns.includes(r))
+          if (!this.chosenRuns.length) this.chosenRuns=nextRuns.slice(0,2)
           this.metric = Math.max(0,this.metrics.findIndex((t: Trace) => t.name === previous?.name && t.run === previous?.run))
-          if (this.branch && !this.metrics.some((t: Trace) => t.name.startsWith(this.branch + '/'))) {
+          if (this.branch && !this.selectedMetrics().some((t: Trace) => t.name.startsWith(this.branch + '/'))) {
             this.branch = ''
           }
-          if (this.leaf && !this.metrics.some((t: Trace) => t.name === this.leaf)) this.leaf = ''
+          if (this.leaf && !this.selectedMetrics().some((t: Trace) => t.name === this.leaf)) this.leaf = ''
           const active = this.sections()
           this.collapsed = this.collapsed.filter((section: string) => active.includes(section))
           this.status = s.status
@@ -587,13 +632,41 @@ struct Index {
     if (this.page !== '资源' && !(this.page === '训练' && this.small && !this.external)) return
     const c = this.drawing
     const points = this.page === '训练' ? this.metrics[this.metric]?.graph() : this.state.cpuSeries
-    drawSeries(c, points || [])
+    drawSeries(c, [points || []])
   }
 
+  private runs(): string[] {
+    return Array.from(new Set<string>(this.metrics.map((t:Trace)=>t.run)))
+  }
+  private selectedMetrics(): Trace[] {
+    return this.metrics.filter((t:Trace)=>this.chosenRuns.includes(t.run))
+  }
+  private linesFor(tag: string): number[][] {
+    return this.chosenRuns.map((run:string)=>{
+      const trace = this.metrics.find((t:Trace)=>t.name===tag && t.run===run)
+      return trace ? trace.graph() : []
+    })
+  }
+  private focusRun(run:string): void {
+    this.chosenRuns = [run]
+    this.metric=Math.max(0,this.metrics.findIndex((t:Trace)=>t.run===run))
+    this.chooseBranch('')
+  }
+  private toggleRun(run:string, on:boolean): void {
+    if (on===this.chosenRuns.includes(run)) return
+    if (on && this.chosenRuns.length<5) this.chosenRuns=this.chosenRuns.concat([run])
+    else if (!on && this.chosenRuns.length>1) this.chosenRuns=this.chosenRuns.filter((r:string)=>r!==run)
+    if (!this.chosenRuns.includes(this.metrics[this.metric]?.run || '')) {
+      this.metric = Math.max(0,this.metrics.findIndex((t: Trace) => this.chosenRuns.includes(t.run)))
+    }
+    if (this.branch || this.leaf) {
+      if (!this.selectedMetrics().some((t:Trace)=>this.leaf ? t.name===this.leaf : t.name.startsWith(this.branch+'/'))) this.chooseBranch('')
+    }
+  }
   private children(folders: boolean): string[] {
     const prefix = this.branch ? this.branch + '/' : ''
     const values: Set<string> = new Set<string>()
-    this.metrics.forEach((t: Trace) => {
+    this.selectedMetrics().forEach((t: Trace) => {
       if (!t.name.startsWith(prefix)) return
       const name = t.name.substring(prefix.length)
       const slash = name.indexOf('/')
@@ -609,18 +682,18 @@ struct Index {
   }
   private sections(): string[] {
     if (this.branch || this.leaf) return [this.branch]
-    return Array.from(new Set<string>(this.metrics.map((t: Trace) => metricSection(t.name))))
+    return Array.from(new Set<string>(this.selectedMetrics().map((t: Trace) => metricSection(t.name))))
   }
   private tagsFor(section: string): string[] {
     if (this.leaf) return [this.leaf]
-    const tags = this.metrics.filter((t: Trace) =>
+    const tags = this.selectedMetrics().filter((t: Trace) =>
       this.branch ? t.name.startsWith(this.branch + '/') : metricSection(t.name) === section
     ).map((t: Trace) => t.name)
     return Array.from(new Set<string>(tags))
   }
   private traceFor(tag: string): Trace {
     const run = this.metrics[this.metric]?.run
-    const matches = this.metrics.filter((t: Trace) => t.name === tag)
+    const matches = this.selectedMetrics().filter((t: Trace) => t.name === tag)
     return matches.find((t: Trace) => t.run === run) || matches[0] || new Trace('', tag)
   }
   private toggleSection(section: string): void {
@@ -692,6 +765,8 @@ struct Index {
 
   @Builder
   private home() {
+    Button('本机实验库  ·  离线分析').width('100%').height(44).fontColor(blue).backgroundColor('#E7EDFF')
+      .onClick(() => { this.privateKey=''; this.pwd=''; this.lab='archive' })
     if (this.startupProblem) {
       Column({space:10}) {
         Text(this.startupProblem).fontSize(14).fontColor('#AE3551')
@@ -795,6 +870,7 @@ struct Index {
           if (this.path.trim() && this.selected && this.selected.log.path !== this.path.trim()) {
             this.selected.changePath(this.path.trim())
             this.metrics=[]
+            this.chosenRuns=[]
             this.metric=0
             this.collapsed=[]
             this.branch = this.leaf = ''
@@ -863,6 +939,23 @@ struct Index {
         }.panel()
       } else {
         Text(this.status || '输入目录后轻触内置看板开始同步').fontColor(dim).fontSize(12)
+        if (this.metrics.length) {
+          Text('点名称看全部指标，勾选可叠加最多 5 次运行。').fontColor(dim).fontSize(12)
+          Scroll() {
+            Row({space:8}) {
+              ForEach(this.runs(),(run:string)=>{
+                Row() {
+                  Checkbox().select(this.chosenRuns.includes(run))
+                    .enabled(this.chosenRuns.includes(run)?this.chosenRuns.length>1:this.chosenRuns.length<5)
+                    .accessibilityText('叠加 '+run).onChange((on:boolean)=>this.toggleRun(run,on))
+                  Button(run==='.'?'根目录':run).fontSize(13).constraintSize({maxWidth:220})
+                    .fontColor(this.chosenRuns.includes(run)?chartColors[this.chosenRuns.indexOf(run)]:dim)
+                    .backgroundColor('#EEF3FF').accessibilityText('查看 '+run+' 的全部指标').onClick(()=>this.focusRun(run))
+                }
+              },(run:string)=>run)
+            }
+          }.scrollable(ScrollDirection.Horizontal).width('100%')
+        }
         if (this.branch) {
           Row({space:10}) {
             Button('上一级').fontSize(14).backgroundColor('#E8EEFF').fontColor(blue)
@@ -904,17 +997,13 @@ struct Index {
                 }.width('100%')
                 Scroll() {
                   Row({space:6}) {
-                    ForEach(this.metrics.filter((t: Trace) => t.name === tag),(t: Trace) => {
-                      Button(t.run === '.' ? '根目录' : t.run).fontSize(13)
-                        .backgroundColor(this.traceFor(tag).run === t.run ? blue : '#EDF2FF')
-                        .fontColor(this.traceFor(tag).run === t.run ? Color.White : blue)
-                        .onClick(() => {
-                          this.metric=Math.max(0,this.metrics.findIndex((v: Trace) => v.run === t.run && v.name === tag))
-                        })
-                    }, (t: Trace) => t.run)
+                    ForEach(this.selectedMetrics().filter((t: Trace) => t.name === tag),(t: Trace) => {
+                      Text('● '+(t.run==='.'?'根目录':t.run)+'  '+t.latest()).fontSize(13)
+                        .fontColor(chartColors[this.chosenRuns.indexOf(t.run)])
+                    }, (t: Trace) => t.run+'|'+t.latest()+'|'+this.chosenRuns.indexOf(t.run))
                   }
                 }.scrollable(ScrollDirection.Horizontal).width('100%')
-                MetricPlot({revision:this.revision, read:(): number[] => this.traceFor(tag).graph()})
+                MetricPlot({revision:this.revision, read:(): number[][] => this.linesFor(tag)})
               }.panel()
             }, (tag: string) => tag)
           }
@@ -983,7 +1072,7 @@ struct Index {
         if (this.lab) {
           Button('‹').fontSize(24).width(40).height(40).accessibilityText('返回')
             .backgroundColor('#EBF0FF').fontColor(blue).onClick(() => this.lab='')
-          Text(this.lab==='training'?'综合看板':this.lab==='git'?'Git Graph':'进程管理')
+          Text(this.lab==='training'?'实验中心':this.lab==='archive'?'本机实验库':this.lab==='git'?'Git Graph':'进程管理')
             .fontSize(18).fontWeight(700).fontColor(navy).layoutWeight(1)
         } else {
           Image($r('app.media.icon')).width(30).height(30)
@@ -996,10 +1085,17 @@ struct Index {
           Button(this.page==='训练'?'CPU':'训练').onClick(() => this.page=this.page==='训练'?'资源':'训练')
         }
       }.padding(10).backgroundColor(Color.White).width('100%')
-      if (this.lab && this.selected) {
-        Lab({server:this.selected,kind:this.lab,foreground:this.foreground,
+      if (this.banner) {
+        Text(this.banner).fontSize(14).fontColor(Color.White).maxLines(2).textOverflow({overflow:TextOverflow.Ellipsis})
+          .padding(10).width('100%').backgroundColor(navy).onClick(()=>{ this.banner='' })
+      }
+      if (this.lab==='archive') {
+        Lab({server:this.localLibrary,kind:'archive',foreground:this.foreground,inside:this.inside,
+          notify:(text:string,shown?:boolean) => { this.event(text,shown) }})
+      } else if (this.lab && this.selected) {
+        Lab({server:this.selected,kind:this.lab,foreground:this.foreground,inside:this.inside,
           path:this.lab==='training'?this.path.trim():this.lab==='git'?this.selected.repository:'',
-          notify:(text:string) => { this.event(text) },
+          notify:(text:string,shown?:boolean) => { this.event(text,shown) },
           terminal:(text:string) => { this.command=text; this.lab=''; this.page='终端' }})
       } else if (this.page==='终端') {
         this.terminalView()
@@ -1019,7 +1115,11 @@ struct Index {
                 }.panel()
               }
               Text('通知中心').fontSize(17).fontColor(navy).fontWeight(700)
-              Button(this.notificationsEnabled?'关闭系统通知':'开启系统通知').onClick(() => this.alerts())
+              Button(this.inside?'关闭前台应用内提醒':'开启前台应用内提醒')
+                .onClick(() => { this.inside=!this.inside; this.storeAlerts() })
+              Button(this.notificationsEnabled?'关闭后台系统通知':'开启后台系统通知').onClick(() => this.alerts())
+              Button(this.showDetails?'隐藏系统通知详情':'显示系统通知详情')
+                .onClick(() => { this.showDetails=!this.showDetails; this.storeAlerts() })
               ForEach(this.notices,(n: string) => { Text(n).fontColor(navy).panel() })
             } else if (this.page==='资源') { this.resourcesView() }
             else if (this.page==='训练') { this.trainingView() }

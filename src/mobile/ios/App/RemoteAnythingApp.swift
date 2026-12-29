@@ -62,6 +62,7 @@ struct RootView: View {
         .alert("RemoteAnything",isPresented:Binding(get:{ workspace.issue != nil },set:{ if !$0 { workspace.issue = nil } })) {
             Button("好",role:.cancel) {}
         } message: { Text(workspace.issue ?? "") }
+        .overlay(alignment:.top) { MessageBanner() }
         .overlay { if phase == .background { Rectangle().fill(.regularMaterial).ignoresSafeArea() } }
     }
 }

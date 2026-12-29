@@ -188,16 +188,19 @@ struct ResourceSample {
     let rx: Double?
     let tx: Double?
     let load: [String: Int]
+    let usedMiB: Double?
 
     static func make(_ next: ProbeReading, after previous: [Double], at date: Date) -> ResourceSample {
         var rates = [Double](repeating: -1, count: 3)
         if previous.count == 5 && next.counters.count == 5 {
             ra_rates(previous, next.counters, &rates)
         }
+        let used = next.gpu.filter { $0.used >= 0 }.map { Double($0.used) }
         return ResourceSample(date: date, cpu: (0...100).contains(rates[0]) ? rates[0] : nil,
                               memory: next.memory[0] / 1_048_576,
                               rx: rates[1] >= 0 ? rates[1] : nil, tx: rates[2] >= 0 ? rates[2] : nil,
-                              load: Dictionary(uniqueKeysWithValues: next.gpu.map { ($0.id, $0.load) }))
+                              load: Dictionary(uniqueKeysWithValues: next.gpu.map { ($0.id, $0.load) }),
+                              usedMiB: used.isEmpty ? nil : used.reduce(0,+))
     }
 
     static func limit(gpuCount: Int) -> Int {

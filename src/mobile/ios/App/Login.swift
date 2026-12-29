@@ -5,6 +5,7 @@ struct Servers: View {
     @EnvironmentObject var workspace: Workspace
     @State private var editing: HostProfile?
     @State private var removing: HostProfile?
+    @State private var library: HostSession?
     var body: some View {
         NavigationStack {
             List {
@@ -31,6 +32,11 @@ struct Servers: View {
                     }
                 }
                 Section("我的服务器") {
+                    Button {
+                        let local = HostSession(host:HostProfile(alias:"本机"),remote:RemoteClient())
+                        local.lab = .archive
+                        library = local
+                    } label: { Label("本机实验库 · 离线分析",systemImage:"archivebox") }
                     ForEach(workspace.profiles.filter { p in !workspace.sessions.contains { $0.id == p.id } }) { host in
                         Button { editing = host } label: {
                             Label {
@@ -57,6 +63,7 @@ struct Servers: View {
                 else if !workspace.notices.isEmpty { Button("通知") { workspace.showNotices = true } }
             }
             .sheet(item: $editing) { host in Login(target: host) }
+            .fullScreenCover(item:$library) { host in WorkbenchSheet(session:host,page:.archive) }
             .confirmationDialog("确定移除此服务器及保存在本机的凭据？此操作不可恢复。", isPresented: Binding(
                 get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible,
                 presenting: removing) { host in

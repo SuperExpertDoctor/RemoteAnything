@@ -18,6 +18,10 @@ def mobile_request():
     if privileged and (action not in {"inspect", "end"} or "ident" not in globals()):
         raise ValueError("只允许授权检测和结束进程")
     module = globals()
+    if "read_artifacts" in module:
+        if privileged or action not in ("scan", "part"):
+            raise ValueError("操作无效")
+        return module["read_artifacts"](req)
     if "dispatch_related" in module:
         if privileged or action not in ("scan", "stop"):
             raise ValueError("操作无效")

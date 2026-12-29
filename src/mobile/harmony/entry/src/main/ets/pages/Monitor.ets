@@ -93,6 +93,7 @@ function speed(bytes: number): string {
 }
 
 export class Server {
+  resourceSamples: number[][] = []
   repository: string = ''
   watches: string = '[]'
   address: Host
@@ -177,6 +178,12 @@ export class Server {
     this.previous = data.counters
     this.sampleFailed = false
     this.lastResponse = Date.now()
+    const loads = state.cards.filter((g:GPU)=>g.load>=0 && g.load<=100)
+    const memory = state.cards.filter((g:GPU)=>g.used>=0)
+    const gpu = loads.length ? loads.reduce((n:number,g:GPU)=>n+g.load,0)/loads.length : -1
+    const used = memory.length ? memory.reduce((n:number,g:GPU)=>n+g.used,0) : -1
+    this.resourceSamples.push([this.lastResponse,diff[0],data.memory[0]/1048576,gpu,used])
+    if (this.resourceSamples.length>120) this.resourceSamples.shift()
     state.latency = Math.max(0,this.lastResponse-started)
     state.time = new Date(this.lastResponse).toLocaleTimeString()
     this.snapshot = state

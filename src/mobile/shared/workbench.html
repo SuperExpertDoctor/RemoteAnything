@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-/nHRs1TvnyeftFzOTrQsfCB/ktkERaQ4c8r7YaF8Tp0='; img-src blob: data:; media-src blob: data:; base-uri 'none'; form-action 'none'; frame-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-JbxBW0udZ5VYrCDxwQp0evdL+YqsTV4rtvaFp3zV/oM='; img-src blob: data:; media-src blob: data:; base-uri 'none'; form-action 'none'; frame-src 'none'">
 <title>RemoteAnything</title>
 <style>
 :root{color-scheme:light dark;--bg:#f3f6fc;--paper:#fff;--ink:#162949;--muted:#566987;--rule:#dce4f2;--brand:#3058e3;--tint:#ebf0ff;--ok:#037768;--bad:#ba2740;--soft:#e3f7f1;--danger:#ffedf1;--dark:#121e35;--f:15px}
@@ -249,6 +249,112 @@ button.opsIcon{padding:8px;min-width:43px}
 @media(max-width:365px){.opsStats{gap:4px}.opsStats .stat{padding:7px}.opsStats small{font-size:11px}.opsBar button{padding:5px 9px}.opsSignal{padding:9px}}
 .driveRow{display:grid;gap:7px;min-width:0;overflow-wrap:anywhere}.driveTrack{height:6px;border-radius:10px;background:var(--rule);overflow:hidden}.driveTrack div{height:100%;background:var(--brand);border-radius:10px}
 .textPanel,.textGrid{min-width:0;max-width:100%}.textPanel .seg{width:100%;min-width:0}.textPanel .seg button{min-width:0;padding:7px 3px}.textGrid{max-height:42vh;overscroll-behavior:contain}.textGrid td,.textGrid th{white-space:normal;overflow-wrap:anywhere;min-width:6em;max-width:20em}.textGrid th{z-index:1}.textBranch{background:var(--bg);padding:0 10px}.textBranch button{white-space:normal;text-align:left;overflow-wrap:anywhere}.textDiff{color:var(--brand);background:var(--tint);font-weight:600}.textRaw{white-space:pre-wrap;overflow:auto;max-height:32vh;overflow-wrap:anywhere;user-select:text;-webkit-user-select:text;background:var(--bg);border-radius:10px;padding:12px;font:13px/1.55 ui-monospace,monospace}.dialog .textRaw{max-height:55vh}
+/* Experiment library and analysis. Keep selection and navigation reachable
+   on phones, with table overflow owned by the table instead of the page. */
+.expTabs button{min-height:42px}
+.expTrackTab{max-width:220px;display:block;text-overflow:ellipsis;overflow:hidden}
+.expLegend{display:grid;gap:1px}
+.expSeries{display:grid;grid-template-columns:10px minmax(0,1fr) auto;align-items:center;gap:7px;padding:5px 0;border:0;text-align:left;border-top:1px solid var(--rule);border-radius:0}
+.expSeries .stack{gap:1px}
+.expSeries .ink{max-width:36vw;font-size:14px;text-align:right}
+.expGraphs .chart{height:clamp(145px,25vh,260px)}
+.expViewTabs{display:grid;gap:7px}
+.expViewTabs .rail{padding-bottom:2px}
+.expViewTabs button{min-height:38px}
+.expRuns,.expOptions{display:grid;gap:6px;max-height:min(215px,36vh);overflow:auto;overscroll-behavior:contain}
+.expRun{border-radius:11px;background:var(--bg);padding:0 8px 0 5px;gap:1px}
+.expRun.on,.expDiff{background:var(--tint);color:var(--brand)}
+.expRun button,.expName{justify-content:start;text-align:left;background:transparent;border:0;padding:7px;font-weight:600}
+.expRun button .clip{flex:1}
+.expRun button .note{white-space:nowrap}
+.expRun label,.tree label,.expItem>.row>label{padding:9px 7px;min-height:42px}
+.expOptions label{min-height:43px;border-bottom:1px solid var(--rule)}
+.expRuns input,.expOptions input,.expItem input,.tree input{flex:none!important;width:18px!important}
+.expItem,.expGraphs>.card{align-self:start}
+.expItem.chosen{border-color:var(--brand)}
+.expCatalog{background:var(--paper);border:1px solid var(--rule);border-radius:15px;overflow:hidden}
+.expCatalog:empty{display:none}
+.expCatalog .expItem,.expHead{display:grid;align-items:center;gap:5px 11px;padding:9px 12px;border-bottom:1px solid var(--rule)}
+.expCatalog .expItem:last-child{border-bottom:0}
+.expHead{display:none;background:var(--bg);font-size:12px;color:var(--muted)}
+.expCatalog .expItem.chosen{background:var(--tint);box-shadow:inset 3px 0 var(--brand)}
+.expCatalog .expTitle>.row{gap:0}
+.expCatalog .expTitle label{padding:9px 7px;min-height:42px}
+.expCatalog .expName{line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}
+.expCatalog .expCounts,.expCatalog .expOrigin,.expCatalog .expSize{display:grid;gap:2px;font-size:13px}
+.expCatalog .expOrigin{grid-template-columns:auto 1fr;align-items:center;gap:8px}
+.expCatalog .expCounts{display:flex;flex-wrap:wrap;gap:3px 14px;color:var(--muted)}
+.expCatalog .expSize{grid-template-columns:auto 1fr;gap:10px;color:var(--muted)}
+.expCatalog .expDo{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:5px}
+.expCatalog .expDo button{font-size:13px;padding:7px 9px;min-height:40px}
+.expCatalog>.on{margin:9px}
+.expCatalog .expPath{padding-left:38px;margin-top:-5px;display:block}
+@media(min-width:360px) and (max-width:799px){
+ .expCatalog .expItem{grid-template-columns:minmax(0,1fr) auto;gap:4px 8px}
+ .expCatalog .expTitle,.expCatalog .expOrigin,.expCatalog .expCounts{grid-column:1/-1}
+ .expCatalog .expSize{gap:0;grid-template-columns:1fr}
+ .expCatalog .expSize .note{font-size:11px}
+ .expCatalog .expDo button{padding:6px 7px}
+ .expCatalog .expDo{gap:3px}
+}
+@media(min-width:800px){
+ .expHead,.expCatalog .expItem{display:grid;grid-template-columns:minmax(144px,1.5fr) minmax(121px,1.2fr) minmax(77px,.72fr) minmax(112px,1fr) 195px}
+ .expHead>:last-child{text-align:right;padding-right:6px}
+ .expHead>:first-child{padding-left:38px}
+ .expCatalog .expOrigin,.expCatalog .expSize{grid-template-columns:1fr;gap:2px}
+ .expCatalog .expCounts{display:grid;gap:1px}
+ .expCatalog .expDo button{padding:7px 8px}
+}
+.expName{font-size:16px;overflow-wrap:anywhere}
+.expNote{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;font-size:14px}
+.expActions{display:flex;flex-wrap:wrap;align-items:center;gap:5px;position:sticky;bottom:0;background:var(--paper);z-index:3;border:1px solid var(--rule);border-radius:15px;padding:8px 11px max(8px,env(safe-area-inset-bottom));box-shadow:0 2px 20px #12265a0d}
+.expFields{display:grid;gap:10px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.expFields select{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.expStep{display:grid;gap:12px;grid-template-columns:minmax(92px,30%) 1fr;align-items:end}
+.expStep input[type=range]{width:100%;min-height:43px}
+.expBase{white-space:normal;overflow-wrap:anywhere;max-width:100%}
+.expRank{display:grid;grid-template-columns:minmax(0,1fr);justify-items:stretch;text-align:left;padding:9px 0;border:0;border-top:1px solid var(--rule);border-radius:0}
+.expRank>.row{justify-content:space-between}
+.expRank>.row>.ink{max-width:64%;text-align:right}
+.expRank .digit{width:85px;text-align:right}
+.expBar{flex:1;height:10px;background:var(--bg);position:relative;border-radius:6px;overflow:hidden}
+.expBar:after{content:"";position:absolute;left:50%;top:0;height:100%;width:1px;background:var(--muted)}
+.expBar>div{position:absolute;top:0;height:100%;border-radius:4px}
+.expOutput{font:14px/1.45 ui-monospace,monospace;white-space:pre;overflow:auto}
+.expTable td:first-child,.expTable th:first-child{position:sticky;left:0;min-width:145px;max-width:240px;background:var(--paper);white-space:normal}
+.expTable th:first-child{z-index:2;background:var(--bg)}
+.expTable td:first-child button{min-height:38px;text-align:left;overflow-wrap:anywhere}
+.expTable th{z-index:1}
+.expAnalysis{gap:8px}
+.expAnalysis .expTools{display:flex;flex-wrap:wrap;gap:4px}
+.expAnalysis .expTools button{padding:6px 9px;flex:auto;font-size:14px;min-height:40px}
+.expAnalysis .expSummary{font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums}
+.expAnalysis .expFields{gap:6px 12px}
+.expAnalysis .field{padding:0}
+.expAnalysis .caption{margin-bottom:2px}
+.expAnalysis details summary{font-size:13px;border:none;background:var(--bg);padding:9px}
+.expAnalysis .expStep{grid-template-columns:minmax(122px,35%) 1fr}
+.expAnalysis .expStep>.field{display:flex;gap:6px}
+.expAnalysis .expStep>.field .caption{white-space:nowrap;flex:none}
+.expAnalysis .expStep input[type=number]{padding:6px;flex:1;min-height:38px}
+.expMobile{display:none}
+@media(max-width:619px){
+  .expDesktop{display:none}
+  .expMobile{display:grid;gap:9px}
+  .expMobile .expRow{border-top:1px solid var(--rule);padding:9px 0}
+  .expMobile .expRow button{padding:0;min-height:36px;justify-content:start;text-align:left;overflow-wrap:anywhere}
+  .expMobile .expCells{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+  .expMobile .expCells .stat b{font-size:14px}
+  .expMobile .expCells .expDiff{background:var(--tint)}
+  .expAnalysis .expTools button{padding:4px 6px}
+}
+.dialog progress{width:100%;height:9px;accent-color:var(--brand)}
+.dialog .minus{color:var(--bad)}
+@media(min-width:620px){.expRuns{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(min-width:840px){.expFields{grid-template-columns:repeat(4,minmax(0,1fr))}.expRuns{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:330px){.expTabs button{padding:6px;min-height:40px}.expFields{gap:7px}.expActions{padding:7px}.dialog{padding:12px}.dialog>.spread:first-child{top:-12px}}
+@media(max-height:430px){.expRuns{max-height:105px}.expTabs button{min-height:35px}.expActions{position:static}.dialog .chart{height:148px}}
+
 </style>
 </head>
 <body>
@@ -311,7 +417,7 @@ function segment(pairs,value,change){
   return box('seg',pairs.map(([k,title])=>{const b=btn(title,()=>change(k),k===value?'on':'');b.setAttribute('aria-pressed',k===value);return b}));
 }
 function stat(name,value){return box('stat',note(name),node('b','digit',value))}
-let view='',server='',initialPath='',live=true,generation=0,busy=0,modals=[],timer=0;
+let view='',server='',sshEndpoint='',initialPath='',live=true,generation=0,busy=0,modals=[],timer=0,insideAlerts=true;
 function modal(title,children,onclose){
   const old=document.activeElement, close=()=>{if(!shade.isConnected)return;shade.remove();modals=modals.filter(x=>x!==close);onclose?.();old?.focus({preventScroll:true})};
   const x=ib('close','关闭',close),inner=box('dialog stack',spread(h(title),x),...children);
@@ -366,8 +472,16 @@ function failure(e,action=''){
   if(reason==='cancel'){feedback('已取消');return}
   const m=action? action+' · '+reason:reason;
   feedback(m.slice(0,1200),'bad');
+  if(modals.length&&(view==='archive'||view==='training')){
+    const dialog=[...document.querySelectorAll('.dialog')].at(-1);
+    if(dialog){
+      const warning=dialog.querySelector('.expFailure')||txt('','expFailure minus wrap');
+      warning.setAttribute('role','alert');warning.textContent=m.slice(0,300);
+      dialog.append(warning);warning.scrollIntoView({block:'nearest'});
+    }
+  }
   if(m!==lastFailure||Date.now()-lastTime>60000){
-    post({id:0,kind:'report',action:'failed',payload:'{}',label:action||({training:'日志读取',process:'进程管理',git:'Git 操作'}[view]),elevate:false});
+    post({id:0,kind:'report',action:'failed',payload:'{}',label:action||({training:'实验中心',archive:'本机实验库',process:'进程管理',git:'Git 操作'}[view]),elevate:false});
     lastFailure=m;lastTime=Date.now();
   }
 }
@@ -428,7 +542,10 @@ function number(x){return Math.abs(x)>99999||Math.abs(x)>0&&Math.abs(x)<0.001?x.
 function seriesPlot(lines,step,inspect,title='Step 曲线'){
   const pad=46;
   let lo=Infinity,hi=-Infinity,left=Infinity,right=-Infinity;
-  for(const l of lines)for(const [x,y] of l.values){lo=Math.min(lo,y);hi=Math.max(hi,y);left=Math.min(left,x);right=Math.max(right,x)}
+  for(const l of lines)for(const v of l.values){
+    const [x,y]=v,delta=l.band?v[2]||0:0;
+    lo=Math.min(lo,y-delta);hi=Math.max(hi,y+delta);left=Math.min(left,x);right=Math.max(right,x)
+  }
   if(!isFinite(lo))return blank('等待数值样本');
   if(lo===hi){lo-=0.5;hi+=0.5}
   const c=plot(title,(p,w,h)=>{
@@ -444,10 +561,21 @@ function seriesPlot(lines,step,inspect,title='Step 曲线'){
     if(right>left)label(p,right,w-6,h-6,'right');
     for(const l of lines){
       const points=l.values.map(([a,b])=>[x(a),y(b)]);
-      if(lines.length===1||l.fill)path(p,[...points,[x(right),h-26],[x(left),h-26]],l.col+'18',1,true);
+      if(l.band){
+        let top=[],bottom=[];
+        const finish=()=>{if(top.length>1)path(p,[...top,...bottom.reverse()],l.col+'23',1,true);top=[];bottom=[]};
+        for(const [s,v,sd] of l.values){
+          if(sd==null){finish();continue}
+          top.push([x(s),y(v+sd)]);bottom.push([x(s),y(v-sd)]);
+        }
+        finish();
+      }else if((lines.length===1||l.fill)&&points.length)path(p,[...points,[points.at(-1)[0],h-26],[points[0][0],h-26]],l.col+'18',1,true);
       if(l.threshold)p.setLineDash([5,4]);
       path(p,points,l.col,l.threshold?1.4:1.9);p.setLineDash([]);
-      const sample=before(l.values,step);
+      if(l.bounded&&points.length===1){
+        p.fillStyle=l.col;p.beginPath();p.arc(points[0][0],points[0][1],2,0,2*Math.PI);p.fill();
+      }
+      const sample=l.bounded&&(step<l.values[0][0]||step>l.values.at(-1)[0])?null:before(l.values,step);
       if(sample){p.fillStyle=l.col;p.beginPath();p.arc(x(sample[0]),y(sample[1]),3.5,0,2*Math.PI);p.fill()}
     }
   });
@@ -620,6 +748,7 @@ function mountMedia(loc,full=false){
 // TensorBoard. Keep the server cursor while pruning local series independently.
 const types={scalar:'标量',image:'图片',video:'回放',histogram:'分布',audio:'音频',text:'文本',hparams:'超参数'};
 const sources=new Map(),allRuns=new Map(),chosen=new Set(),expanded=new Set();
+let commonOnly=false, checkedTags=null, previousTags=null, backlog=false;
 let logPath='',state={},mediaBytes=0,seriesCount=0,pointCount=0,readId=0,steps=[],stepAt=null,metricType='',branch='',single='',showMore=10,search='',summary='',truncated=false;
 const controls=box('stack'),filters=box('stack filters'),cards=box('grid charts'),info=box('stack');
 const step=()=>stepAt??steps.at(-1)??0;
@@ -650,9 +779,11 @@ function trim(){
       values.sort((a,b)=>a[0]-b[0]);
       let xs=values;
       if(scalar){
+        // A rewrite at the same step counts once. Reserve the last five
+        // measurements for the rolling statistic before sampling older ones.
+        xs=xs.filter((p,i)=>i+1===xs.length||p[0]!==xs[i+1][0]);
         if(xs.length>limit){
-          const middle=xs.slice(0,-1),gap=middle.length/(limit-1);
-          xs=Array.from({length:limit-1},(_,i)=>middle[Math.floor(gap*i)]).concat([xs.at(-1)]);
+          xs=sampleHistory(xs,limit);truncated=true;
         }
         pointCount+=xs.length;
       }else{
@@ -690,7 +821,7 @@ function merge(data){
   }
   if(!chosen.size&&allRuns.size)chosen.add(allRuns.keys().next().value);
   for(const [run,tags] of Object.entries(data.points)){
-    for(const [tag,xs] of Object.entries(tags))for(const [s,,v] of xs)if(Number.isFinite(v))remember('scalar',tag,run,[s,v]);
+    for(const [tag,xs] of Object.entries(tags))for(const [s,wall,v] of xs)if(Number.isFinite(v)&&Number.isSafeInteger(s))remember('scalar',tag,run,[s,v,wall]);
   }
   for(const r of data.rich||[])if(Object.hasOwn(types,r.type))remember(r.type,r.tag,r.run,[r.step,r.value,JSON.stringify(r.value).length*2+56]);
   trim();state=data.state;
@@ -700,16 +831,19 @@ function resetLog(path){
   ++readId;clearTimeout(timer);clearMedia();logPath=path;
   textModes.clear();sources.clear();chosen.clear();allRuns.clear();expanded.clear();steps=[];stepAt=null;branch=single=metricType=search=summary='';
   truncated=false;state={};seriesCount=pointCount=mediaBytes=0;showMore=10;
+  commonOnly=backlog=false;checkedTags=previousTags=null;
 }
 async function sync(manual=false){
-  if(!logPath||!live)return;
+  if(!logPath||!live||!experiments.onlineBoard())return;
   const token=readId;
   if(manual||!steps.length)feedback('读取事件文件…','busy');
   let delay=12000;
   try{
     const data=await request('events','scan',{path:logPath,state,rich:true,recursive:true},'',false,()=>token===readId);
-    if(token!==readId||!live)return;
-    const changed=(data.rich||[]).length||Object.keys(data.points).length||data.resets.length||data.runs.length!==allRuns.size;
+    if(token!==readId||!live||!experiments.onlineBoard())return;
+    backlog=!!data.backlog;
+    const changed=(data.rich||[]).length||Object.keys(data.points).length||data.resets.length||
+      Object.keys(data.purges).length||data.runs.length!==allRuns.size||data.runs.some(r=>!allRuns.has(r));
     if(changed||!steps.length||manual)merge(data);else state=data.state;
     summary=data.files+' 个文件 · '+(data.backlog?'读取历史…':'同步于 '+new Date().toLocaleTimeString('zh-CN',{hour12:false}));
     if(data.backlog)delay=1600;
@@ -720,7 +854,7 @@ async function sync(manual=false){
       if(manual||status.querySelector('.spin'))feedback(data.files?'日志同步 · '+data.files+' 个文件':'该目录未发现事件记录',data.files?'ok':'');
     }
   }catch(e){if(token===readId){failure(e,'读取训练日志');delay=20000}}
-  finally{if(token===readId)schedule(()=>sync(),delay)}
+  finally{if(token===readId&&experiments.onlineBoard())schedule(()=>sync(),delay)}
 }
 function relatedSheet(folder){
   if(!folder||folder!==logPath)throw new Error('请先读取要检查的日志目录');
@@ -787,24 +921,42 @@ function relatedSheet(folder){
   return scan();
 }
 function openTraining(){
-  const addr=input('远程 TensorBoard 日志目录',initialPath);
+  const addr=input('远程 TensorBoard 日志目录',logPath||initialPath);
   function open(){
     const path=addr.value.trim();if(!path){feedback('请填写日志目录');addr.focus();return}
-    if(path!==logPath)resetLog(path);
+    if(path!==logPath){resetLog(path);renderTraining()}
     addr.blur();return sync(true);
   }
   addr.onkeydown=e=>{if(e.key==='Enter')open()};
   const line=note('只读 · 通过 SSH 读取事件记录');line.id='syncStatus';
   const setup=node('details','',node('summary','', '目录与筛选'),stack(card(row(addr,btn('读取',open,'main')),spread(line,row(btn('关联进程',()=>relatedSheet(addr.value.trim()),'flat'),ib('reload','同步日志',open)))),controls));
   setup.id='setup';setup.open=true;setup.querySelector('summary').hidden=true;
-  content(panel,setup,box('deck',filters,stack(info,cards)));
-  if(initialPath)open();else content(controls,blank('填写日志目录后可查看多类型指标'));
+  const header=experiments.onlineBoard()?setup:stack(experiments.archivedIntro(),controls);
+  content(panel,experiments.nav(),header,box('deck',filters,stack(info,cards)));
+  if(!experiments.onlineBoard()){renderTraining();return}
+  if(logPath){line.textContent=summary||line.textContent;renderTraining();schedule(()=>sync(),1000)}
+  else if(initialPath)open();else content(controls,blank('填写日志目录后可查看多类型指标'));
 }
 function available(){
-  return [...sources.values()].filter(d=>(!metricType||d.type===metricType)&&[...chosen].some(run=>d.lines.has(run)));
+  return [...sources.values()].filter(d=>(!metricType||d.type===metricType)&&
+    (commonOnly?[...chosen].every(run=>d.lines.has(run)):[...chosen].some(run=>d.lines.has(run))));
+}
+function tagVisible(d){return checkedTags?checkedTags.has(d.key):single?d.key===single:!branch||d.tag.startsWith(branch+'/')}
+function rememberFilter(){
+  if(!previousTags)previousTags={runs:[...chosen],checkedTags:checkedTags&&new Set(checkedTags),commonOnly,metricType,branch,single,search,showMore};
+}
+function restoreFilter(){
+  const old=previousTags;previousTags=null;
+  const runs=old.runs.filter(r=>allRuns.has(r));
+  if(runs.length){chosen.clear();runs.forEach(r=>chosen.add(r))}
+  ({checkedTags,commonOnly,metricType,branch,single,search,showMore}=old);
+  renderTraining();
+}
+function allTags(){
+  checkedTags=null;commonOnly=false;branch=single=search=metricType='';showMore=10;
 }
 function chooseBranch(prefix,leaf=''){
-  branch=prefix;single=leaf;showMore=10;
+  rememberFilter();checkedTags=null;branch=prefix;single=leaf;showMore=10;
   renderTraining();if(innerWidth<900&&modals.length)modals.at(-1)();
 }
 function tree(){
@@ -835,7 +987,17 @@ function tree(){
       }
       for(const [label,d] of item.leaves){
         if(++amount>450)return;
-        const r=box('tree'+(single===d.key?' active':''),box(''),btn(label||d.tag,()=>chooseBranch(d.tag,d.key),'grow'),note(types[d.type]));
+        const toggle=check('',tagVisible(d),on=>{
+          const next=new Set(available().filter(tagVisible).map(item=>item.key));
+          if(on)next.add(d.key);else next.delete(d.key);
+          if(next.size){
+            rememberFilter();checkedTags=next;single=branch='';showMore=10;
+            positioned(renderTraining);
+          }
+          rebuild()
+        });
+        toggle.firstChild.setAttribute('aria-label','显示 '+d.tag);
+        const r=box('tree'+(single===d.key?' active':''),toggle,btn(label||d.tag,()=>chooseBranch(d.tag,d.key),'grow'),note(types[d.type]));
         r.style.paddingLeft=Math.min(level*13+16,90)+'px';target.append(r);
       }
     }
@@ -1126,6 +1288,8 @@ function inspectMetric(d){
   return modal(d.type==='hparams'?'超参数对比':d.tag,[note(types[d.type]+' · Step '+step()),preview(d,true)]);
 }
 function renderTraining(){
+  if(!experiments.showingBoard())return;
+  experiments.refreshNav();
   const compact=innerHeight<=430||innerWidth<310;
   const compactReady=compact&&sources.size&&logPath;
   const setup=$('#setup');
@@ -1135,27 +1299,44 @@ function renderTraining(){
     if(compactReady)setup.querySelector('summary').textContent='目录与筛选 · Step '+step()+' · '+chosen.size+' 组';
   }
   if(!sources.size){content(controls,blank('暂未读到支持的指标'));content(filters);content(cards);content(info);return}
-  const runBox=rail(...[...allRuns].map(([r,c])=>{
+  const runBox=box('expRuns',...[...allRuns].map(([r,c])=>{
+    const name=r==='.'?'根目录':r||'默认实验';
+    const toggle=check('',chosen.has(r),on=>{
+      if(!on&&chosen.size===1||on&&chosen.size>=5){
+        feedback(on?'最多同时对比 5 组实验':'请至少保留一个实验');toggle.firstChild.checked=!on;return
+      }
+      rememberFilter();
+      if(on)chosen.add(r);else chosen.delete(r);
+      if(chosen.size===1)commonOnly=false;
+      if(!available().some(tagVisible))allTags();
+      positioned(renderTraining);
+    });
+    toggle.firstChild.setAttribute('aria-label','叠加 '+name);
     const b=btn('',()=>{
-      if(chosen.has(r)){if(chosen.size===1)return;chosen.delete(r)}
-      else{if(chosen.size>=5){feedback('最多同时对比 5 组实验');return}chosen.add(r)}
-      positioned(renderTraining)
-    },chosen.has(r)?'tab on':'tab');
-    b.append(dot(c),txt(r||'默认实验','clip'));b.style.maxWidth='75%';return b;
+      rememberFilter();chosen.clear();chosen.add(r);allTags();positioned(renderTraining);
+    },'grow');
+    b.setAttribute('aria-label','查看 '+name+' 的全部指标');
+    b.append(dot(c),txt(name,'clip'),note([...sources.values()].filter(d=>d.lines.has(r)).length+' 项'),icon('right'));
+    return box('row expRun'+(chosen.has(r)?' on':''),toggle,b);
   }));
   const byType=new Set([...sources.values()].map(d=>d.type));
   if(!byType.has(metricType))metricType='';
   const options=rail(...['',...Object.keys(types).filter(t=>byType.has(t))].map(t=>btn(types[t]||'综合',()=>{
-    metricType=t;branch=single=search='';showMore=10;renderTraining()
+    rememberFilter();checkedTags=null;metricType=t;branch=single=search='';showMore=10;renderTraining()
   },t===metricType?'tab on':'tab')));
-  const metrics=available().filter(d=>single?d.key===single:!branch||d.tag.startsWith(branch+'/'));
-  const title=()=>branch||'全部指标';
+  const metrics=available().filter(tagVisible);
+  const title=()=>checkedTags?'已选指标':branch||(commonOnly?'共有指标':'全部指标');
   const treeButton=btn('指标树',()=>modal('选择指标',[filterView()]),'on');treeButton.prepend(icon('filter'));
-  content(controls,card(spread(row(h('实验对比'),note(chosen.size+' / '+allRuns.size)),innerWidth<900?treeButton:null),runBox,options,stepControl()));
+  content(controls,card(spread(row(h('实验对比'),note(chosen.size+' / '+allRuns.size)),innerWidth<900?treeButton:null),
+    runBox,spread(note('点名称看全部指标，勾选可叠加曲线'),chosen.size>1?btn(commonOnly?'取消共有':'仅看共有',()=>{
+      rememberFilter();const next=!commonOnly;allTags();commonOnly=next;positioned(renderTraining)
+    },commonOnly?'tab on':'tab'):null),options,stepControl()));
   content(filters,...(innerWidth>=900?[card(filterView())]:[]));filters.hidden=innerWidth<900;
-  content(info,spread(row(h(title()),badge(metrics.length)),branch?btn('显示全部',()=>chooseBranch(''),'flat'):null),truncated?note('已保留有限的最近样本，可缩小日志目录后继续查看'):null);
+  content(info,spread(row(h(title()),badge(metrics.length)),flow(previousTags?btn('恢复选择',restoreFilter,'flat'):null,
+    branch||checkedTags||metricType||commonOnly?btn('显示全部',()=>{rememberFilter();allTags();renderTraining()},'flat'):null)),
+    truncated?note('已保留有限样本，可缩小日志目录后继续查看'):null);
   if(!metrics.length){content(cards,blank('该范围暂无样本，请调整实验或指标选择'));return}
-  if(!metricType&&!branch){
+  if(!metricType&&!branch&&!checkedTags){
     // Show one of each type before filling the remaining grid with scalar tags.
     const first=new Map();for(const d of metrics)if(!first.has(d.type))first.set(d.type,d);
     metrics.sort((a,b)=>Number(first.get(b.type)===b)-Number(first.get(a.type)===a));
@@ -1169,6 +1350,1053 @@ function renderTraining(){
   if(metrics.length>showMore)cards.append(btn('继续显示 · 还有 '+(metrics.length-showMore)+' 个',()=>{showMore+=10;positioned(renderTraining)},'on'));
 }
 
+
+// Statistics always start with one value per contributing run. A run that
+// ended before the comparison step is missing, never extrapolated forward.
+function sampleHistory(rows,budget){
+  if(rows.length<=budget)return rows.slice();
+  const tail=Math.min(5,budget-1),size=budget-tail;
+  return Array.from({length:size},(_,i)=>rows[Math.floor(i*(rows.length-tail)/size)]).concat(rows.slice(-tail));
+}
+function runAt(rows,step,stat){
+  if(!rows?.length||step<rows[0][0]||step>rows.at(-1)[0])return null;
+  let low=0,high=rows.length;
+  while(low<high){const mid=(low+high)>>1;if(rows[mid][0]<=step)low=mid+1;else high=mid}
+  const count=stat==='tail'?Math.min(5,low):1,last=rows[low-1];
+  let value=0;
+  for(let i=low-count;i<low;i++)value+=rows[i][1]/count;
+  return {value,step:last[0],wall:last[2]??null,count};
+}
+function runStats(samples){
+  const clean=samples.filter(Number.isFinite);
+  if(!clean.length)return null;
+  let mean=0,sum=0,n=0;
+  for(const value of clean){const delta=value-mean;mean+=delta/(++n);sum+=delta*(value-mean)}
+  return {mean,n,sd:n>1?Math.sqrt(Math.max(0,sum/(n-1))):null};
+}
+function summarize(group,tag,at,stat){
+  return runStats(group.runs.map(run=>runAt(run.lines.get(tag),at,stat)?.value));
+}
+function readableParam(key,value){
+  if(key.length>160||/(?:key|secret|password|passwd|token|credential|auth|cookie|private|proxy|endpoint|url|uri|ssh|密钥|密码|口令)/i.test(key))return false;
+  return typeof value==='boolean'||Number.isFinite(value)||
+    typeof value==='string'&&/^[\p{L}\p{N}_.,+ -]{1,80}$/u.test(value)&&!/(?:[\w-]{32,}|^sk-|bearer |password)/i.test(value);
+}
+function csvValue(value){
+  let text=String(value??'');
+  if(typeof value==='string'&&/^\s*[=+\-@]/.test(text))text="'"+text;
+  return '"'+text.replaceAll('"','""')+'"';
+}
+function texValue(value){
+  return String(value??'').replace(/[\r\n\t]/g,' ').replace(/[\\{}%$#&_~^]/g,c=>
+    ({'\\':'\\textbackslash{}','~':'\\textasciitilde{}','^':'\\textasciicircum{}'})[c]||'\\'+c);
+}
+function exportTable(head,rows,format){
+  const data=[head,...rows];
+  if(format==='csv')return '\uFEFF'+data.map(line=>line.map(csvValue).join(',')).join('\r\n')+'\r\n';
+  const output=data.map(line=>line.map(texValue).join(' & ')+' \\\\');
+  return ['\\begin{tabular}{l'+'r'.repeat(head.length-1)+'}','\\hline',output[0],'\\hline',...output.slice(1),'\\hline','\\end{tabular}'].join('\n');
+}
+
+const experiments=(()=>{
+  const block=1048576,maxRows=32,maxCompare=8;
+  const local=(action,payload={})=>request('library',action,payload);
+  const sizeOf=t=>new TextEncoder().encode(t).length;
+  const sizeText=n=>n>=block?Number((n/block).toFixed(2))+' MiB':Math.ceil(n/1024)+' KiB';
+  const runName=name=>name==='.'?'根目录':name;
+  const id=prefix=>prefix+Array.from(crypto.getRandomValues(new Uint8Array(12)),n=>n.toString(16).padStart(2,'0')).join('');
+  const unique=values=>[...new Set(values)];
+  const lookup=(rows,k)=>rows.find(r=>r.id===k);
+  const paging=(target,list,render,amount=10)=>{
+    let to=0;
+    function more(){
+      const batch=list.slice(to,to+amount);to+=batch.length;
+      target.append(...batch.map(render));
+      if(to<list.length)target.append(btn('继续显示 · 还有 '+(list.length-to)+' 项',e=>{e.remove();more()},'on'));
+    }
+    more();
+  };
+  const recordKeys=r=>[r.file,...r.weights.filter(w=>w.key).map(w=>w.key)];
+  const isLocal=()=>view==='archive';
+  const noteText=(label,value)=>stack(note(label),txt(value,'wrap'));
+  const choice=(label,items,current,change)=>field(label,select(items,current,change,label));
+  const byString=s=>[s,s];
+  const blankIndex=()=>({version:1,revision:0,items:[],views:[]});
+  let source='',tab='board',library=null,savedPath='',archived=null,selected=[],groups=[],dataToken=0;
+  let query='',origin='',planBusy=false,editing=false,analysis=null;
+  const selectedRecord=()=>logPath&&!archived&&sources.size?{
+    id:'live',name:logPath.split('/').filter(Boolean).at(-1)||server,
+    host:server,ssh:sshEndpoint,path:logPath,runs:[...chosen],source,weights:[],note:''
+  }:null;
+  const rows=()=>[selectedRecord(),...(library?.items||[])].filter(Boolean);
+  const showingBoard=()=>tab==='board';
+  const onlineBoard=()=>showingBoard()&&!isLocal()&&!archived;
+  const present=(...children)=>content(panel,nav(),...children);
+  function nav(){
+    const options=[['library','实验库'],['analysis','数据分析']];
+    if(!isLocal()||archived)options.unshift(['board',archived?'复查看板':'综合看板']);
+    const bar=segment(options,tab,go);
+    bar.classList.add('expTabs');
+    const current=selectedRecord();
+    return stack(bar,tab==='board'&&current?
+      spread(note('当前已选 '+current.runs.length+' 次运行'),flow(
+        btn('分析',()=>startAnalysis(['live']),'flat'),
+        btn('归档到本机',()=>archiveSheet(current),'on'))):null);
+  }
+  function refreshNav(){
+    if(!showingBoard())return;
+    const current=$('.expTabs')?.parentNode;
+    if(current)current.replaceWith(nav());
+  }
+  async function catalog(){
+    if(library)return library;
+    const raw=await local('read',{key:'index'});
+    if(raw!==null&&(raw.version!==1||!Number.isSafeInteger(raw.revision)||!Array.isArray(raw.items)||!Array.isArray(raw.views)))throw Error('无法识别本机实验库，已保留原数据');
+    library=raw||blankIndex();
+    return library;
+  }
+  async function save(patch){
+    if(editing)throw Error('正在保存，请稍候');
+    editing=true;
+    try{
+      const next={...library,...patch,revision:library.revision+1};
+      const value=JSON.stringify(next);
+      if(sizeOf(value)>262144||next.items.length>maxRows||next.views.length>24)throw Error('实验库已满，请先整理旧记录或缩短笔记');
+      await local('write',{key:'index',value});
+      library=next;
+    }finally{editing=false}
+  }
+  function capture(names,includeConfig=true){
+    const runs=names.map(name=>({name,lines:new Map(),params:new Map()}));
+    const byRun=new Map(runs.map(r=>[r.name,r]));
+    for(const metric of sources.values())for(const [name,list] of metric.lines){
+      const run=byRun.get(name);
+      if(!run||!list.length)continue;
+      if(metric.type==='scalar'){run.lines.set(metric.tag,list);continue}
+      if(!includeConfig)continue;
+      const value=list.at(-1)[1];
+      const add=(key,v)=>{if(run.params.size<96&&readableParam(key,v))run.params.set(key,v)};
+      if(metric.type==='hparams')for(const [key,v] of Object.entries(value))add(key,v);
+      if(metric.type==='text'&&/(?:config|args|params|setting|train_info|配置)/i.test(metric.tag)){
+        const parsed=parseText(value);
+        if(parsed.fields)for(const [key,v] of parsed.fields)add(JSON.parse(key).join('.'),v);
+      }
+    }
+    return runs;
+  }
+  function unpack(record,data){
+    if(data?.version!==1||!Array.isArray(data.runs)||data.runs.length>32)throw Error('归档格式无效，请保留原文件并重新同步');
+    const runs=data.runs.map(r=>({name:r.name,lines:new Map(r.lines),params:new Map(r.params)}));
+    return {...record,runs,resources:data.resources,configs:data.configs,sampled:data.sampled,partial:data.partial};
+  }
+  async function read(record){
+    if(record.id==='live')return {...record,runs:capture(record.runs),configs:[],resources:[],sampled:truncated,partial:backlog};
+    return unpack(record,await local('read',{key:record.file}));
+  }
+  function archivedIntro(){
+    return card(spread(h(archived.name),badge('本机归档','ok')),note(archived.host+' · '+when(archived.saved/1000)),
+      flow(btn('实验详情',()=>details(archived)),btn('分析',()=>startAnalysis([archived.id]),'on'),
+        !isLocal()?btn('返回实时日志',()=>liveLog(savedPath),'flat'):null));
+  }
+  function liveLog(folder){
+    if(isLocal())return;
+    archived=null;initialPath=folder;resetLog('');go('board');
+  }
+  function rewind(record){
+    if(!archived)savedPath=logPath||initialPath;
+    archived=record;resetLog('');
+    for(const run of record.runs){
+      allRuns.set(run.name,colors[allRuns.size%colors.length]);
+      if(chosen.size<5)chosen.add(run.name);
+      for(const [tag,line] of run.lines)for(const point of line)remember('scalar',tag,run.name,point);
+      if(run.params.size){
+        const fields=Object.fromEntries(run.params);
+        remember('hparams','参数',run.name,[0,fields,JSON.stringify(fields).length*2+56]);
+      }
+    }
+    truncated=record.sampled;trim();go('board');
+  }
+  async function go(page){
+    const token=++dataToken;
+    clearTimeout(timer);
+    if(tab==='board'&&page!=='board'){++readId;clearMedia()}
+    tab=page;window.scrollTo(0,0);feedback('');
+    if(page==='board'){openTraining();return}
+    present(blank('正在读取本机实验库…'));
+    try{
+      await catalog();
+      if(token!==dataToken)return;
+      if(page==='analysis'){
+        if(!selected.length&&rows().length)selected=[rows()[0].id];
+        await compare(token)
+      }else listPage();
+    }catch(e){
+      if(token!==dataToken)return;
+      present(card(h('暂时无法显示实验'),note(e.message),btn('重试',()=>go(page),'on')));
+      if(e.message!=='cancel')failure(e,'读取实验库');
+    }
+  }
+  function start(sourceKey){
+    source=sourceKey||server;
+    if(isLocal())go('library');else openTraining();
+  }
+  function pick(record,on){
+    if(on&&!selected.includes(record.id)){
+      if(selected.length>=maxCompare){feedback('最多同时分析 8 组实验');return false}
+      selected.push(record.id);
+    }else if(!on)selected=selected.filter(k=>k!==record.id);
+    return true;
+  }
+  function listPage(){
+    const records=rows();
+    selected=selected.filter(k=>lookup(records,k));
+    const used=library.items.reduce((total,r)=>total+r.bytes,0);
+    const list=box('expCatalog'),search=input('搜索实验、SSH、目录或笔记',query);
+    const hosts=unique(records.map(r=>r.ssh||r.host)),footer=box('expActions');
+    if(!hosts.includes(origin))origin='';
+    function actions(){
+      content(footer,txt('已选 '+selected.length+' 组','grow ink'),
+        btn('清空',()=>{selected=[];paint()},'flat',!selected.length),
+        btn('数据分析',()=>startAnalysis(selected),'main',!selected.length));
+    }
+    function render(record){
+      const current=record.id==='live',checked=selected.includes(record.id);
+      const toggle=check('',checked,on=>{
+        if(!pick(record,on)){toggle.firstChild.checked=false;return}
+        item.classList.toggle('chosen',on);actions();
+      });
+      toggle.firstChild.setAttribute('aria-label','选择实验 '+record.name);
+      const item=box('expItem',
+        box('expTitle',row(toggle,btn(record.name,async()=>details(await read(record)),'expName grow'),badge(current?'实时':'已归档',current?'':'ok')),
+          record.path===record.name?null:txt(record.path,'clip note expPath')),
+        box('expOrigin',txt(record.host,'clip ink'),txt(record.ssh||'—','clip note')),
+        box('expCounts',txt(record.runs.length+' 次运行'),!current?txt(record.metrics+' 个指标'):null,
+          !current?txt('权重 '+(record.weights.length?record.weights.filter(w=>w.key).length+'/'+record.weights.length:'—')):null),
+        box('expSize',txt(current?'待归档':sizeText(record.bytes),'ink'),current?null:note(when(record.saved/1000))),
+        box('expDo',btn('查看详情',async()=>details(await read(record)),'flat'),
+          current?btn('归档',()=>archiveSheet(record),'on'):btn('复查看板',async()=>rewind(await read(record)),'on'),
+          btn('分析',()=>startAnalysis([record.id]),'main')));
+      item.classList.add('expItem');item.classList.toggle('chosen',checked);
+      return item;
+    }
+    function paint(){
+      const match=records.filter(r=>(!origin||(r.ssh||r.host)===origin)&&
+        [r.name,r.host,r.ssh||'',r.path,r.note,...r.runs].some(v=>String(v).toLocaleLowerCase().includes(query.toLocaleLowerCase())));
+      content(list,match.length?box('expHead',...['实验名称 / 状态','服务器 / SSH','实验统计','占用 / 归档时间','操作'].map(v=>txt(v))):null);
+      paging(list,match,render);
+      if(!match.length)list.append(blank(records.length?'没有匹配的实验':isLocal()?'本机还没有归档。连接服务器并在综合看板选择运行后，点「归档到本机」。':'先在综合看板读取日志，再选择要归档的运行。'));
+      actions();
+    }
+    search.oninput=throttle(()=>{query=search.value.trim();paint()},120);
+    present(card(spread(stack(h('实验库'),note(library.items.length+' / '+maxRows+' 组归档 · '+sizeText(used))),
+      flow(btn('已存视图',savedViews,'flat'),btn('存储',storageSheet,'flat'))),
+      row(search,hosts.length>1?select([['','全部来源'],...hosts.map(byString)],origin,k=>{origin=k;paint()},'来源'):null)),
+      list,footer);
+    paint();
+  }
+  async function storageSheet(){
+    const files=await local('files'),used=new Set(library.items.flatMap(recordKeys));
+    const pending=files.filter(([key])=>!used.has(key));
+    const sum=list=>list.reduce((n,[,count])=>n+count,0);
+    const pop=modal('本机存储',[h(sizeText(sum(files))+' / 1 GiB'),
+      note('保存在应用私有目录。单份指标与参数最多 1 MiB，单个权重最多 512 MiB。清除应用数据会移除归档。'),
+      note('中断或替换后未被引用的文件 · '+pending.length+' 个 · '+sizeText(sum(pending))),
+      btn('清理未引用文件',async()=>{
+        if(!await ask('清理未引用文件','仅移除未被本机实验库引用的 '+pending.length+' 个文件。','清理',true))return;
+        const current=await local('read',{key:'index'});
+        if((current?.revision||0)!==library.revision)throw Error('实验库已更新，请重新打开');
+        for(const [key] of pending)await local('delete',{key});
+        pop.close();feedback('已清理未引用文件','ok')
+      },'warn',!pending.length||planBusy)]);
+  }
+
+  function mergeParams(runs,configs){
+    for(const run of runs){
+      for(const config of configs){
+        const file=config.name;
+        if(file.includes('/')&&!file.startsWith(run.name+'/')&&!file.startsWith('configs/'))continue;
+        for(const [key,v] of Object.entries(config.fields))
+          if(run.params.size<128&&!run.params.has(key)&&readableParam(key,v))run.params.set(key,v);
+      }
+    }
+  }
+  function freeze(runs,configs,resources){
+    const count=runs.reduce((n,r)=>n+r.lines.size,0);
+    let budget=Math.min(1800,Math.floor(20500/Math.max(count,1)));
+    while(budget>=6){
+      let sampled=truncated;
+      const payload={version:1,partial:backlog,configs,resources,runs:runs.map(run=>({
+        name:run.name,params:[...run.params],lines:[...run.lines].map(([tag,line])=>{
+          if(line.length>budget)sampled=true;
+          return [tag,sampleHistory(line,budget)]
+        })
+      }))};
+      const value=JSON.stringify({...payload,sampled}),bytes=sizeOf(value);
+      if(bytes<=block)return {value,bytes,sampled};
+      budget=Math.floor(budget*.67);
+    }
+    throw Error('单份实验超过 1 MiB，请减少运行数量或取消配置归档');
+  }
+  async function archiveSheet(record,keepView=false){
+    const token=readId,folder=logPath;
+    if(!folder||isLocal()||archived||planBusy)return;
+    await catalog();
+    if(token!==readId||!live)return;
+    const names=new Set(record.runs),all=[...allRuns.keys()];
+    const title=input('实验名称',record.name.slice(0,96)),notes=input('记录实验目的或结果',record.note,true);
+    title.maxLength=96;notes.maxLength=1500;
+    const dir=input('配置和权重所在目录',folder);
+    const runList=box('expOptions'),plan=stack(),meta=note(''),summary=note(''),result=note(''),error=txt('','minus');
+    const progress=node('progress');progress.hidden=true;
+    const config=check('保存配置字段与 TensorBoard 超参数',true,()=>{}),resource=check('附带本机记录的主机资源样本',true,()=>{});
+    let scanned=null,ticket=0,keys=new Set(),stopped=false;
+    const active=()=>!stopped&&readId===token&&live&&folder===logPath;
+    const scan=btn('读取清单',inventory,'on');
+    const apply=btn('保存到本机',store,'main');
+    const pop=modal('归档实验',[field('实验名称',title),spread(h('合并为一组的运行'),meta),runList,
+      note('同一条件的不同种子可合并。条件不同的运行请分别保存。'),
+      card(h('归档内容'),summary,config,resource,
+        note('资源样本来自当前 SSH 会话，最多 120 条。仅保留筛选后的配置字段，不保存原始文本和媒体。'),
+        field('配置和权重目录（可选）',row(dir,scan)),plan),
+      field('实验笔记',notes),result,error,progress,apply],()=>{stopped=true;ticket++});
+    function resetScan(){scanned=null;ticket++;keys.clear();content(plan)}
+    function update(){
+      meta.textContent=names.size+' / '+all.length;
+      const metricList=[...sources.values()].filter(d=>d.type==='scalar'&&[...names].some(r=>d.lines.has(r)));
+      summary.textContent='TF 标量 · '+metricList.length+' 个指标'+(truncated?' · 含采样历史':'')+(backlog?' · 历史读取中，仅保存已载入内容':'');
+      apply.disabled=!names.size||names.size>32||planBusy;
+    }
+    for(const run of all){
+      const toggle=check(runName(run),names.has(run),on=>{
+        if(on&&names.size>=32){toggle.firstChild.checked=false;error.textContent='每组最多 32 次运行';return}
+        if(on)names.add(run);else names.delete(run);
+        error.textContent='';resetScan();update();
+      });
+      runList.append(toggle);
+    }
+    dir.oninput=resetScan;
+    update();
+    async function inventory(){
+      const path=dir.value.trim();
+      if(!path||!names.size){error.textContent='请先选择运行并填写目录';return}
+      resetScan();const job=ticket;error.textContent='';content(plan,note('正在核对配置和权重文件…'));
+      try{
+        const scanResult=await request('artifacts','scan',{path,runs:path===folder?[...names]:[]},'',false,active);
+        if(!active()||job!==ticket)return;
+        scanned=scanResult;weights();
+      }catch(e){if(job===ticket)content(plan,note('读取失败 · '+e.message+'。仍可归档已载入的指标。'))}
+    }
+    function weights(){
+      const {configs,weights:items,limited}=scanned;
+      const list=box('expOptions'),downloaded=items.filter(w=>keys.has(w.name));
+      for(const w of items){
+        const toggle=check(w.name+' · '+sizeText(w.size),keys.has(w.name),on=>{
+          if(on)keys.add(w.name);else keys.delete(w.name);
+          const y=list.scrollTop;weights();plan.querySelector('.expOptions').scrollTop=y;
+        });
+        toggle.firstChild.disabled=w.size>512*block;
+        list.append(toggle);
+      }
+      content(plan,spread(h('配置 '+configs.length+' 份'),configs.length?btn('核对字段',()=>modal('待保存的配置字段',
+        configs.flatMap(c=>[h(c.name),code(JSON.stringify(c.fields,null,2))])),'flat'):null),
+        limited?note('部分文件、非标量或敏感字段已跳过。'):null,h('权重 '+items.length+' 份'),
+        items.length?stack(flow(btn('仅清单',()=>{keys.clear();weights()},!keys.size?'tab on':'tab'),
+          btn('仅最新',()=>{keys=new Set([items[0].name]);weights()},'tab',items[0].size>512*block)),
+          note('勾选后复制，未选只记清单。分片权重请勾选所需的所有文件。超过 512 MiB 的文件请使用文件页。'),
+          list,note('复制 '+keys.size+' 个文件 · '+sizeText(downloaded.reduce((n,w)=>n+w.size,0)))):note('没有找到支持的权重文件'));
+    }
+    async function store(){
+      if(planBusy||!active())return;
+      error.textContent='';
+      const label=title.value.trim(),runs=[...names].sort(),picked=scanned?.weights||[],base=dir.value.trim();
+      const include=config.firstChild.checked,resources=resource.firstChild.checked;
+      const configs=include?scanned?.configs||[]:[];
+      if(!label||!runs.length){error.textContent='请填写名称并至少选择一次运行';return}
+      const old=library.items.find(r=>r.source===source&&r.path===folder&&r.name===label&&JSON.stringify(r.runs)===JSON.stringify(runs));
+      if(!old&&library.items.length>=maxRows){error.textContent='已保存 32 组实验，请先整理实验库';return}
+      const copies=picked.filter(w=>keys.has(w.name));
+      const bytes=copies.reduce((n,w)=>n+w.size,0);
+      if(bytes>1024*block){error.textContent='所选权重超过本机 1 GiB 存储上限';return}
+      if((old||bytes)&&!await ask(old?'更新同名归档？':'复制所选权重？',stack(
+        old?txt('保存后将替换原记录及其权重，本次未选中的旧文件会被移除。'):null,
+        txt(label+' · '+runs.length+' 次运行'),note('下载 '+copies.length+' 份权重 · '+sizeText(bytes)+'。请保持应用在前台。')),
+        old?'更新归档':'复制并归档',!!old))return;
+      if(!active())return;
+      planBusy=true;
+      const controls=[...pop.inner.querySelectorAll('input,textarea,button:not(.icon)')].filter(e=>!e.disabled);
+      controls.forEach(e=>e.disabled=true);
+      try{
+        const records=capture(runs,include);
+        mergeParams(records,configs);
+        const metrics=unique(records.flatMap(r=>[...r.lines.keys()])).length;
+        const params=unique(records.flatMap(r=>[...r.params.keys()])).length;
+        if(!metrics&&!params&&!picked.length)throw Error('没有可保存的标量、参数或权重，请更换目录或选择运行');
+        const history=resources?(await local('resources')).slice(-120).map(r=>r.map(v=>Number.isFinite(v)&&v>=0?+v.toFixed(3):null)):[];
+        const snapshot=freeze(records,configs,history);
+        const files=await local('files');
+        if(files.reduce((n,[,size])=>n+size,0)+snapshot.bytes+bytes>1024*block||files.length+copies.length+1>192)
+          throw Error('本机实验库空间不足，请先清理未引用文件或减少权重数量');
+        const weights=[];let done=0;
+        progress.max=bytes||1;progress.value=0;progress.hidden=!bytes;
+        for(const item of picked){
+          const w={name:item.name,modified:item.modified,size:item.size};
+          if(keys.has(w.name)){
+            w.key=id('w');
+            for(let offset=0;offset<w.size;offset+=block){
+              if(!active())throw Error('cancel');
+              result.textContent='正在复制 '+w.name+' · '+sizeText(done)+' / '+sizeText(bytes);
+              // The native host writes binary data directly. The renderer
+              // receives only the confirmed new offset, never a weight tensor.
+              const next=await request('artifacts','part',{path:base,name:w.name,offset,stamp:item.stamp,key:w.key,size:w.size},'',false,active);
+              if(next!==Math.min(offset+block,w.size))throw Error('分块写入不完整，请重新保存');
+              done+=next-offset;progress.value=done;
+            }
+          }
+          weights.push(w);
+        }
+        if(!active())throw Error('cancel');
+        const file=id('r');
+        const item={id:old?.id||id('e'),file,source,host:server,ssh:sshEndpoint,name:label,path:folder,runs,saved:Date.now(),
+          note:notes.value.trim(),metrics,params,resources:history.length,weights,artifactPath:scanned?base:'',
+          bytes:snapshot.bytes+bytes};
+        if(old&&!item.note)item.note=old.note;
+        result.textContent='正在写入本机实验库…';
+        await local('write',{key:file,value:snapshot.value});
+        if(!active())throw Error('cancel');
+        await save({items:[item,...library.items.filter(r=>r.id!==item.id)]});
+        if(old)await release(old);
+        if(!active())return;
+        pop.close();query=origin='';
+        if(keepView&&analysis){
+          // Replace the transient source in place, preserving this view's
+          // chart assignments even when the user renamed a metric.
+          const ids=unique(selected.map(k=>k==='live'?item.id:k));
+          const tracks=analysis.tracks.map(t=>({title:t.title,links:ids.map(k=>
+            [k,t.links.find(([key])=>key===(k===item.id?'live':k))?.[1]||''])
+          }));
+          let base=analysis.base==='live'?item.id:analysis.base;
+          if(analysis.split)for(const name of runs){
+            if(base===JSON.stringify(['live',name]))base=JSON.stringify([item.id,name]);
+          }
+          await startAnalysis(ids,{...analysis,ids,tracks,base});
+          if(tab==='analysis'&&analysis&&analysis.tracks.some(t=>samplesFor(t.title).length))saveView();
+        }else{
+          selected=unique([...selected.filter(k=>k!=='live'&&k!==item.id),item.id]).slice(-maxCompare);
+          await go('library');
+        }
+        feedback('已保存 '+item.name+' · '+sizeText(item.bytes),'ok')
+      }catch(e){
+        if(active()){error.textContent=e.message+'。未完成的文件可从「实验库 → 存储」清理。';result.textContent=''}
+      }finally{planBusy=false;controls.forEach(e=>e.disabled=false)}
+    }
+  }
+  async function release(record){
+    for(const key of recordKeys(record)){
+      try{await local('delete',{key})}catch(_){return}
+    }
+  }
+  function resourceReview(samples,wall){
+    if(!samples?.length)return blank('未归档主机资源样本');
+    const area=stack(),meta=note(''),graph=stack();
+    const titles=['设备时间','CPU %','内存 GiB','GPU 平均利用率 %','显存合计 MiB'];
+    let axis=1,at=samples.length-1;
+    let linked=-1;
+    if(wall)for(let i=0;i<samples.length;i++)if(samples[i][0]<=wall*1000&&wall*1000-samples[i][0]<=15000)linked=i;
+    if(linked>=0)at=linked;
+    const range=input('资源样本');range.type='range';range.min=0;range.max=samples.length-1;range.value=at;
+    function show(){
+      const points=samples.flatMap((r,i)=>Number.isFinite(r[axis])?[[i,r[axis]]]:[]);
+      const s=samples[at];
+      range.value=at;meta.textContent=when(s[0]/1000)+' · '+(at+1)+' / '+samples.length;
+      content(graph,seriesPlot([{values:points,col:colors[axis-1]}],at,i=>{at=i;show()},titles[axis]),
+        box('grid',titles.slice(1).map((t,i)=>stat(t,val(s[i+1])))));
+    }
+    range.oninput=()=>{at=Number(range.value);show()};
+    area.append(note('整台主机的近期采样，不代表单个任务的占用。'+(wall?(linked>=0?'已定位到事件前 15 秒内的最近样本。':'事件时间附近没有采样，显示最近记录。'):'')),
+      select(titles.slice(1).map((t,i)=>[i+1,t]),axis,x=>{axis=Number(x);show()},'资源指标'),meta,range,graph);
+    show();return area
+  }
+  function details(record){
+    const current=record.id==='live',body=stack();
+    const pop=modal(record.name,[note(record.host+' · '+record.runs.length+' 次运行'),record.ssh?txt(record.ssh,'wrap'):null,txt(record.path,'wrap'),
+      flow(btn('数据分析',()=>{pop.close();startAnalysis([record.id])},'main'),
+        btn(current?'归档到本机':'复查看板',()=>{pop.close();if(current)return archiveSheet(selectedRecord());rewind(record)},'on'),
+        !current&&!isLocal()&&record.source===source?btn('打开远端目录',()=>{pop.close();liveLog(record.path)},'flat'):null),
+      record.sampled||record.partial?note('仅含已载入的有限样本，可能未覆盖全部历史。'):null,body]);
+    const contentPane=stack();
+    const tabs=[['runs','运行'],['configs','配置'],['weights','权重'],['resources','资源'],['notes','笔记']];
+    function section(part){
+      content(body,segment(tabs,part,section),contentPane);content(contentPane);
+      if(part==='runs'){
+        for(const run of record.runs){
+          const tags=[...run.lines.keys()],i=tags.findIndex(t=>/(loss|reward|acc)/i.test(t));
+          const selected=tags[Math.max(i,0)],graph=stack();
+          const show=t=>{
+            const xs=run.lines.get(t),last=xs.at(-1);
+            content(graph,spread(h(val(last[1])),note('Step '+last[0])),seriesPlot([{values:xs,col:colors[0]}],last[0],null,t));
+          };
+          if(tags.length)show(selected);
+          contentPane.append(card(spread(h(runName(run.name)),badge(tags.length+' 项')),
+            tags.length?select(tags.map(byString),selected,show,'运行指标'):note('没有标量'),graph));
+        }
+      }else if(part==='configs'){
+        for(const run of record.runs)if(run.params.size)contentPane.append(h(runName(run.name)),code(JSON.stringify(Object.fromEntries(run.params),null,2)));
+        for(const c of record.configs)contentPane.append(h(c.name),code(JSON.stringify(c.fields,null,2)));
+        if(!contentPane.children.length)contentPane.append(blank('没有可用的参数字段'));
+      }else if(part==='weights'){
+        if(record.artifactPath)contentPane.append(note(record.artifactPath));
+        paging(contentPane,record.weights,w=>card(txt(w.name,'wrap'),note(when(w.modified)+' · '+sizeText(w.size)),
+          spread(badge(w.key?'已复制':'仅清单',w.key?'ok':''),w.key?btn('导出权重',async()=>{
+            const name=w.name.split('/').at(-1).replace(/[^a-z0-9_.-]/gi,'_').slice(-140);
+            await local('export',{key:w.key,name:/^[a-z0-9_]/i.test(name)?name:'model_'+name,size:w.size});
+          },'on'):null)));
+        if(!record.weights.length)contentPane.append(blank('未记录权重文件'));
+      }else if(part==='resources')contentPane.append(resourceReview(record.resources));
+      else if(current)contentPane.append(note('归档到本机后，可保存实验笔记。'));
+      else{
+        const edit=input('实验笔记',record.note,true),label=input('实验名称',record.name);
+        edit.maxLength=1500;label.maxLength=96;
+        contentPane.append(field('名称',label),field('笔记',edit),btn('保存修改',async()=>{
+          const name=label.value.trim();if(!name)return;
+          const patch={name,note:edit.value.trim()};
+          await save({items:library.items.map(r=>r.id===record.id?{...r,...patch}:r)});
+          Object.assign(record,patch);pop.close();await go(tab);feedback('实验笔记已更新','ok')
+        },'main'),btn('移除本机归档',async()=>{
+          if(!await ask('移除本机归档？',record.name+' 的本机指标、笔记和权重将被移除。远端文件保持原样。','移除',true))return;
+          const views=library.views.map(v=>({...v,ids:v.ids.filter(k=>k!==record.id),
+            tracks:v.tracks.map(t=>({...t,links:t.links.filter(([k])=>k!==record.id)}))})).filter(v=>v.ids.length);
+          await save({items:library.items.filter(r=>r.id!==record.id),views});
+          await release(record);
+          if(archived?.id===record.id){archived=null;resetLog('');initialPath=savedPath}
+          selected=selected.filter(k=>k!==record.id);
+          pop.close();await go('library');feedback('已移除本机归档','ok')
+        },'warn'));
+      }
+    }
+    section('runs');
+  }
+
+  function startAnalysis(ids,saved=null){
+    selected=[...ids].slice(0,maxCompare);
+    analysis=saved?JSON.parse(JSON.stringify(saved)):null;
+    return go('analysis');
+  }
+  function pickSheet(){
+    const draft=new Set(selected),list=stack(),hint=note(''),q=input('按实验名称或来源搜索'),error=txt('','minus');
+    const pop=modal('选择实验',[q,list,hint,error,btn('应用选择',()=>{
+      if(!draft.size){error.textContent='请至少选择一组实验';return}
+      pop.close();startAnalysis([...draft],analysis?{...analysis,name:'',id:'',ids:[...draft],split:false}:null);
+    },'main')]);
+    function count(){hint.textContent='已选 '+draft.size+' / '+maxCompare+' 组'}
+    function render(){
+      content(list);
+      for(const r of rows().filter(r=>(r.name+' '+r.host+' '+r.path).toLocaleLowerCase().includes(q.value.trim().toLocaleLowerCase()))){
+        const c=check(stack(h(r.name),note(r.host+' · '+r.runs.length+' 次运行')),draft.has(r.id),on=>{
+          if(on&&draft.size>=maxCompare){error.textContent='最多选择 8 组';c.firstChild.checked=false;return}
+          if(on)draft.add(r.id);else draft.delete(r.id);
+          error.textContent='';count()
+        });
+        list.append(c);
+      }
+    }
+    q.oninput=throttle(render,100);render();count();
+  }
+  // Each chart owns a label and one raw tag (or an explicit omission) per
+  // experiment. Keep the original tags when saving, exporting and drilling in.
+  const maxCharts=8;
+  const rawTags=r=>unique(r.runs.flatMap(run=>[...run.lines.keys()])).sort();
+  function suggested(){
+    const counts=new Map();
+    for(const group of collected)for(const tag of rawTags(group)){
+      const coverage=group.runs.filter(run=>run.lines.has(tag)).length/group.runs.length;
+      counts.set(tag,(counts.get(tag)||0)+maxCompare+coverage)
+    }
+    return [...counts].sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0])).map(([tag])=>tag);
+  }
+  function chartForTag(tag){
+    return {title:tag,links:collected.map(r=>[r.id,rawTags(r).includes(tag)?tag:''])};
+  }
+  function chartTag(chart,group){
+    return chart?.links.find(([id])=>id===(group.parentId||group.id))?.[1]||'';
+  }
+  function rawLabel(group,metric=analysis.metric){
+    return chartTag(analysis.tracks.find(t=>t.title===metric),group);
+  }
+  function normalizeCharts(){
+    const tags=suggested();
+    const raw=new Map(collected.map(r=>[r.id,new Set(rawTags(r))]));
+    if(!analysis.tracks){
+      analysis.tracks=tags.slice(0,3).map(chartForTag);
+      return
+    }
+    analysis.tracks=analysis.tracks.slice(0,maxCharts).map(t=>{
+      const saved=new Map(t.links);
+      const links=collected.map(r=>{
+        const actual=saved.has(r.id)?saved.get(r.id):t.title;
+        return [r.id,raw.get(r.id).has(actual)?actual:'']
+      });
+      return {title:t.title,links};
+    });
+  }
+  function project(group){
+    const map=analysis.tracks.map(t=>[t.title,chartTag(t,group)]).filter(([,tag])=>tag);
+    return {...group,runs:group.runs.map(run=>({...run,
+      lines:new Map(map.filter(([,tag])=>run.lines.has(tag)).map(([title,tag])=>[title,run.lines.get(tag)]))
+    }))};
+  }
+  function mapSheet(fresh=false,focus=''){
+    const tags=suggested();
+    if(!tags.length){feedback('请选择带标量的实验');return}
+    const items=fresh?[chartForTag(tags[0])]:JSON.parse(JSON.stringify(analysis.tracks));
+    let at=Math.max(0,items.findIndex(t=>t.title===focus));
+    const host=stack(),error=txt('','minus'),next=btn('应用指标组',apply,'main');
+    const pop=modal(fresh?'新建视图':'编辑对比指标',[
+      note('一张图对比一个指标。每组实验可选择不同的原始 Tag，选「不参与」可跳过某张图。'),
+      host,error,spread(btn('添加指标图',add,'on'),next)]);
+    const fields=collected.map(r=>[r,rawTags(r)]);
+    function add(){
+      if(items.length>=maxCharts){error.textContent='每个视图最多 8 张指标图';return}
+      const tag=tags.find(k=>!items.some(t=>t.title===k));
+      items.push(tag?chartForTag(tag):{title:'指标 '+(items.length+1),links:collected.map(r=>[r.id,''])});
+      at=items.length-1;paint();
+    }
+    function paint(){
+      const item=items[at],name=input('图表指标名称',item.title);
+      name.maxLength=128;
+      const bar=rail(...items.map((t,i)=>{
+        const b=btn((i+1)+' · '+(t.title||'未命名'),()=>{at=i;paint()},i===at?'tab on':'tab');
+        b.classList.add('expTrackTab');b.setAttribute('aria-pressed',String(at===i));return b;
+      }));
+      name.oninput=()=>{
+        item.title=name.value;
+        bar.children[at].textContent=(at+1)+' · '+(item.title||'未命名');
+      };
+      const quick=select([['','按同名 Tag 快速填充'],...tags.map(byString)],'',tag=>{
+        if(!tag)return;
+        items[at]=chartForTag(tag);paint();
+      },'按同名 Tag 快速填充');
+      const options=box('expFields');
+      for(const [r,tags] of fields){
+        const slot=item.links.find(([key])=>key===r.id);
+        const group=choice(r.name,[['','不参与此图'],...tags.map(byString)],slot[1],v=>slot[1]=v);
+        group.querySelector('select').setAttribute('aria-label',r.name+' 的原始指标');
+        options.append(group);
+      }
+      content(host,spread(h('指标图 '+(at+1)+' / '+items.length),btn('移除此图',()=>{
+        items.splice(at,1);at=Math.min(at,items.length-1);paint();
+      },'flat',items.length===1)),bar,field('图表指标名称',name),quick,options);
+      bar.scrollLeft=bar.children[at].offsetLeft-bar.offsetLeft;
+      error.textContent='';
+    }
+    function apply(){
+      const names=new Set();
+      for(const [i,item] of items.entries()){
+        item.title=item.title.trim();
+        const reason=!item.title?'请填写名称':names.has(item.title)?'指标名重复，请重命名':
+          !item.links.some(([,tag])=>tag)?'请至少选择一个实验的 Tag':'';
+        if(reason){at=i;paint();error.textContent='第 '+(i+1)+' 张图 · '+reason;return}
+        names.add(item.title)
+      }
+      const old=analysis.metric;
+      analysis.tracks=items;
+      if(fresh){
+        analysis.id='';analysis.name='';analysis.note='';analysis.step=null;analysis.pairStep=null;
+        analysis.axis='step';analysis.stat='at';analysis.pane='metrics';
+      }
+      analysis.metric=!fresh&&names.has(old)?old:items[0].title;
+      if(fresh||analysis.metric!==old)analysis.low=/loss|error|latency/i.test(analysis.metric);
+      analysis.columns=items.map(t=>t.title).filter(k=>k!==analysis.metric);
+      analysis.custom=false;
+      arrange();
+      if(!samplesFor(analysis.metric).some(xs=>analysis.step>=xs[0][0]&&analysis.step<=xs.at(-1)[0]))analysis.step=null;
+      pop.close();renderAnalysis();window.scrollTo(0,0);
+      feedback('已应用 '+items.length+' 张指标图，保存视图后可再次打开','ok');
+    }
+    paint();
+  }
+  function viewTabs(){
+    const saved=library.views.map(v=>{
+      const b=btn(v.name+' · '+v.tracks.length,()=>startAnalysis(v.ids,v),v.id===analysis.id?'tab on':'tab');
+      b.classList.add('expTrackTab');return b;
+    });
+    return rail(btn('＋ 新建视图',()=>mapSheet(true),'tab on'),
+      !analysis.id?badge('未保存 · '+analysis.tracks.length+' 图'):null,...saved,
+      saved.length?btn('管理视图',savedViews,'tab'):null)
+  }
+  function chartLegend(tag){
+    const result=box('expLegend');
+    for(const g of groups){
+      const raw=rawLabel(g,tag),value=metricSummary(g,tag);
+      const label=stack(txt(g.name,'clip'),raw&&raw!==tag?note(raw):null);
+      const button=btn('',()=>drill(g,tag),'expSeries');
+      button.append(dot(g.color),label,txt(raw?formatStats(value):'未选','ink'));
+      result.append(button)
+    }
+    return result
+  }
+  function extraChart(tag,change){
+    const a=analysis;
+    const ticks=unique(samplesFor(tag).flatMap(xs=>xs.map(p=>p[0]))).sort((a,b)=>a-b);
+    const title=spread(h(tag),btn('设为主指标',()=>change({metric:tag,low:/loss|error|latency/i.test(tag),step:null}),'flat'));
+    return card(title,note('Step '+a.step),trend(tag,ticks,change),chartLegend(tag))
+  }
+  function trend(tag,steps,change){
+    const a=analysis;
+    const ticks=unique([...sampleHistory(steps,145),a.step,
+      ...samplesFor(tag).flatMap(xs=>[xs[0][0],xs.at(-1)[0]])]).sort((a,b)=>a-b);
+    // Never connect the end of one run to a later, disjoint run. Include
+    // every boundary even if the time axis was sampled for a small display.
+    const lines=[];
+    for(const group of groups){
+      const intervals=group.runs.map(run=>run.lines.get(tag)).filter(xs=>xs?.length)
+        .map(xs=>[xs[0][0],xs.at(-1)[0]]).sort((a,b)=>a[0]-b[0]);
+      const spans=[];
+      for(const [start,end] of intervals){
+        const last=spans.at(-1);
+        if(last&&start<=last[1])last[1]=Math.max(last[1],end);else spans.push([start,end]);
+      }
+      for(const [first,last] of spans){
+        const values=ticks.filter(t=>t>=first&&t<=last).map(t=>{
+          const stat=summarize(group,tag,t,a.stat);
+          return [t,stat.mean,stat.sd]
+        });
+        lines.push({col:group.color,band:a.band,bounded:true,values});
+      }
+    }
+    return seriesPlot(lines,a.step,s=>change({step:s}),tag+' · 运行均值');
+  }
+
+  let collected=[];
+  const palette=[...colors,'#9c652b','#318160'];
+  function arrange(){
+    let unpacked=collected.map(project);
+    if(analysis.split){
+      const expanded=unpacked.flatMap(r=>r.runs.map(run=>({...r,parentId:r.id,name:r.name+' · '+runName(run.name),id:JSON.stringify([r.id,run.name]),runs:[run]})));
+      if(expanded.length>maxCompare)analysis.split=false;else unpacked=expanded;
+    }
+    groups=unpacked.map((record,index)=>({...record,color:palette[index]}));
+  }
+  async function compare(token){
+    const list=selected.map(k=>lookup(rows(),k)).filter(Boolean),loaded=[];
+    for(const r of list){
+      if(token!==dataToken)return;
+      loaded.push(await read(r));
+    }
+    if(token!==dataToken)return;
+    collected=loaded.map((r,i)=>loaded.some(other=>other!==r&&other.name===r.name)
+      ?{...r,name:r.name+' · '+(i+1)}:r);
+    if(analysis&&JSON.stringify(analysis.ids)!==JSON.stringify(selected))analysis=null;
+    if(!collected.length){
+      present(card(h('数据分析'),blank('请先从实验库选择一组或多组实验。'),btn('打开实验库',()=>go('library'),'on')));
+      return
+    }
+    if(!analysis)analysis={ids:[...selected],step:null,stat:'at',axis:'step',pairStep:null,band:true,diff:true,columns:[],note:'',name:'',split:false};
+    normalizeCharts();arrange();renderAnalysis();
+  }
+  function paramValue(group,key){
+    const values=unique(group.runs.map(run=>run.params.has(key)?run.params.get(key):null));
+    if(values.length!==1)return '多值';
+    return values[0];
+  }
+  function samplesFor(tag){
+    return groups.flatMap(r=>r.runs.map(run=>run.lines.get(tag))).filter(xs=>xs?.length);
+  }
+  function formatStats(x){
+    return !x?'—':val(x.mean)+(x.sd===null?'':' ± '+val(x.sd));
+  }
+  function diffText(x){return x==null?'—':(x>0?'+':'')+val(x)}
+  function metricSummary(group,tag=analysis.metric){
+    return summarize(group,tag,analysis.step,analysis.stat);
+  }
+  function delta(group,tag=analysis.metric){
+    const value=metricSummary(group,tag),base=metricSummary(lookup(groups,analysis.base),tag);
+    return !value||!base?null:value.mean-base.mean;
+  }
+  function choiceColumns(tags,fields){
+    const group=analysis.pane==='params'?'params':'columns',items=group==='params'?fields:tags.filter(tag=>tag!==analysis.metric);
+    const choice=new Set(analysis[group]),query=input('搜索列名'),list=box('expOptions'),status=note(''),pop=modal('选择列',[query,list,status,btn('完成',()=>{
+      analysis[group]=[...choice];if(group==='columns')analysis.custom=true;
+      pop.close();positioned(renderAnalysis)
+    },'main')]);
+    function refresh(){
+      content(list);
+      for(const key of items.filter(k=>k.toLocaleLowerCase().includes(query.value.toLocaleLowerCase()))){
+        const item=check(key,choice.has(key),on=>{
+          if(on&&choice.size>=12){status.textContent='最多显示 12 列';item.firstChild.checked=false;return}
+          if(on)choice.add(key);else choice.delete(key);
+          status.textContent='已选择 '+choice.size+' 列'
+        });
+        list.append(item);
+      }
+    }
+    query.oninput=throttle(refresh,100);refresh();
+  }
+  function stepRange(steps,current,set,title='对齐 Step'){
+    const entry=input(title,String(current));entry.inputMode='numeric';entry.type='number';entry.step=1;
+    const range=input('滑动'+title);range.type='range';range.min=0;range.max=steps.length-1;
+    const i=steps.findIndex(s=>s>=current);range.value=i<0?steps.length-1:i;
+    range.oninput=()=>entry.value=String(steps[Number(range.value)]);
+    range.onchange=()=>set(Number(entry.value));
+    function change(){
+      const n=Number(entry.value);
+      if(entry.value.trim()&&Number.isSafeInteger(n))set(n);else entry.value=String(current)
+    }
+    entry.onchange=change;
+    entry.onkeydown=e=>{if(e.key==='Enter')entry.blur()};
+    return box('expStep',field(title==='对齐 Step'?'Step':title,entry),range);
+  }
+  function scatter(points,caption,action){
+    if(!points.length)return blank('没有匹配的数值。请选择其他字段或调整 Step。');
+    const xs=points.map(p=>p.x),ys=points.map(p=>p.y),x0=Math.min(...xs),x1=Math.max(...xs),y0=Math.min(...ys),y1=Math.max(...ys);
+    const xy=[];
+    const canvas=plot(caption,(p,w,h)=>{
+      const x=v=>54+(x0===x1?.5:(v-x0)/(x1-x0))*(w-85);
+      const y=v=>15+(y0===y1?.5:(y1-v)/(y1-y0))*(h-49);
+      for(let j=0;j<5;j++){
+        if(y0===y1&&j)break;
+        const v=y0+(y1-y0)*j/4;
+        label(p,number(v),43,y(v)+4,'right',40);path(p,[[48,y(v)],[w-9,y(v)]],color('rule'),1);
+      }
+      for(const v of unique(xs))label(p,number(v),x(v),h-8,'center',Math.min(60,w/unique(xs).length));
+      xy.length=0;
+      for(const point of points){
+        const a=x(point.x),b=y(point.y);xy.push([a,b,point.record]);
+        p.fillStyle=point.record.color;p.beginPath();p.arc(a,b,6,0,2*Math.PI);p.fill();
+      }
+    });
+    canvas.onclick=e=>{
+      const nearest=xy.map(([x,y,r])=>[Math.hypot(x-e.offsetX,y-e.offsetY),r]).sort((a,b)=>a[0]-b[0])[0];
+      if(nearest?.[0]<28)action(nearest[1]);
+    };
+    return canvas
+  }
+  function graph(steps,tags,fields,change){
+    const a=analysis,caption=spread(h(a.metric),badge('Step '+a.step)),controls=stack(),legend=chartLegend(a.metric);
+    let chart;
+    if(a.axis==='step'){
+      chart=trend(a.metric,steps,change);
+      controls.append(spread(note('横轴为 Step，点曲线调整对齐位置'),check('± 1 SD',a.band,v=>change({band:v}))));
+    }else{
+      const pair=a.axis==='metric',key=a.axis.slice(2);
+      if(pair){
+        const ticks=unique(samplesFor(a.pair).flatMap(xs=>xs.map(p=>p[0]))).sort((a,b)=>a-b);
+        if(a.pairStep==null)a.pairStep=ticks[Math.floor((ticks.length-1)/3)];
+        controls.append(choice('横轴指标',tags.map(byString),a.pair,pair=>change({pair,pairStep:null})),
+          stepRange(ticks,a.pairStep,pairStep=>change({pairStep}),'横轴 Step'));
+      }
+      const xFor=g=>pair?summarize(g,a.pair,a.pairStep,a.stat)?.mean:paramValue(g,key);
+      const points=groups.flatMap(record=>{
+        const x=xFor(record),y=metricSummary(record)?.mean;
+        return (Number.isFinite(x)||typeof x==='boolean')&&Number.isFinite(y)?[{x:Number(x),y,record}]:[]
+      });
+      const text=pair?a.pair+' · Step '+a.pairStep:key;
+      chart=scatter(points,a.metric+' / '+text,drill);
+      controls.append(note('横轴 '+text+' · '+points.length+' 组可用。仅展示关联，不能说明因果。'));
+    }
+    return card(caption,controls,chart,legend)
+  }
+  function ranking(){
+    const rows=groups.map(g=>({g,stats:metricSummary(g),diff:delta(g)}));
+    const best=rows.filter(r=>r.stats).sort((a,b)=>(b.stats.mean-a.stats.mean)*(analysis.low?-1:1));
+    const top=best[0],base=lookup(groups,analysis.base),count=best.length;
+    const max=Math.max(...rows.map(r=>Math.abs(r.diff||0)),1e-15);
+    const message=!metricSummary(base)?'参照组没有覆盖所选 Step，暂时无法计算差值。':!top?'没有可用数据。':
+      count===1?top.g.name+' · '+formatStats(top.stats)+(top.stats.n<2?'，只有一次有效运行，无法估计运行间波动。':'。'):
+      top.g.name+' 的均值'+(analysis.low?'最低':'最高')+'，为 '+formatStats(top.stats)+
+        (top.g.id===analysis.base?'，也是当前参照组。':'，相对参照组 '+diffText(top.diff)+'。');
+    const rank=card(spread(h('相对参照组'),badge(base.name,'expBase')),
+      note(message+(count<groups.length?' 有 '+(groups.length-count)+' 组缺失该指标或未覆盖所选步数。':'')));
+    for(const item of [...best,...rows.filter(r=>!r.stats)]){
+      const r=item.g,baseline=r.id===analysis.base,bar=box('expBar'),diff=txt(baseline?'参照':diffText(item.diff),'digit');
+      if(item.diff!=null&&item.diff!==0){
+        const length=50*Math.abs(item.diff)/max,fill=box('');
+        fill.style.width=length+'%';fill.style.left=(item.diff<0?50-length:50)+'%';
+        fill.style.backgroundColor=r.color;bar.append(fill);
+      }
+      const b=btn('',()=>drill(r),'expRank');
+      b.append(row(dot(r.color),txt(r.name,'clip grow'),txt(formatStats(item.stats),'ink')),
+        row(bar,diff),note('有效运行 '+(item.stats?.n||0)+' / '+r.runs.length));
+      rank.append(b)
+    }
+    return rank;
+  }
+  function table(tags,fields,change){
+    const a=analysis,params=a.pane==='params',hasDiff=k=>unique(groups.map(g=>JSON.stringify(paramValue(g,k)))).length>1;
+    const columns=params?a.params.filter(k=>!a.diff||hasDiff(k)):a.columns.filter(t=>t!==a.metric);
+    const header=['实验','有效运行',...(!params?[a.metric,'相对参照']:[]),...columns];
+    const grid=node('table','expTable',node('tr','',header.map(s=>node('th','',s)))),mobile=box('expMobile');
+    for(const group of groups){
+      const values=metricSummary(group),row=node('tr','',node('td','',btn(group.name,()=>drill(group),'flat')),
+        node('td','',(values?.n||0)+' / '+group.runs.length));
+      const cells=box('expCells');
+      if(!params)cells.append(stat(a.metric,formatStats(values)),stat('相对参照',diffText(delta(group))));
+      mobile.append(box('expRow',spread(btn(group.name,()=>drill(group),'flat'),note('有效运行 '+(values?.n||0)+' / '+group.runs.length)),cells));
+      if(!params)row.append(node('td','ink',formatStats(values)),node('td','',diffText(delta(group))));
+      for(const key of columns){
+        const value=params?paramValue(group,key):formatStats(metricSummary(group,key));
+        const cell=stat(key,String(value??'—'));
+        if(params&&hasDiff(key))cell.classList.add('expDiff');
+        cells.append(cell);
+        row.append(node('td',params&&hasDiff(key)?'expDiff':'',String(value??'—')));
+      }
+      grid.append(row);
+    }
+    return card(spread(segment([['metrics','指标统计'],['params','超参数']],a.pane,pane=>change({pane})),
+      flow(params?check('仅看差异',a.diff,diff=>change({diff})):null,btn('选择列',()=>choiceColumns(tags,fields),'on'))),
+      params&&!columns.length?blank('当前没有匹配的参数列，可关闭「仅看差异」或调整列。'):stack(mobile,box('expDesktop tableBox',grid)),
+      note('点实验名查看每次运行。差值 = 当前组均值 − 参照组均值。'))
+  }
+  function renderAnalysis(){
+    if(tab!=='analysis')return;
+    const a=analysis,all=groups.flatMap(g=>g.runs);
+    const fields=unique(all.flatMap(r=>[...r.params.keys()])).sort().slice(0,256);
+    const tags=a.tracks.map(t=>t.title).filter(tag=>samplesFor(tag).length);
+    if(!tags.length){
+      present(box('expViewTabs',viewTabs()),card(h('没有可比较的标量'),note('请检查实验选择及各组的 Tag。'),btn('选择实验',pickSheet,'on'),
+        suggested().length?btn('编辑指标组',()=>mapSheet(false),'main'):null));
+      return
+    }
+    if(!lookup(groups,a.base))a.base=groups[0].id;
+    if(!tags.includes(a.metric)){
+      a.metric=tags.find(t=>/(success|acc|reward|loss)/i.test(t))||tags[0];
+      a.low=/loss|error|latency/i.test(a.metric);a.step=null
+    }
+    if(!tags.includes(a.pair)){a.pair=tags.find(t=>t!==a.metric)||tags[0];a.pairStep=null}
+    if(!a.custom)a.columns=tags.filter(t=>t!==a.metric);
+    a.columns=a.columns.filter(t=>tags.includes(t));
+    if(!a.params)a.params=fields.slice(0,10);
+    a.params=a.params.filter(t=>fields.includes(t));
+    if(!a.pane)a.pane='metrics';
+    const xs=samplesFor(a.metric);
+    const steps=unique(xs.flatMap(rows=>rows.map(p=>p[0]))).sort((a,b)=>a-b);
+    const lastCommon=Math.min(...xs.map(rows=>rows.at(-1)[0]));
+    const overlap=xs.every(rows=>rows[0][0]<=lastCommon);
+    if(a.step==null)a.step=overlap?lastCommon:steps.at(-1);
+    const axes=[['step','训练步数'],['metric','另一指标'],...fields.filter(k=>groups.some(g=>{
+      const v=paramValue(g,k);return Number.isFinite(v)||typeof v==='boolean'
+    })).map(k=>['p:'+k,k])];
+    if(!axes.some(([k])=>k===a.axis))a.axis='step';
+    function change(patch){
+      Object.assign(a,patch);
+      if(Object.hasOwn(patch,'split'))arrange();
+      positioned(renderAnalysis);
+    }
+    const controls=node('details','',node('summary','','对齐设置与统计说明'),stack(
+      spread(flow(btn('共同末步',()=>change({step:lastCommon}),'tab',!overlap),btn('最新',()=>change({step:steps.at(-1)}),'tab')),
+        check('较低优先',a.low,low=>change({low}))),
+      note('每次运行取对齐位置或之前的最近记录，超出该运行的覆盖范围则排除。'+
+        (a.stat==='tail'?'不足 5 次时采用已有记录。':'')+'按运行计算均值和样本标准差，少于两次不显示 SD。')));
+    controls.open=!!a.advanced;controls.ontoggle=()=>{if(controls.isConnected)a.advanced=controls.open};
+    const views=box('expViewTabs',viewTabs());
+    const head=card(a.name?h(a.name):null,
+      box('expTools',btn('选择实验',pickSheet,'on'),btn('指标组 · '+a.tracks.length,()=>mapSheet(false),'on'),btn('导出',output,'flat'),btn('保存视图',saveView,'main')),
+      spread(txt(groups.length+' 组实验 · '+all.length+' 次运行','expSummary'),all.length<=maxCompare&&all.length>collected.length?
+        check('按运行拆分',!!a.split,split=>change({split,base:''})):null),
+      box('expFields',
+        choice('主指标',tags.map(byString),a.metric,metric=>change({metric,low:/loss|error|latency/i.test(metric),step:null})),
+        choice('参照组',groups.map(g=>[g.id,g.name]),a.base,base=>change({base})),
+        choice('横轴',axes,a.axis,axis=>change({axis})),
+        choice('统计方式',[['at','当前值'],['tail','近 5 次均值']],a.stat,stat=>change({stat}))),
+      stepRange(steps,a.step,step=>change({step})),controls,
+      !overlap?note('各次运行没有共同覆盖的 Step，仅统计所选位置可用的数据。'):null,
+      groups.some(g=>g.sampled||g.partial)?note('含采样或未读完的历史，仅以保留的样本计算。'):null);
+    head.classList.add('expAnalysis');
+    const extra=tags.filter(t=>t!==a.metric).map(tag=>extraChart(tag,change));
+    const missing=a.tracks.filter(t=>!tags.includes(t.title)).map(t=>t.title);
+    present(views,head,missing.length?card(note('以下指标图缺少可用 Tag，请编辑指标组。'),txt(missing.join('、'),'wrap')):null,
+      box('grid expGraphs',graph(steps,tags,fields,change),...extra,ranking()),table(tags,fields,change),
+      card(spread(h('实验笔记'),btn('记录结论',saveView,'on')),a.note?txt(a.note,'wrap'):note('保存视图时可记录结论，便于下次复查。')));
+  }
+  function drill(group,tag=analysis.metric){
+    const a=analysis,report=metricSummary(group,tag),detail=stack(),actual=rawLabel(group,tag);
+    const lines=group.runs.map((run,i)=>({col:palette[i%8],bounded:true,values:run.lines.get(tag)||[]})).filter(l=>l.values.length);
+    const pop=modal(group.name,[note(tag+' · Step '+a.step),txt('原始 Tag · '+(actual||'未参与此图'),'wrap'),spread(h(formatStats(report)),badge((report?.n||0)+' / '+group.runs.length+' 次运行')),
+      seriesPlot(lines,a.step,null,tag+' · 各次原始记录'),detail,
+      btn('设为参照组',()=>{a.base=group.id;pop.close();positioned(renderAnalysis)},'on',a.base===group.id)]);
+    group.runs.forEach((run,i)=>{
+      const xs=run.lines.get(tag),sample=runAt(xs,a.step,a.stat);
+      const value=sample?val(sample.value):!xs?'无此指标':'未覆盖';
+      const here=sample?.wall;
+      const record=card(spread(row(dot(palette[i%8]),h(runName(run.name))),txt(value,'ink')),
+        sample?note('实际 Step '+sample.step+' · '+sample.count+' 个样本'+(here?' · '+when(here):'')):null,
+        xs?note('范围 '+xs[0][0]+' – '+xs.at(-1)[0]+' · '+xs.length+' 个观测值'):null,
+        flow(run.params.size?btn('查看参数',()=>modal(runName(run.name)+' · 参数',[code(JSON.stringify(Object.fromEntries(run.params),null,2))]),'flat'):null,
+          group.resources.length?btn('资源记录',()=>modal('主机资源',[resourceReview(group.resources,here)]),'flat'):null,
+          xs?btn('原始记录',()=>{
+            const list=stack(),entries=xs.slice().reverse();
+            paging(list,entries,([s,v,w])=>spread(note('Step '+s),txt(val(v),'ink'),w?note(when(w)):null),25);
+            modal(runName(run.name)+' · '+(actual||tag),[list]);
+          },'flat'):null));
+      detail.append(record);
+    });
+  }
+  function saveView(){
+    if(selected.includes('live')){
+      const pop=modal('先归档实时运行',[note('实时选择会随日志路径改变。归档后可将分析条件和笔记保存到本机。'),
+        btn('归档到本机',()=>{pop.close();return archiveSheet(selectedRecord(),true)},'main')]);
+      return;
+    }
+    const name=input('视图名称',analysis.name||analysis.metric.slice(0,72)),noteBox=input('记录结论与待核对事项',analysis.note,true);
+    name.maxLength=80;noteBox.maxLength=1800;
+    const error=txt('','minus');
+    const pop=modal('保存分析视图',[field('名称',name),field('实验笔记',noteBox),error,btn('保存',async()=>{
+      const title=name.value.trim();
+      if(!title){error.textContent='请填写视图名称';return}
+      const old=library.views.find(v=>v.name===title);
+      if(old&&!await ask('更新已存视图？',title+' 的分析条件和笔记将被替换。','更新'))return;
+      const item={...analysis,id:old?.id||id('v'),name:title,note:noteBox.value.trim(),ids:[...selected],saved:Date.now()};
+      await save({views:[item,...library.views.filter(v=>v.id!==item.id)]});
+      analysis=JSON.parse(JSON.stringify(item));pop.close();positioned(renderAnalysis);feedback('视图已保存','ok')
+    },'main')]);
+  }
+  function savedViews(){
+    const list=stack(),pop=modal('已存视图',[list]);
+    if(!library.views.length)list.append(blank('在数据分析中保存视图，可保留实验选择、指标、参照、Step、列和笔记。'));
+    for(const item of library.views){
+      list.append(card(h(item.name),note(item.ids.length+' 组 · '+item.tracks.length+' 张图 · Step '+item.step),
+        note(item.tracks.map(t=>t.title).join('、')),
+        item.note?txt(item.note,'expNote'):null,spread(btn('移除',async()=>{
+          if(!await ask('移除此视图？',item.name+' 的选择和笔记将被移除，实验数据保留。','移除',true))return;
+          await save({views:library.views.filter(v=>v.id!==item.id)});
+          if(tab==='analysis'){
+            if(item.id===analysis.id){analysis.id='';analysis.name=''}
+            positioned(renderAnalysis);
+          }
+          pop.close();savedViews()
+        },'warn'),btn('打开视图',()=>{pop.close();startAnalysis(item.ids,item)},'on'))));
+    }
+  }
+  function output(){
+    const a=analysis,metrics=a.tracks.map(t=>t.title),base=lookup(groups,a.base);
+    const headers=['Experiment','Baseline','Step','Statistic','Metric','Source Tag','Runs','Mean','Sample SD','Delta',...a.params];
+    const rows=groups.flatMap(g=>metrics.map(tag=>{
+      const x=metricSummary(g,tag);
+      return [g.name,base.name,a.step,a.stat,tag,rawLabel(g,tag),x?.n||0,x?.mean??'',x?.sd??'',delta(g,tag)??'',...a.params.map(k=>paramValue(g,k))];
+    }));
+    const info=stack(),pop=modal('导出分析结果',[note('导出前请核对项目名称和参数。JSON 包括逐次运行的统计值与实际 Step，不含权重、登录信息或远端路径。'),info]);
+    function show(kind){
+      const json=kind==='json';
+      const result=json?JSON.stringify({version:1,baseline:base.name,step:a.step,stat:a.stat,metric:a.metric,
+        experiments:groups.map(g=>({name:g.name,baseline:g.id===a.base,
+          summary:metrics.map(tag=>({tag,sourceTag:rawLabel(g,tag),...metricSummary(g,tag),delta:delta(g,tag)})),
+          runs:g.runs.map(run=>({run:run.name,params:Object.fromEntries(a.params.filter(k=>run.params.has(k)).map(k=>[k,run.params.get(k)])),
+            metrics:metrics.map(tag=>({tag,sourceTag:rawLabel(g,tag),result:runAt(run.lines.get(tag),a.step,a.stat)}))}))}))},null,2):
+        exportTable(headers,rows,kind);
+      const preview=input('导出预览',result,true);preview.readOnly=true;preview.className='expOutput';preview.rows=8;
+      const tooLarge=sizeOf(result)>block;
+      content(info,segment([['csv','CSV'],['tex','LaTeX'],['json','JSON']],kind,show),preview,
+        tooLarge?note('超过 1 MiB，请减少导出列数或选择更少的实验。'):note(sizeText(sizeOf(result))+' · 可长按预览复制'),
+        btn('保存文件',async()=>{
+          const name='RemoteAnything-analysis-'+Date.now()+'.'+kind;
+          await local('export',{name,value:result});pop.close()
+        },'main',tooLarge));
+    }
+    show('csv')
+  }
+  return {start,nav,refreshNav,showingBoard,onlineBoard,archivedIntro,
+    resume(){if(showingBoard()){renderTraining();if(onlineBoard()&&logPath)schedule(()=>sync(),1000)}else if(!library)go(tab)},
+    back(){if(tab==='analysis'){go('library');return true}if(archived&&tab==='board'){go('library');return true}return false}};
+})();
 
 // The local control panel stores bounded summaries and operator choices. The
 // credential, SSH launch tokens and raw command lines stay out of saved state.
@@ -1306,6 +2534,7 @@ const control=(()=>{
    if(!live||ai&&procPage==='cases'&&entry.id===selected)return;
    if(!(ai?llm.popup:cfg.popup)){return}
    write(ai?'ai':'review',title);
+   if(!insideAlerts)return;
    document.querySelector('.opsHint')?.remove();clearTimeout(hintTimer);
    const message=box('opsHint opsSignal stack',spread(node('h3','',title),ib('close','关闭',()=>message.remove())),
      txt(info,'note'),entry?btn('查看复核',()=>{message.remove();selectedRule=0;selected=entry.id;scope='all';showProcess('cases')},'on'):null);
@@ -2323,13 +3552,15 @@ function active(flag){
     return;
   }
   visible.forEach(paint);
-  if(view==='training'&&logPath){renderTraining();schedule(()=>sync(),1000)}
+  if(view==='training'||view==='archive')experiments.resume();
   if(view==='process'){control.timerOn(500);if(jobs.length)watchTick()}
 }
-function start(type,host,path,saved='[]',state='{}'){
+function start(type,host,path,saved='[]',state='{}',sourceKey='',inside='true',user='',address='',port=''){
   if(view)return;
   view=type;server=host;initialPath=path||'';
-  if(view==='training')openTraining();
+  if(user&&address&&Number(port)>0)sshEndpoint=user+'@'+(address.includes(':')&&!address.startsWith('[')?'['+address+']':address)+':'+port;
+  insideAlerts=inside!=='false';
+  if(view==='training'||view==='archive')experiments.start(sourceKey);
   if(view==='process'){
     try{jobs=JSON.parse(saved||'[]').slice(0,32).map(x=>({...x,points:[],misses:0}))}catch(_){jobs=[]}
     control.open(state);showProcess('jobs');
@@ -2338,11 +3569,11 @@ function start(type,host,path,saved='[]',state='{}'){
 }
 const layoutKey=()=>[innerWidth>=900,innerWidth>=720,innerHeight<=430||innerWidth<310].join('|');
 let wide=layoutKey();
-addEventListener('resize',throttle(()=>{if(wide!==layoutKey()){wide=layoutKey();if(view==='training')renderTraining();if(view==='process')control.render(procPage)}},120));
+addEventListener('resize',throttle(()=>{if(wide!==layoutKey()){wide=layoutKey();if(view==='training'||view==='archive')renderTraining();if(view==='process')control.render(procPage)}},120));
 addEventListener('pagehide',()=>active(false));
 addEventListener('keydown',e=>{if(e.key==='Escape'&&modals.length){e.preventDefault();modals.at(-1)()}});
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change',()=>visible.forEach(paint));
-window.RA={start,receive,active,back(){if(!modals.length)return false;modals.at(-1)();return true}};
+window.RA={start,receive,active,back(){if(!modals.length)return (view==='training'||view==='archive')&&experiments.back();modals.at(-1)();return true}};
 })();
 </script>
 </body>

@@ -4,7 +4,7 @@
 
 <p align="center">
   <strong>多台训练服务器，一个 SSH 工作区</strong><br>
-  从 Linux 服务器启动训练，跟踪 GPU 和进程，在电脑或手机上回看同一步的曲线、画面和参数。
+  从 Linux 服务器启动训练并跟踪资源，在同一个实验库中归档多台主机的结果，按指标组对比不同方法和随机种子。
 </p>
 
 <p align="center">
@@ -17,6 +17,7 @@
 <p align="center">
   <a href="https://superexpertdoctor.github.io/RemoteAnything.github.io/"><strong>手册</strong></a> ·
   <a href="#第一次使用">快速上手</a> ·
+  <a href="#全局实验中心">实验中心</a> ·
   <a href="#移动端">移动端</a> ·
   <a href="#目录与开发">开发</a> ·
   <a href="https://superexpertdoctor.github.io/RemoteAnything.github.io/en/">English</a>
@@ -24,7 +25,7 @@
 
 ## 下载与安装
 
-**v1.11.0**　[文本表格](#文本指标与配置对比) · [异常复核与成员管理](#共享服务器与异常复核) · [内置综合看板](#训练看板与实验对比) · [进程管理](#进程管理) · [Git 工作区](#git-graph) · [生成示例日志](src/examples/training_log.py)
+**v1.12.0**　[全局实验库](#全局实验中心) · [多组指标对比](#一组指标一个视图) · [文本表格](#文本指标与配置对比) · [异常复核与成员管理](#共享服务器与异常复核) · [内置综合看板](#训练看板与实验对比) · [进程管理](#进程管理) · [Git 工作区](#git-graph) · [生成示例日志](src/examples/training_log.py)
 
 | 平台 | 下载与使用 |
 | --- | --- |
@@ -80,6 +81,29 @@ Windows 安装包检测当前用户的正式安装记录。旧版本可更新，
 </table>
 
 <p align="center"><sub>桌面截图使用演示数据。点击图片查看原图。</sub></p>
+
+## 全局实验中心
+
+在窗口顶部点击 **服务器管理** 旁的 **实验中心**。可以不连 SSH，直接导入本机训练目录。实验库汇总不同主机和本地导入，切换服务器仍保留选择。点击左侧铅笔可以重命名实验中心。
+
+![全局实验库汇总两台训练服务器与本地导入。图中均为演示数据。](src/screenshots/experiment-library.png)
+
+| 要做的事 | 操作 |
+| --- | --- |
+| 查找实验 | 按名称、目录、标签或 SSH 地址搜索，按项目、来源、归档状态筛选。核对运行数、标量数、事件文件、权重、本地占用和归档时间。 |
+| 保存数据 | 点击 **从服务器归档** 或 **导入目录**。可选增量更新和独立快照。权重默认只保存清单，复制模型时请核对分片。 |
+| 回放训练 | 在 **训练监控** 选择实验和运行，拖动 Step 查看同期训练指标与已有资源采样。缺失的历史留空。 |
+| 复查结果 | 多选行，点击 **开始分析**。使用 **原始 Tag** 和 **逐运行明细** CSV 检查每次运行的来源及实际采样步数。 |
+
+### 一组指标一个视图
+
+在 **数据分析 → 配置指标组** 中，每行生成一张图，每列选择一个实验的原始 Tag。例如成功率图可同时比较 A 的 `eval/success_rate` 和 B 的 `test/success`，下一行再比较两者的损失。指标单位和定义需一致。选择 **不参与此图** 只影响当前单元格。
+
+| [配置指标映射](src/screenshots/experiment-mapping.png) | [查看多图对比](src/screenshots/experiment-analysis.png) |
+| --- | --- |
+| ![按实验为每张图挑选原始 Tag](src/screenshots/experiment-mapping.png) | ![同一组内的成功率、策略损失、评估回报和覆盖率](src/screenshots/experiment-analysis.png) |
+
+**保存视图** 后可以新建或另存其他指标组。每组独立选择实验、运行、参照组、横轴和对齐步数。先按运行取值，再计算有效运行的均值与样本标准差。可导出 CSV 和 LaTeX。[查看完整示例与统计口径](https://superexpertdoctor.github.io/RemoteAnything.github.io/experiments.html#analysis)。
 
 ## 第一次使用
 
@@ -187,7 +211,7 @@ SSH 意外断线时自动重连。SSH 会话每 15 秒保活，程序每 0.25 �
 左侧标签用于切换已打开的看板，最右侧的 **实例管理** 可随时返回任务列表。关闭标签会保留远端服务和转发。要结束服务，请在实例管理中点 **停止**。仅转发已有服务的任务只提供原版 TensorBoard 入口。
 
 1. 勾选同一服务器上的多个运行中目录，点击 **对比选中实验**。顶部下拉框用于切换已就绪的日志目录。切换到另一台服务器后，它有自己的一组标签。
-2. 在左侧 **显示指标** 中点击 `collect → rollout`，即可并排查看 `env_return`、`total_return` 等子指标。点箭头只展开或收起，点叶子名称只看一项，点复选框自由组合。大分支每页最多显示 16 张图。
+2. 单击 **实验** 下的运行名称，查看该运行在当前类型中的所有指标。勾选框可叠加多个运行，用 **全选指标**、共有指标和 **恢复筛选** 调整范围。在左侧 **显示指标** 中点击 `collect → rollout`，即可并排查看 `env_return`、`total_return` 等子指标。点箭头只展开或收起，点叶子名称只看一项，点复选框自由组合。大分支每页最多显示 16 张图。
 3. 点击单图右上角打开对比，拖动读取最近的实测值，Shift 框选，双击还原。右键调整样式、导出图像（PNG、SVG、PDF）、原始标量（CSV、XLSX）或 LaTeX 统计表。
 
 <details>
@@ -318,7 +342,7 @@ python src/examples/training_log.py ./demo/tf-logs
 <summary><b>通知中心</b>　连接状态、操作失败、Git 活动、已读与清理</summary>
 
 - 在 **设置 → 偏好设置 → SSH 连接管理** 配置中断告警（默认 30 秒）、恢复通知和最大重连次数（1 至 100）。每台服务器从检测到意外断开时独立计时，每次中断只提醒一次。提前恢复不触发超时告警。若重试提前耗尽，立即提示失败。主动断开不告警。
-- 点击左下角 **设置** 旁的铃铛打开 **通知中心**。开启 Git 监视后会显示提交、推送提醒和待确认的网络请求。SSH 通知包括连接成功、连接失败、异常断开和重连成功。每张 SSH 卡片列出服务器名称、用户名@IP、连接状态及事件发生时的本机时间。点击卡片可消除该条未读红点，点 **×** 关闭窗口，或选择 **全部标记已读**。小扫帚经确认可清空全部已读和未读通知，保留会话日志。前台提示出现在主窗口右下角，5 秒后自动收起。鼠标悬停可暂停，点击 × 可提前关闭，消息仍保留在通知中心。最小化到托盘后，提醒通过系统通知发送，点击系统通知可返回通知中心。当前会话仅保留最近 100 条，退出后清空。文件覆盖、显示凭据和停止进程等操作仍需手动确认。
+- 点击左下角 **设置** 旁的铃铛打开 **通知中心**。开启 Git 监视后会显示提交、推送提醒和待确认的网络请求。SSH 通知包括连接成功、连接失败、异常断开和重连成功。每张 SSH 卡片列出服务器名称、用户名@IP、连接状态及事件发生时的本机时间。点击卡片可消除该条未读红点，点 **×** 关闭窗口，或选择 **全部标记已读**。小扫帚经确认可清空全部已读和未读通知，保留会话日志。前台提示出现在主窗口右下角，5 秒后自动收起。鼠标悬停可暂停，点击 × 可提前关闭，消息仍保留在通知中心。最小化到任务栏或系统托盘后，提醒通过系统通知发送，点击系统通知可返回通知中心。当前会话仅保留最近 100 条，退出后清空。文件覆盖、显示凭据和停止进程等操作仍需手动确认。
 
 ![通知中心与清扫按钮](src/screenshots/notifications.png)
 
@@ -357,7 +381,7 @@ python src/examples/training_log.py ./demo/tf-logs
 1. 在 **用户管理** 登记 `/data/team/lin`。名称留空时显示 `lin`。目录归属用于统计，修改登记不会改变远端账号或文件权限。
 2. 在 **进程管理 → 任务管理** 展开主进程与工作进程，查看启动来源、运行时长以及任务合计的显存与内存。整卡利用率可能包含别人的任务。
 3. 在 **设置 → 采样与存储** 中选本机硬盘或分别浏览采样库和日志目录。可选择复制旧数据，校验通过后切换，原文件保留。启用持续记录后可在 **进程历史** 按启动时间或运行区间查看近 24 小时、7 天、30 天或自定义时间段，导出 XLSX、CSV 或 JSON。仅记录客户端在线且有权读取的样本，退出时间按最后存活与首次消失之间的区间理解。
-4. 在 **管理规则** 选择任务、进程或成员，添加条件，设置持续时间和冷却时间。可先试算，再启用。触发后打开 **异常事件**，核对实测值、阈值和规则版本。窗口打开时可点应用内提醒，最小化至托盘后接收系统通知。
+4. 在 **管理规则** 选择任务、进程或成员，添加条件，设置持续时间和冷却时间。可先试算，再启用。触发后打开 **异常事件**，核对实测值、阈值和规则版本。窗口打开时可点应用内提醒，最小化至任务栏或系统托盘后接收系统通知。打开通知只更新已读状态，事件可另行记录复核意见并处置。
 5. 在 **处置记录** 追溯处理结果。只有本客户端启动并明确授权的任务，才允许已授权规则在宽限期后请求正常退出。可在倒计时结束前取消。采样中断或目标身份变化会阻止自动处置。
 
 ### 可选 AI 分析
@@ -439,6 +463,8 @@ python src/examples/training_log.py ./demo/tf-logs
 
 ## 移动端
 
+在 **综合看板** 中归档已经读取的指标后，可从 **本机实验库 · 离线分析** 选择不同主机的实验。每个视图支持 8 组实验与 8 张图，可按实验指定 Tag。手机使用紧凑列表，平板横屏显示统计表。移动端只保存设备上的有限数据，卸载前请先导出。[查看容量与导出说明](src/mobile/README.md#实验库与数据分析)。
+
 <p align="center">
   <a href="https://superexpertdoctor.github.io/RemoteAnything.github.io/apple.html"><img src="https://superexpertdoctor.github.io/RemoteAnything.github.io/assets/apple-iphone.webp" alt="iPhone 模拟器中的资源监视、训练对比和深色模式，使用演示数据" width="78%"></a><br>
   <sub>iPhone 模拟器演示 · 资源监视、训练看板和深色模式</sub>
@@ -457,6 +483,8 @@ python src/examples/training_log.py ./demo/tf-logs
 [Android 与鸿蒙手册](https://superexpertdoctor.github.io/RemoteAnything.github.io/mobile.html) · [iPhone 与 iPad 手册](https://superexpertdoctor.github.io/RemoteAnything.github.io/apple.html) · [移动端工程](src/mobile/README.md) · [苹果端构建说明](src/mobile/ios/README.md)
 
 ## 存档和日志
+
+**设置 → 偏好设置 → 存储管理** 可查看统一数据根目录。选择独立空目录后，下次启动会复制、校验并保留旧目录。默认以 `archive/` 保存配置与记录、`logs/` 保存会话日志、`samples/` 保存资源采样、`tensorboard/` 保存实验归档，另有 `cache/` 和 `exports/`。归档上限默认 100 GiB，达到上限后暂停新增写入。原始事件和选存日志可能包含敏感文本，分享前请检查内容。
 
 从左下角齿轮或顶部 **设置** 打开偏好设置，管理服务器存档、登录凭据、日志容量和窗口行为。
 
@@ -589,10 +617,10 @@ python src/build.py --installers
 [linux-bin]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-linux-x86_64
 [ios-ipa]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-iOS-arm64-unsigned.ipa
 [ios-sim]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-iOS-Simulator-universal.zip
-[harmony-app]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.11.0/RemoteAnything-HarmonyOS-DevEco26-arm64-unsigned-APP.zip
-[harmony-project]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.11.0/RemoteAnything-HarmonyOS-DevEco26-project.zip
-[harmony-hap]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.11.0/RemoteAnything-HarmonyOS-DevEco26-arm64-unsigned.hap
-[harmony-check]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.11.0/SHA256SUMS-HarmonyOS-DevEco26.txt
+[harmony-app]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.12.0/RemoteAnything-HarmonyOS-DevEco26-arm64-unsigned-APP.zip
+[harmony-project]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.12.0/RemoteAnything-HarmonyOS-DevEco26-project.zip
+[harmony-hap]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.12.0/RemoteAnything-HarmonyOS-DevEco26-arm64-unsigned.hap
+[harmony-check]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.12.0/SHA256SUMS-HarmonyOS-DevEco26.txt
 [mobile-check]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/SHA256SUMS-mobile.txt
 [android-apk]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-Android-debug.apk
 [android-sha]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-Android-debug.apk.sha256

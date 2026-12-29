@@ -76,7 +76,7 @@ final class FileBrowser: ObservableObject {
     }
 }
 
-private struct SavePicker: UIViewControllerRepresentable {
+struct SavePicker: UIViewControllerRepresentable {
     let file: URL
     let finish: ()->Void
     final class Coordinator: NSObject, UIDocumentPickerDelegate {

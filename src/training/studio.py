@@ -2,6 +2,8 @@
 
 import statistics
 import time
+from dataclasses import dataclass
+from html import escape
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor
@@ -12,9 +14,11 @@ from PySide6.QtWidgets import (
     QFrame,
     QGridLayout,
     QHeaderView,
+    QLabel,
     QLineEdit,
     QMessageBox,
     QScrollArea,
+    QSizePolicy,
     QSlider,
     QTableWidget,
     QTableWidgetItem,
@@ -40,10 +44,10 @@ from visual import (
 from . import controls
 from .chart import Chart, num, when
 from .filters import Filters, check_style, chip
-from .model import stats
-from .service import Service
 from .instances import Instances
+from .model import stats
 from .notebook import native
+from .service import Service
 
 COLORS = [
     "#3862EA",
@@ -73,6 +77,45 @@ TAGS = {
 PAGE_SIZE = 16
 
 
+@dataclass
+class MetricScope:
+    tags: list[str]
+    shared: list[str]
+    run_count: int
+
+
+@dataclass
+class SavedMetrics:
+    kind: str
+    runs: list[str]
+    tags: list[str]
+    mode: str
+    path: str | None
+    start: int
+    query: str
+    tree_offset: int
+    grid_offset: int
+
+
+class MetricCaption(QLabel):
+    """Keep the differentiating suffix visible when tiles share a row."""
+
+    def __init__(self, name, tag):
+        super().__init__()
+        self.name = name
+        self.setAccessibleName(tag)
+        self.setToolTip(f"<span>{escape(tag)}</span>")
+        self.setTextFormat(Qt.PlainText)
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.setStyleSheet(f"font-size:15px;color:{tone(INK)};font-weight:650")
+
+    def resizeEvent(self, event):
+        self.setText(
+            self.fontMetrics().elidedText(self.name, Qt.ElideMiddle, self.width())
+        )
+        super().resizeEvent(event)
+
+
 class Studio(Service):
     def __init__(self, w):
         super().__init__(w)
@@ -98,7 +141,9 @@ class Studio(Service):
         self.pager = self.previous_metrics = self.next_metrics = self.metric_range = (
             None
         )
-        self.filters = self.pane = self.grid = None
+        self.filters = self.pane = self.grid = self.empty_metrics = self.metric_page = (
+            None
+        )
         self.filters_hidden = self.prefs.value("split/filtersHidden", False, type=bool)
         self.page_source = None
 
@@ -147,6 +192,7 @@ class Studio(Service):
             None
         )
         self.filters = self.pane = self.grid = self.page_source = None
+        self.empty_metrics = self.metric_page = None
         self.filter_button = None
         self.viewing = False
         self.fill_page = False
@@ -196,7 +242,7 @@ class Studio(Service):
 
     def caption(self, src, tag):
         if self.kind_of(tag) != "scalar":
-            from .rich_data import tag_text, KINDS
+            from .rich_data import KINDS, tag_text
 
             leaf = tag_text(tag).split("/")[-1]
             return leaf + " · " + tr(KINDS[self.kind_of(tag)])
@@ -206,7 +252,11 @@ class Studio(Service):
 
     def chosen(self, src):
         runs = src.runs
-        chosen = [r for r in src.config.get("runs", runs[:2]) if r in runs]
+        chosen = [
+            r
+            for r in dict.fromkeys(src.config.get("runs", runs[:2]))
+            if r in src.tags_by_run
+        ]
         return chosen or runs[:1]
 
     def color(self, src, run, index=None):
@@ -225,16 +275,32 @@ class Studio(Service):
     def kind_of(self, tag):
         return self.type_index.get(tag, "scalar")
 
-    def all_tags(self, src):
+    def matching_kind(self, src, tags):
+        if src.kind == "all":
+            return tags
+        kind = "histogram" if src.kind == "distribution" else src.kind
+        return [t for t in tags if self.kind_of(t) == kind]
+
+    def catalog(self, src):
+        """All possible leaves, so switching runs can keep the mounted tree."""
         tags = (
             sorted({t for x in self.sources for t in x.tags})
             if len(self.sources) > 1
             else src.tags
         )
-        if not self.type_index or src.kind == "all":
-            return tags
-        kind = "histogram" if src.kind == "distribution" else src.kind
-        return [t for t in tags if self.kind_of(t) == kind]
+        return self.matching_kind(src, tags)
+
+    def metric_scope(self, src):
+        # Treat the same run name in two log directories as two participants.
+        groups = [
+            x.tags_by_run[run] for x in self.sources or [src] for run in self.chosen(x)
+        ]
+        tags = sorted(self.matching_kind(src, set().union(*groups)))
+        shared = set.intersection(*groups) if len(groups) > 1 else set()
+        return MetricScope(tags, [t for t in tags if t in shared], len(groups))
+
+    def all_tags(self, src):
+        return self.metric_scope(src).tags
 
     def switch_detail(self, tag):
         from .inspect_view import inspect
@@ -287,40 +353,20 @@ class Studio(Service):
         self.store(self.current)
         self.w.render()
 
-    def set_opt(self, key, value, *, paging=False):
+    def set_opt(self, key, value):
         s = self.current
-        if key == "tags" and not paging:
-            s.metric_pages = None
-            self.update_pager(s)
-        if key == "tags" and s.kind != "all":
-            s.config.setdefault("by_kind", {})[s.kind] = value
-        else:
-            s.config[key] = value
+        if key == "tags":
+            self.set_manual_tags(s, value)
+            self.apply_metrics(s, start=0)
+            return
+        if key == "runs":
+            self.change_runs(s, value)
+            return
+        s.config[key] = value
         if key == "elapsed":
             s.cursor = s.zoom = None
         self.store(s)
-        if key in ("runs", "tags"):
-            self.filters.sync(self, s)
-        if key == "tags":
-            if s.focus and s.focus not in value:
-                if self.kind_of(value[0]) != "scalar":
-                    s.focus = None
-                    self.w.render(False)
-                    return
-                s.focus = value[0]
-                previous = self.charts[0].parentWidget()
-                body = previous.parentWidget().layout()
-                host, chart = self.card(s, s.focus)
-                body.replaceWidget(previous, host)
-                previous.hide()
-                previous.deleteLater()
-                self.charts = [chart]
-                self.compare()
-                self.link()
-            elif not s.focus:
-                self.arrange(s)
-        else:
-            self.refresh_charts()
+        self.refresh_charts()
 
     def select(self, n, j):
         if not native(j):
@@ -411,6 +457,7 @@ class Studio(Service):
         self.kinds = set(self.type_index.values())
         if any(source.points for source in self.sources):
             self.kinds.add("scalar")
+        previous_kind = s.kind
         if self.type_index:
             if self.media is None:
                 from .media import MediaPool
@@ -432,6 +479,9 @@ class Studio(Service):
                 s.config["elapsed"] = False
         else:
             s.kind = "all"
+        if s.kind != previous_kind:
+            s.metric_pages = None
+            s.grid_offset = 0
         self.comparing.discard(s)
         n, j = s.node, s.job
         self.selected[w.filter] = j
@@ -481,6 +531,8 @@ class Studio(Service):
             self.watch.setAccessibleName(tr("最新 Step"))
         self.status_label = label(source, self.status_text(s), 12, GRAY, 500, 1)
         button(source, "", self.rescan, "icon", "refresh", tr("刷新"))
+        button(source, tr("归档") if not self.compact else "",
+            lambda:w.archive_experiments([(n,j)]), "link", "archive", tr("归档到本地")).setEnabled(n.active)
         button(
             source, tr("日志设置"), lambda: controls.settings(self), "link", "controls"
         )
@@ -489,7 +541,9 @@ class Studio(Service):
             label(bar, tr(s.failure), 13, RED, 500, 1, True)
             if s.blocked:
                 button(bar, tr("改用本机解析"), self.allow_fallback, "link")
-        if not self.all_tags(s):
+        if not self.catalog(s):
+            s.metric_pages = None
+            s.focus = None
             empty = frame(w.stack, "card", True, 32, 12)
             empty.addStretch()
             label(empty, b.logdir, 15, BLUE, 600, wrap=True).setAlignment(
@@ -512,6 +566,7 @@ class Studio(Service):
             empty.addStretch()
             w.hint.setText(tr("内置看板通过 SSH 读取标量，切换标签不影响远端服务。"))
             return True
+        self.repage(s)
         if s.focus not in self.visible_tags(s) or self.kind_of(s.focus) != "scalar":
             s.focus = None
 
@@ -578,6 +633,7 @@ class Studio(Service):
             self.previous_metrics = button(
                 bar, "", lambda: self.turn_page(-1), "icon", "left", tr("上一页")
             )
+            self.metric_page = label(bar, "", 12, INK, 500)
             self.next_metrics = button(
                 bar, "", lambda: self.turn_page(1), "icon", "right", tr("下一页")
             )
@@ -595,6 +651,8 @@ class Studio(Service):
             pane.setWidget(tiles)
             tiles.setAutoFillBackground(False)
             body.addWidget(pane, 1)
+            self.empty_metrics = label(body, "", 14, GRAY, stretch=1, wrap=True)
+            self.empty_metrics.setAlignment(Qt.AlignCenter)
             self.arrange(s)
             if s.grid_offset:
                 QTimer.singleShot(
@@ -660,17 +718,26 @@ class Studio(Service):
         self.filters.setHidden(self.filters_hidden)
         self.last_width = self.columns()
         if self.grid and self.current:
+            self.repage(self.current)
+            self.update_pager(self.current)
             self.arrange(self.current)
 
     def arrange(self, s):
         """Reflow existing tiles without replacing either scroll area or the filters."""
         tags = self.visible_tags(s)
-        if not tags:
+        if not tags and not self.catalog(s):
             self.w.dirty = True
-            return
-        columns = min(len(tags), self.last_width)
+        self.empty_metrics.setVisible(not tags)
+        self.pane.setVisible(bool(tags))
+        if not tags:
+            self.empty_metrics.setText(
+                tr("所选实验没有共有指标")
+                if s.metric_mode == "shared"
+                else tr("所选实验没有此指标")
+            )
+        columns = max(1, min(len(tags), self.last_width))
         # Balance short grids (e.g. four metrics in two rows of two).
-        rows = (len(tags) + columns - 1) // columns
+        rows = max(1, (len(tags) + columns - 1) // columns)
         columns = (len(tags) + rows - 1) // rows
         grid = self.grid
         previous = {chart.tag: chart for chart in self.charts}
@@ -712,8 +779,7 @@ class Studio(Service):
         group, sep, leaf = tag.rpartition("/")
         if name == tag and sep:
             name = leaf or tag
-        caption = label(title, name, 15, INK, 650, 1)
-        caption.setAccessibleName(tag)
+        title.addWidget(MetricCaption(name, tag), 1)
         if sep:
             text = group if name == leaf else tag
             pill = chip(title, text, group in ("val", "eval"))
@@ -756,7 +822,7 @@ class Studio(Service):
         b.setFixedWidth(24)
 
     def filter_width(self):
-        return 214 if self.compact else 258
+        return 214 if self.narrow else 246 if self.compact else 258
 
     def columns(self):
         opt = self.current.config
@@ -765,14 +831,21 @@ class Studio(Service):
         default = self.prefs.value("train/columns", 0, type=int)
         return min(fit, opt.get("columns", default) or fit)
 
-    def visible_tags(self, s):
+    def selected_tags(self, s, scope=None):
+        """The complete selection. Only visible_tags is limited to one chart page."""
+        scope = scope or self.metric_scope(s)
+        if s.metric_mode == "shared" and scope.run_count > 1:
+            return scope.shared
+        if s.metric_mode in ("all", "shared"):
+            return scope.tags
         selected = (
             s.config.get("tags", [])
             if s.kind == "all"
             else s.config.get("by_kind", {}).get(s.kind, [])
         )
-        available = self.all_tags(s)
-        chosen = [t for t in selected if t in available]
+        available = scope.tags
+        valid = set(available)
+        chosen = [t for t in dict.fromkeys(selected) if t in valid]
         if not chosen and self.type_index and s.kind == "all":
             for k in (
                 "scalar",
@@ -788,7 +861,27 @@ class Studio(Service):
                     chosen.append(found)
                 if len(chosen) == 4:
                     break
-        return (chosen or available[:4])[:PAGE_SIZE]
+        return chosen or available[:4]
+
+    def visible_tags(self, s):
+        if s.metric_pages:
+            _, tags, start = s.metric_pages
+            return list(tags[start : start + PAGE_SIZE])
+        return self.selected_tags(s)[:PAGE_SIZE]
+
+    def repage(self, s, start=None, path=None):
+        """Rebuild pages from live keys, including additions and deletions on refresh."""
+        scope = self.metric_scope(s)
+        if s.metric_mode == "shared" and scope.run_count == 1:
+            s.metric_mode = "all"
+        tags = self.selected_tags(s, scope)
+        if start is None and s.metric_pages:
+            path, _, start = s.metric_pages
+        s.metric_pages = None
+        if len(tags) > PAGE_SIZE:
+            start = min(max(0, start or 0), len(tags) - 1) // PAGE_SIZE * PAGE_SIZE
+            s.metric_pages = path, tuple(tags), start
+        return scope
 
     def curve_controls(self, bar, s):
         opt = s.config
@@ -864,61 +957,198 @@ class Studio(Service):
         self.refresh_charts()
 
     def toggle_run(self, it):
-        if not self.current or not self.current.runs:
+        s = self.current
+        if not s or not s.runs:
             return
-        runs = self.chosen(self.current)
+        runs = self.chosen(s)
         run = it.data(0, Qt.UserRole)
         if it.checkState(0) == Qt.Checked and run not in runs:
             if len(runs) >= 8:
                 QMessageBox.information(
                     self.w, tr("实验"), tr("最多同时对比 8 条曲线。")
                 )
-                self.filters.sync(self, self.current)
+                self.filters.sync(self, s)
                 return
             runs.append(run)
         elif it.checkState(0) == Qt.Unchecked and run in runs and len(runs) > 1:
             runs.remove(run)
-        self.set_opt("runs", runs)
+        else:
+            self.filters.sync(self, s)
+            return
+        self.change_runs(s, runs)
+
+    def change_runs(self, s, runs):
+        before = self.metric_scope(s)
+        picked = self.selected_tags(s, before)
+        s.config["runs"] = runs
+        after = self.metric_scope(s)
+        # An all-metrics view grows with the union. Retain a manual subset
+        # while at least one of its series is still present.
+        if s.metric_mode == "shared":
+            if after.run_count < 2:
+                s.metric_mode = "all"
+        elif len(picked) == len(before.tags) or set(picked).isdisjoint(after.tags):
+            s.metric_mode = "all"
+        else:
+            allowed = set(after.tags)
+            self.set_manual_tags(s, [tag for tag in picked if tag in allowed])
+        start = None if picked == self.selected_tags(s, after) else 0
+        self.apply_metrics(s, start=start, runs_changed=True)
+
+    def remember_metrics(self, s):
+        if s.previous_metrics and s.metric_mode != "manual":
+            return
+        path, _, start = s.metric_pages or (None, (), 0)
+        s.previous_metrics = SavedMetrics(
+            s.kind,
+            self.chosen(s),
+            self.selected_tags(s),
+            s.metric_mode,
+            path,
+            start,
+            self.filters.search.text(),
+            self.filters.tags.verticalScrollBar().value(),
+            self.pane.verticalScrollBar().value() if self.pane else s.grid_offset,
+        )
+
+    def restore_metrics(self):
+        s = self.current
+        if not s or not s.previous_metrics:
+            return
+        saved = s.previous_metrics
+        s.previous_metrics = None
+        s.config["runs"] = [r for r in saved.runs if r in s.runs] or self.chosen(s)
+        changed_kind = s.kind != saved.kind
+        s.kind = saved.kind
+        if saved.mode == "manual":
+            self.set_manual_tags(s, saved.tags)
+        s.metric_mode = saved.mode
+        self.filters.search.setText(saved.query)
+        self.apply_metrics(
+            s,
+            start=saved.start,
+            path=saved.path,
+            runs_changed=True,
+            overview=True,
+            rebuild=changed_kind,
+            offset=saved.grid_offset,
+        )
+        if self.filters:
+            self.filters.restore_tree_position(saved.tree_offset)
+
+    def open_run(self, run):
+        s = self.current
+        if not s or run not in s.runs:
+            return
+        self.remember_metrics(s)
+        s.config["runs"] = [run]
+        s.metric_mode = "all"
+        self.filters.search.clear()
+        self.apply_metrics(s, start=0, runs_changed=True, overview=True, offset=0)
+
+    def select_all_metrics(self, shared=False):
+        s = self.current
+        if not s:
+            return
+        scope = self.metric_scope(s)
+        if not (scope.shared if shared else scope.tags):
+            return
+        self.remember_metrics(s)
+        s.metric_mode = "shared" if shared else "all"
+        self.filters.search.clear()
+        self.apply_metrics(s, start=0, overview=True, offset=0, persist=False)
+
+    @staticmethod
+    def set_manual_tags(s, tags):
+        s.metric_mode = "manual"
+        if s.kind == "all":
+            s.config["tags"] = tags
+        else:
+            s.config.setdefault("by_kind", {})[s.kind] = tags
 
     def open_metrics(self, tags, path=None, start=0):
-        source = self.current
-        if not source or not tags:
+        s = self.current
+        if not s or not tags:
             return
-        available = set(self.all_tags(source))
+        available = set(self.all_tags(s))
         tags = [t for t in tags if t in available]
         if not tags:
             self.w.dirty = True
             return
-        start = min(max(0, start), ((len(tags) - 1) // PAGE_SIZE) * PAGE_SIZE)
-        source.metric_pages = (
-            (path, tuple(tags), start) if len(tags) > PAGE_SIZE else None
+        if not s.previous_metrics:
+            self.remember_metrics(s)
+        self.set_manual_tags(s, tags)
+        self.apply_metrics(
+            s, start=start, path=path, overview=path is not None, offset=0
         )
-        selected = tags[start : start + PAGE_SIZE]
-        source.grid_offset = 0
-        source.cursor = None
-        if source.focus and path is not None:
-            if source.kind == "all":
-                source.config["tags"] = selected
-            else:
-                source.config.setdefault("by_kind", {})[source.kind] = selected
-            source.focus = None
-            self.store(source)
+
+    def apply_metrics(
+        self,
+        s,
+        *,
+        start,
+        path=None,
+        runs_changed=False,
+        overview=False,
+        rebuild=False,
+        offset=None,
+        persist=True,
+    ):
+        scope = self.repage(s, start, path)
+        tags = self.visible_tags(s)
+        if offset is not None:
+            s.grid_offset = offset
+            s.cursor = None
+            if self.pane:
+                self.pane.verticalScrollBar().setValue(offset)
+        if persist:
+            self.store(s)
+        if rebuild or (
+            s.focus
+            and (
+                overview
+                or not tags
+                or (s.focus not in tags and self.kind_of(tags[0]) != "scalar")
+            )
+        ):
+            s.focus = None
             self.w.render(False)
             return
-        if self.pane:
-            self.pane.verticalScrollBar().setValue(0)
-        self.update_pager(source)
-        if (
-            self.visible_tags(source) != selected
-            or source.config.get("tags") != selected
-        ):
-            self.set_opt("tags", selected, paging=True)
-        self.link()
+        self.filters.sync(self, s, scope)
+        self.update_pager(s)
+        if s.focus and s.focus not in tags:
+            s.focus = tags[0]
+            previous = self.charts[0].parentWidget()
+            body = previous.parentWidget().layout()
+            host, chart = self.card(s, s.focus)
+            body.replaceWidget(previous, host)
+            previous.hide()
+            previous.deleteLater()
+            self.charts = [chart]
+            self.compare()
+        elif not s.focus and (not tags or [chart.tag for chart in self.charts] != tags):
+            self.arrange(s)
+        if runs_changed:
+            self.refresh_charts()
+        else:
+            self.link()
+        if self.pane and offset:
+            pane = self.pane
+            QTimer.singleShot(
+                0, pane, lambda: pane.verticalScrollBar().setValue(offset)
+            )
 
     def turn_page(self, direction):
-        if self.current and self.current.metric_pages:
-            path, tags, start = self.current.metric_pages
-            self.open_metrics(tags, path, start + direction * PAGE_SIZE)
+        s = self.current
+        if s and s.metric_pages:
+            path, _, start = s.metric_pages
+            self.apply_metrics(
+                s,
+                start=start + direction * PAGE_SIZE,
+                path=path,
+                offset=0,
+                persist=False,
+            )
 
     def update_pager(self, source):
         if not self.pager:
@@ -929,32 +1159,47 @@ class Studio(Service):
             return
         path, tags, start = pages
         last = min(len(tags), start + PAGE_SIZE)
+        if source.metric_mode == "all":
+            name = tr("全部指标")
+        elif source.metric_mode == "shared":
+            name = tr("共有指标")
+        else:
+            name = tr("已选指标") if path is None else path or tr("其他")
         name = self.metric_range.fontMetrics().elidedText(
-            path or tr("其他"), Qt.ElideMiddle, 128
+            name, Qt.ElideMiddle, 86 if self.narrow else 148
         )
         self.metric_range.setText(f"{name}   ·   {start + 1}–{last} / {len(tags)}")
+        page = start // PAGE_SIZE + 1
+        total = (len(tags) + PAGE_SIZE - 1) // PAGE_SIZE
+        self.metric_page.setText(
+            f"{page} / {total}"
+            if self.narrow
+            else tr("第 {0} / {1} 页").format(page, total)
+        )
         self.previous_metrics.setEnabled(start > 0)
         self.next_metrics.setEnabled(last < len(tags))
 
     def toggle_tag(self, t, on):
-        if t is None or not self.current or not self.all_tags(self.current):
+        s = self.current
+        if t is None or not s or t not in self.all_tags(s):
             return
-        tags = self.visible_tags(self.current)
+        tags = self.selected_tags(s)
+        start = s.metric_pages[2] if s.metric_pages else 0
         if on and t not in tags:
-            if len(tags) >= PAGE_SIZE:
-                QMessageBox.information(
-                    self.w, tr("显示指标"), tr("同时最多显示 16 项指标。")
-                )
-                self.filters.sync(self, self.current)
-                return
             tags.append(t)
+            new_start = (len(tags) - 1) // PAGE_SIZE * PAGE_SIZE
         elif not on and t in tags and len(tags) > 1:
             tags.remove(t)
-        self.set_opt("tags", tags)
+            new_start = min(start, (len(tags) - 1) // PAGE_SIZE * PAGE_SIZE)
+        else:
+            self.filters.sync(self, s)
+            return
+        self.set_manual_tags(s, tags)
+        self.apply_metrics(s, start=new_start, offset=0 if start != new_start else None)
 
     def pin(self, t):
         self.set_opt(
-            "tags", [t] + [tag for tag in self.visible_tags(self.current) if tag != t]
+            "tags", [t] + [tag for tag in self.selected_tags(self.current) if tag != t]
         )
 
     def rescan(self):
@@ -991,13 +1236,14 @@ class Studio(Service):
         if self.media:
             self.media.seek(self.current.key, x)
         if self.watch and isValid(self.watch):
+            participants = [(src, set(self.chosen(src))) for src in self.sources]
             latest = max(
                 (
                     points[-1][0]
-                    for src in self.sources
+                    for src, runs in participants
                     for collection in (src.points, src.rich)
-                    for points in collection.values()
-                    if points
+                    for (run, _), points in collection.items()
+                    if run in runs and points
                 ),
                 default=0,
             )

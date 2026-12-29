@@ -280,6 +280,9 @@ def show_detail(manager, n, j):
             color=RED,
         )
     if b.mode == "launch":
+        save = button(header, tr("归档到本地") if manager.wide else "",
+            lambda:w.archive_experiments([(n,j)]),"link","archive", tr("归档到本地"))
+        save.setEnabled(n.active)
         native = button(
             header,
             tr("打开内置看板"),

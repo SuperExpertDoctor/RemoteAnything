@@ -55,6 +55,7 @@ class MobileWorkbenchTests(unittest.TestCase):
             recipe = (SHARED.parent / build).read_text(encoding="utf-8")
             for asset in (
                 "workbench.html",
+                "artifacts.py",
                 "mobile_rpc.py",
                 "agent.py",
                 "related_agent.py",
@@ -64,6 +65,80 @@ class MobileWorkbenchTests(unittest.TestCase):
                 "events.py",
             ):
                 self.assertIn(asset, recipe)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux SSH filesystem")
+    def test_archive_confines_paths_and_rejects_replaced_weight_chunks(self):
+        script = "mobile/shared/artifacts.py"
+        with tempfile.TemporaryDirectory(prefix="ra-mobile-") as temp:
+            src = Path(temp) / "experiment"
+            run = src / "seed_5"
+            run.mkdir(parents=True)
+            other = src / "unselected"
+            other.mkdir()
+            (other / "other.pth").write_bytes(b"x")
+            foreign = Path(temp) / "outside.pt"
+            foreign.write_bytes(b"outside")
+            (run / "alias.pt").symlink_to(foreign)
+            (run / "escape").symlink_to(temp, target_is_directory=True)
+            (run / "config.json").write_text(
+                json.dumps({"lr": 0.03, "seed": 5, "auth": {"apiToken": "PRIVATE"}})
+            )
+            (run / "hparams.yaml").write_text(
+                "model:\n  width: 42\nprivate:\n  item: PRIVATE\n"
+                "'api key':\n  value: PRIVATE\npassword: |\n  x: PRIVATE\n",
+                encoding="utf-8",
+            )
+            (run / "unrelated.json").write_text('{"ignore": "PRIVATE"}')
+            weight = run / "best.pt"
+            content = b"x" * 1048576 + b"tail"
+            weight.write_bytes(content)
+            request = dict(path=str(src), runs=["seed_5"])
+            scan = mobile(script, "scan", request)
+            (entry,) = scan["weights"]
+            self.assertEqual(entry["name"], "seed_5/best.pt")
+            self.assertEqual(entry["size"], len(content))
+            self.assertNotIn("PRIVATE", json.dumps(scan))
+            self.assertEqual(len(scan["configs"]), 2)
+            self.assertIn("model.width", json.dumps(scan["configs"]))
+            self.assertIn('"lr": 0.03', json.dumps(scan["configs"]))
+            self.assertTrue(scan["limited"])
+            args = dict(request, name=entry["name"], stamp=entry["stamp"], offset=0)
+            alias = Path(temp) / "alias"
+            alias.symlink_to(src, target_is_directory=True)
+            redirect = dict(args, path=str(alias / "seed_5"), name="best.pt")
+            self.assertIn("error", mobile(script, "scan", redirect))
+            self.assertIn("error", mobile(script, "part", redirect))
+            part1 = mobile(script, "part", args)
+            part2 = mobile(script, "part", dict(args, offset=1048576))
+            self.assertEqual(
+                base64.b64decode(part1["chunk"]) + base64.b64decode(part2["chunk"]),
+                content,
+            )
+            for name in [
+                "../outside.pt",
+                "seed_5/alias.pt",
+                "seed_5/escape/outside.pt",
+                str(foreign),
+                "seed_5/config.json",
+            ]:
+                self.assertIn("error", mobile(script, "part", dict(args, name=name)))
+            self.assertIn("error", mobile(script, "part", dict(args, offset=1)))
+            self.assertIn("error", mobile(script, "delete", args))
+            self.assertEqual(weight.read_bytes(), content)
+            weight.unlink()
+            weight.write_bytes(b"new")
+            self.assertIn("error", mobile(script, "part", args))
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux SSH filesystem")
+    def test_archive_limits_config_bytes_and_never_reads_pipes(self):
+        with tempfile.TemporaryDirectory(prefix="ra-mobile-") as temp:
+            root = Path(temp)
+            os.mkfifo(root / "config.json")
+            (root / "hparams.json").write_bytes(b"x" * 65537)
+            result = mobile("mobile/shared/artifacts.py", "scan", dict(path=temp))
+            self.assertTrue(result["limited"])
+            self.assertFalse(result["configs"])
+            self.assertFalse(result["weights"])
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux /proc required")
     def test_related_process_requires_an_exact_writable_log_and_live_identity(self):

@@ -5,6 +5,10 @@
 !/logs/.gitkeep
 /data/
 /samples/
+/tensorboard/
+/exports/
+/cache/
+/.remoteanything-*.json
 /work/
 /tests/work/
 /build/

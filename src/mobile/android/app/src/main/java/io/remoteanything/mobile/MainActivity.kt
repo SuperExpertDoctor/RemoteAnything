@@ -35,6 +35,7 @@ class MainActivity : Views() {
     private val notices by lazy { getSystemService(NotificationManager::class.java)!! }
     private val servers = mutableListOf<Server>()
     private val messages = ArrayDeque<String>()
+    private var banner: TextView? = null
     private var unread = 0
     private var active = true
     private var current: Server? = null
@@ -54,7 +55,7 @@ class MainActivity : Views() {
     private lateinit var frame: LinearLayout
     private var bench: Workbench? = null
     fun presentBench(server:Server,kind:String){
-        if(bench!=null || !server.online) return
+        if(bench!=null || (kind!="archive" && !server.online)) return
         bench=runCatching { Workbench(this,server,kind) }.getOrElse {
             toast("请启用 Android 系统 WebView 后重试")
             return
@@ -125,6 +126,7 @@ class MainActivity : Views() {
     }
     override fun onStop() {
         active=false
+        dismissBanner()
         bench?.foreground(false)
         super.onStop()
     }
@@ -167,15 +169,47 @@ class MainActivity : Views() {
         startActivityForResult(intent,42)
     }
 
-    fun notice(message: String, notify: Boolean=true) {
+    private fun dismissBanner() {
+        banner?.let { (it.parent as? ViewGroup)?.removeView(it) }
+        banner=null
+    }
+
+    private fun showBanner(message:String) {
+        val parent=window.decorView as? FrameLayout ?: return
+        dismissBanner()
+        val alert=TextView(this).apply {
+            text=message
+            textSize=15f
+            maxLines=3
+            ellipsize=android.text.TextUtils.TruncateAt.END
+            setTextColor(WHITE)
+            background=rounded(INK,14)
+            elevation=dp(10).toFloat()
+            setPadding(dp(16),dp(12),dp(16),dp(12))
+            accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE
+            setOnClickListener { dismissBanner(); open(Page.MESSAGES) }
+        }
+        parent.addView(alert,FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
+            setMargins(dp(12),dp(44),dp(12),dp(12))
+        })
+        banner=alert
+        main.postDelayed({ if(banner===alert) dismissBanner() },4400)
+    }
+    fun notice(message: String, notify: Boolean=true, shown: Boolean=false) {
         messages.addFirst(stamp(System.currentTimeMillis())+"   "+message)
         while(messages.size>100) messages.removeLast()
         if(page!=Page.MESSAGES) unread++
-        if(!notify || !prefs.getBoolean("notify",false) || !notices.areNotificationsEnabled()) return
+        if(!notify) return
+        if(active || isInPictureInPictureMode) {
+            if(!shown && page!=Page.MESSAGES && !isInPictureInPictureMode && prefs.getBoolean("inside",true)) showBanner(message)
+            if(page==Page.MESSAGES)refreshSoon()
+            return
+        }
+        if(!prefs.getBoolean("notify",false) || !notices.areNotificationsEnabled()) return
         val launch=Intent(this,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         val tap=PendingIntent.getActivity(this,0,launch,PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val n=Notification.Builder(this,"events").setSmallIcon(R.drawable.notify)
-            .setContentTitle("RemoteAnything").setContentText(message)
+            .setContentTitle("RemoteAnything").setContentText(if(prefs.getBoolean("privateAlerts",true)) "有新消息，请打开应用查看" else message)
             .setVisibility(Notification.VISIBILITY_PRIVATE).setAutoCancel(true).setContentIntent(tap).build()
         runCatching { notices.notify(message.hashCode(),n) }
     }
@@ -614,6 +648,7 @@ class MainActivity : Views() {
             label(online.toString()+" / "+servers.size+" 台",28,WHITE,true)
             label("可用 GPU   "+gpu.size+"       空闲   "+gpu.count { idle(it) },15,WHITE,true)
         }
+        button("本机实验库  ·  离线分析") { presentBench(Server(Address("本机","",0,"")),"archive") }
         label("我的服务器",18,INK,true)
         if(servers.isEmpty()) card {
             label("连接第一台 Linux 服务器",17,INK,true)
@@ -773,10 +808,20 @@ class MainActivity : Views() {
     private fun LinearLayout.settings() {
         card {
             label("连接与提醒",17,INK,true)
+            val inside=prefs.getBoolean("inside",true)
+            button("前台应用内提醒  ·  "+if(inside) "已开启" else "未开启") {
+                prefs.edit().putBoolean("inside",!inside).apply()
+                render()
+            }
             val notify=prefs.getBoolean("notify",false)
-            button("系统通知  ·  "+if(notify && notices.areNotificationsEnabled()) "已开启" else "未开启") {
+            button("后台系统通知  ·  "+if(notify && notices.areNotificationsEnabled()) "已开启" else "未开启") {
                 prefs.edit().putBoolean("notify",!notify).apply()
                 if(!notify && Build.VERSION.SDK_INT>=33) requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),31)
+                render()
+            }
+            val privacy=prefs.getBoolean("privateAlerts",true)
+            button("隐藏系统通知详情  ·  "+if(privacy) "已开启" else "未开启") {
+                prefs.edit().putBoolean("privateAlerts",!privacy).apply()
                 render()
             }
             button("系统通知权限设置") {

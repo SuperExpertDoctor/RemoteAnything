@@ -7,8 +7,8 @@ import time
 from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
-
 from typing import TYPE_CHECKING
+
 from PySide6.QtWidgets import QMessageBox
 
 from i18n import tr
@@ -17,7 +17,8 @@ from session import background
 
 from . import cache
 from .model import Detector, append_points
-from .rich_data import merge as merge_rich, flatten
+from .rich_data import flatten
+from .rich_data import merge as merge_rich
 
 if TYPE_CHECKING:
     from .reader import Reader
@@ -61,6 +62,8 @@ class Source:
         self.focus = None
         self.grid_offset = 0
         self.metric_pages = None
+        self.metric_mode = "manual"
+        self.previous_metrics = None
         self.filters = {}
         self.fallback = False
         self.generation = node.generation
@@ -82,15 +85,34 @@ class Source:
         self._points = value
         self._index_size = -1
 
+    @property
+    def rich(self):
+        return self._rich
+
+    @rich.setter
+    def rich(self, value):
+        self._rich = value
+        self._index_size = -1
+
     def _index(self):
         # Poll results replace the dictionary atomically. Avoid re-sorting
         # every metric for each tile or series during the same revision.
         size = (len(self._points), len(self.rich))
         if self._index_size != size:
-            keys = set(self._points) | set(self.rich)
-            self._tags = sorted({tag for run, tag in keys})
-            self._runs = sorted({run for run, tag in keys})
+            by_run = {}
+            for collection in (self._points, self.rich):
+                for (run, tag), values in collection.items():
+                    if values:
+                        by_run.setdefault(run, set()).add(tag)
+            self._tags_by_run = by_run
+            self._tags = sorted(set().union(*by_run.values()))
+            self._runs = sorted(by_run)
             self._index_size = size
+
+    @property
+    def tags_by_run(self):
+        self._index()
+        return self._tags_by_run
 
     @property
     def tags(self):
@@ -111,8 +133,8 @@ class Source:
             self.status,
             self.files,
             self.backlog,
-            self.tags,
-            self.runs,
+            # Tags can move between runs without changing either flat list.
+            self.tags_by_run,
             bool(self.timestamp),
         )
 
@@ -271,6 +293,7 @@ class Service:
         self.current = None
         self.comparing = set()
         self.resource = {}
+        self.lab_keys = set()
         self.viewing = False
 
     def config(self, node, job):
@@ -332,13 +355,13 @@ class Service:
             self._remove(k)
             src = None
         if not src:
-            if len(self.pool) >= 10:
+            if len(self.pool) >= max(10, min(12,len(self.lab_keys))):
                 pinned = {self.current, *self.comparing}
                 candidate = next(
                     (
                         i
                         for i, s in self.pool.items()
-                        if s not in pinned and not s.monitored
+                        if s not in pinned and not s.monitored and i not in self.lab_keys
                     ),
                     None,
                 )
@@ -464,13 +487,14 @@ class Service:
             slow = self.prefs.value("train/slow", False, type=bool)
             if slow:
                 delay = max(60, delay)
-            if not visible or not self.w.isVisible() or self.w.isMinimized():
+            observed = visible or src.key in self.lab_keys
+            if not observed or not self.w.isVisible() or self.w.isMinimized():
                 delay = max(30, delay)
             if (
                 src.backlog
                 and not err
                 and not slow
-                and visible
+                and observed
                 and self.w.isVisible()
                 and not self.w.isMinimized()
             ):
@@ -541,7 +565,7 @@ class Service:
                 break
             if src.busy or src.blocked or now < src.next:
                 continue
-            if not self._displayed(src) and not src.monitored:
+            if not self._displayed(src) and not src.monitored and src.key not in self.lab_keys:
                 continue
             n = src.node
             restore = not src.loaded and self.prefs.value("train/disk", True, type=bool)

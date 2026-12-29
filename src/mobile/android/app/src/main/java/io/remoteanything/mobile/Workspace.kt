@@ -19,10 +19,9 @@ fun MainActivity.task(s: Server, message: String, block: (Remote)->Unit) {
         runOnUiThread {
             if(isDestroyed || s.link!==remote) return@runOnUiThread
             result.onSuccess {
-                if(message.isNotEmpty()) { toast(message); notice(s.address.name+" · "+message,false) }
+                if(message.isNotEmpty()) notice(s.address.name+" · "+message)
             }.onFailure {
-                toast(it.message?.take(180) ?: "操作失败")
-                notice(s.address.name+" · 操作失败，请检查当前页面")
+                notice(s.address.name+" · "+(it.message?.take(180) ?: "操作失败，请检查当前页面"))
             }
             refresh(s)
         }
@@ -249,7 +248,6 @@ private fun MainActivity.transfer(s: Server, name: String, work: (ChannelSftp)->
             if(s.link!==link) return@runOnUiThread
             s.transfer=""
             val status=if(result.isSuccess) "文件传输完成" else "传输失败，检查权限和目标文件是否已存在"
-            toast(status)
             notice(s.address.name+" · "+status)
             if(showingFiles(s)) browse(s,s.directory)
         }

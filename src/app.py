@@ -78,7 +78,7 @@ from visual import (
     tone,
 )
 
-HOME = data_root()
+DEFAULT_HOME = HOME = data_root()
 DATA = HOME / "archive" / "profiles"
 LEGACY = Path(os.environ.get("LOCALAPPDATA", Path.home() / ".config")) / "TensorDesk"
 
@@ -159,6 +159,10 @@ class Node:
 class Window(QMainWindow):
     def __init__(self, data=DATA, legacy=LEGACY):
         super().__init__()
+        self.data_home = HOME if data == DATA else data
+        self.pointer_home = DEFAULT_HOME if data == DATA else data
+        self.lab = None
+        self.archive_task = None
         self.preferences = QSettings(str(data / "preferences.ini"), QSettings.IniFormat)
         if self.preferences.value("close") == "minimize":
             self.preferences.setValue("close", "ask")
@@ -179,7 +183,7 @@ class Window(QMainWindow):
         from preview import Previews
 
         self.watches = Watches(self)
-        self.previews = Previews(self, None if data == DATA else data / "preview")
+        self.previews = Previews(self, self.data_home / "cache" / "preview-v1" if data == DATA else data / "preview")
         self.setWindowIcon(self.normal_icon)
         screen = QApplication.primaryScreen().availableGeometry()
         self.resize(min(1260, screen.width() - 30), min(845, screen.height() - 58))
@@ -400,10 +404,24 @@ class Window(QMainWindow):
         self.form.clear_secrets()
         self.show_landing(self.manager)
 
+    def experiments(self, section=None, keys=None):
+        if self.lab is None:
+            from lab.workspace import Workspace
+            self.lab = Workspace(self)
+            self.screens.addWidget(self.lab)
+        self.form.clear_secrets()
+        self.lab.navigate(section, keys)
+        self.show_landing(self.lab)
+
+    def archive_experiments(self, pairs):
+        from lab.capture import archive_experiments
+        archive_experiments(self, pairs)
+
     def show_landing(self, screen):
         self.tabs.remember()
         self.tabs.focus_key(None)
         self.tabs.manager.setChecked(screen is self.manager)
+        self.tabs.library.setChecked(screen is self.lab)
         self.filter = None
         self.screens.setCurrentWidget(screen)
         self.render()
@@ -2245,6 +2263,10 @@ class Window(QMainWindow):
                 elif action == "tray":
                     self.showMinimized()
                 return
+        if self.archive_task and self.archive_task.busy:
+            event.ignore()
+            self.archive_task.raise_()
+            return
         if getattr(self, "mini", None):
             self.mini.timer.stop()
             self.mini.hide()
@@ -2283,6 +2305,8 @@ class Window(QMainWindow):
                 self.closing = True
             QApplication.instance().focusChanged.disconnect(self.edits.watch)
             self.ops.shutdown()
+            if self.lab is not None:
+                self.lab.shutdown()
             self.training.clear()
             self.watches.clear()
             self.previews.shutdown()
@@ -2297,10 +2321,49 @@ class Window(QMainWindow):
                 QApplication.instance().quit()
 
 
+def _collect_gui_cycles(app):
+    """Collect Python cycles on the GUI thread, where Qt wrappers can be destroyed.
+
+    CPython otherwise runs cyclic collection on whichever thread allocates the
+    next container, including a concurrent SSH reader or editor path probe.
+    Reference counting and Qt's deleteLater continue to work immediately.
+    """
+    import gc
+    if not gc.isenabled():
+        return
+    threshold=max(700,gc.get_threshold()[0])
+    timer=QTimer(app)
+    timer.setInterval(650)
+    cycles=0
+    last_full=last_young=time.monotonic()
+
+    def collect():
+        nonlocal cycles,last_full,last_young
+        now=time.monotonic()
+        if now-last_full>=60:
+            gc.collect(2)
+            last_full=last_young=now
+            cycles=0
+        elif gc.get_count()[0]>=threshold or now-last_young>=6:
+            cycles+=1
+            gc.collect(1 if cycles%8==0 else 0)
+            last_young=now
+
+    def restore():
+        timer.stop()
+        gc.enable()
+
+    timer.timeout.connect(collect)
+    app.aboutToQuit.connect(restore)
+    gc.disable()
+    timer.start()
+
+
 def application():
     identify_app()
     QApplication.setAttribute(Qt.AA_ShareOpenGLContexts)
     app = QApplication(sys.argv)
+    _collect_gui_cycles(app)
     init_fonts()
     app.setApplicationName("RemoteAnything")
     app.setWindowIcon(QIcon(str(Path(__file__).with_name("app.ico"))))
@@ -2330,7 +2393,14 @@ if __name__ == "__main__":
         QMessageBox.warning(None, "RemoteAnything", str(exc))
         sys.exit(1)
     qapp.aboutToQuit.connect(instance.close)
-    window = Window()
+    from lab.storage import startup
+    try:
+        HOME = startup(DEFAULT_HOME)
+        DATA = HOME / "archive" / "profiles"
+    except (ValueError, OSError) as exc:
+        QMessageBox.warning(None, "RemoteAnything", str(exc))
+        sys.exit(1)
+    window = Window(DATA)
     set_native_icon(window)
     if Tray.isSystemTrayAvailable():
         window.tray = Tray(window)

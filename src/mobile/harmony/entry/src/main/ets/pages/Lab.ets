@@ -1,4 +1,6 @@
 import { preferences } from '@kit.ArkData'
+import { common } from '@kit.AbilityKit'
+import { ExperimentFiles } from './ExperimentFiles'
 import { AnalysisClient } from './AnalysisClient'
 import { webview } from '@kit.ArkWeb'
 import { util } from '@kit.ArkTS'
@@ -33,7 +35,8 @@ export struct Lab {
   @Require server: Server
   kind: string = ''
   path: string = ''
-  notify: (value: string) => void = () => {}
+  notify: (value: string, shown?: boolean) => void = () => {}
+  inside: boolean = true
   terminal: (value: string) => void = () => {}
   @Prop @Watch('power') foreground: boolean = true
   @State private approval: boolean = false
@@ -110,7 +113,7 @@ export struct Lab {
   }
   private async invoke(text: string): Promise<void> {
     try {
-      if (!this.ended && this.server.connected) await this.controller.runJavaScript(text)
+      if (!this.ended && (this.kind==='archive'||this.server.connected)) await this.controller.runJavaScript(text)
     } catch {
       if (!this.ended) this.notify('工作区显示失败，请重新打开')
     }
@@ -118,7 +121,10 @@ export struct Lab {
   private ready(): void {
     if (this.loaded || this.ended) return
     this.loaded = true
-    const args: string[] = [this.kind, this.server.address.name, this.path, this.server.watches, this.readState()]
+    const args: string[] = [this.kind, this.server.address.name, this.path, this.kind==='process'?this.server.watches:'[]',
+      this.readState(),this.kind==='training'?this.server.address.id:'',String(this.inside),
+      this.kind==='training'?this.server.address.user:'',this.kind==='training'?this.server.address.host:'',
+      this.kind==='training'?this.server.address.port:'']
     this.invoke('RA.start('+args.map((v: string) => JSON.stringify(v)).join(',')+')')
   }
   private reply(value: string = 'null', error: string = ''): void {
@@ -165,11 +171,11 @@ export struct Lab {
     }
   }
   private accept(text: string): void {
-    if (this.ended || !this.server.connected || !this.loaded) return
+    if (this.ended || (this.kind!=='archive' && !this.server.connected) || !this.loaded) return
     let msg: Packet
     try { msg = JSON.parse(text) as Packet } catch { return }
     if (msg.kind === 'report' && !msg.id) {
-      this.notify(this.server.address.name+' · '+msg.label.slice(0,72)+(['exit','review','ai'].includes(msg.action)?'':'失败'))
+      this.notify(this.server.address.name+' · '+msg.label.slice(0,72)+(['exit','review','ai'].includes(msg.action)?'':'失败'),msg.action!=='exit')
       return
     }
     if (msg.kind==='control' && msg.action==='save' && !msg.id && this.kind==='process' && msg.payload.length<=200000) {
@@ -184,6 +190,11 @@ export struct Lab {
     this.pending = msg
     if (!this.foreground) { this.cancel(); return }
     if (!/^[a-z-]{1,24}$/.test(msg.action)) { this.reply('null','请求无效'); return }
+    if ((this.kind==='training' || this.kind==='archive') && msg.kind==='library' && !msg.elevate) {
+      if (msg.action==='resources') this.reply(this.kind==='archive'?'[]':JSON.stringify(this.server.resourceSamples))
+      else this.local(msg)
+      return
+    }
     if (this.kind==='process' && msg.kind==='ai' && !msg.elevate && ['models','test','analyse'].includes(msg.action) && msg.payload.length<=20000) {
       this.analyse(msg)
       return
@@ -205,7 +216,8 @@ export struct Lab {
       this.authorize('允许更改仓库？',where+'\nGit 可能运行仓库钩子。仅在信任该仓库时允许更改。',false)
       return
     }
-    if (!(this.kind==='training' && (msg.kind==='events'||(msg.kind==='related' && ['scan','stop'].includes(msg.action)))) &&
+    if (!(this.kind==='training' && (msg.kind==='events'||(msg.kind==='related' && ['scan','stop'].includes(msg.action)) ||
+        (msg.kind==='artifacts' && ['scan','part'].includes(msg.action)))) &&
         !(this.kind==='process' && msg.kind==='agent') &&
         !(this.kind==='git' && (msg.kind==='reader'||msg.kind==='worktree'))) {
       this.reply('null','请求无效')
@@ -219,6 +231,17 @@ export struct Lab {
       this.authorize('本次操作需要 sudo',msg.label.slice(0,1700),true)
     } else {
       this.execute('')
+    }
+  }
+  private async local(req: Packet): Promise<void> {
+    try {
+      const context = this.getUIContext().getHostContext() as common.UIAbilityContext
+      const library = new ExperimentFiles(context)
+      const result = await library.execute(req.action,req.payload)
+      if (!this.ended && this.pending.id===req.id) this.reply(result)
+    } catch (err) {
+      if (!this.ended && this.pending.id===req.id)
+        this.reply('null',(err as Error).message==='cancel'?'cancel':'本机实验库操作失败，请检查剩余空间并重新打开')
     }
   }
   private async execute(password: string): Promise<void> {
@@ -238,6 +261,12 @@ export struct Lab {
       if (pos<0 || raw.length>9*1024*1024) throw new Error('请检查服务器 Python 3、SSH 和远程命令权限')
       const end = raw.indexOf('\n',pos)
       const data = raw.slice(pos+prefix.length,end<0?raw.length:end)
+      if (req.kind==='artifacts' && req.action==='part') {
+        const context = this.getUIContext().getHostContext() as common.UIAbilityContext
+        const stored = await new ExperimentFiles(context).execute('weight',req.payload,data)
+        if (!this.ended && this.pending.id===req.id) this.reply(stored)
+        return
+      }
       if (req.kind==='reader' && req.action==='page') {
         const canonical = (JSON.parse(data) as Location).root
         if (canonical) this.server.repository = canonical

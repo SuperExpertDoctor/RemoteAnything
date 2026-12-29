@@ -9,8 +9,8 @@ settings:
     SWIFT_VERSION: "5.0"
     SWIFT_STRICT_CONCURRENCY: minimal
     TARGETED_DEVICE_FAMILY: "1,2"
-    CURRENT_PROJECT_VERSION: 7
-    MARKETING_VERSION: "1.11.0"
+    CURRENT_PROJECT_VERSION: 8
+    MARKETING_VERSION: "1.12.0"
     CLANG_CXX_LANGUAGE_STANDARD: c++17
     CODE_SIGN_STYLE: Automatic
     APP_ID: io.remoteanything.mobile.ios
@@ -27,6 +27,8 @@ targets:
       - path: Native/vendor/libssh2-LICENSE.txt
         buildPhase: resources
       - path: ../shared/workbench.html
+        buildPhase: resources
+      - path: ../shared/artifacts.py
         buildPhase: resources
       - path: ../../boards/related_agent.py
         buildPhase: resources

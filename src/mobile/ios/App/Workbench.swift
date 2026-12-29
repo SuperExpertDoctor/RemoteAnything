@@ -2,10 +2,10 @@ import SwiftUI
 import WebKit
 
 enum LabPage: String, Identifiable {
-    case training, process, git
+    case training, process, git, archive
     var id: String { rawValue }
-    var title: String { self == .training ? "综合看板" : self == .process ? "进程管理" : "Git Graph" }
-    var guide: String { self == .training ? "tensorboard" : self == .process ? "processes" : "git-graph" }
+    var title: String { self == .archive ? "本机实验库" : self == .training ? "实验中心" : self == .process ? "进程管理" : "Git Graph" }
+    var guide: String { self == .archive ? "experiments" : self == .training ? "tensorboard" : self == .process ? "processes" : "git-graph" }
     var symbol: String { self == .training ? "chart.xyaxis.line" : self == .process ? "cpu" : "point.3.connected.trianglepath.dotted" }
 }
 
@@ -21,12 +21,18 @@ struct HelpLink: View {
 struct WorkbenchSheet: View {
     @EnvironmentObject var workspace: Workspace
     @Environment(\.scenePhase) private var phase
+    @Environment(\.dismiss) private var dismiss
+    @State private var export: ExportFile?
+    @State private var scratch: URL?
     @ObservedObject var session: HostSession
     let page: LabPage
 
     var body: some View {
         NavigationStack {
-            LocalPanel(session: session, workspace: workspace, page: page, active: phase == .active)
+            LocalPanel(session: session, workspace: workspace, page: page, active: phase == .active) { file in
+                scratch = file.deletingLastPathComponent()
+                export = ExportFile(file:file)
+            }
                 .navigationTitle(page.title)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
@@ -36,6 +42,12 @@ struct WorkbenchSheet: View {
                     ToolbarItem(placement: .topBarTrailing) { HelpLink(slug: page.guide) }
                 }
         }
+        .sheet(item:$export,onDismiss:{
+            if let scratch { try? FileManager.default.removeItem(at:scratch) }
+            scratch = nil
+        }) { item in SavePicker(file:item.file) { export = nil } }
+        .onChange(of:session.lab) { _,next in if page == .archive && next == nil { dismiss() } }
+        .overlay(alignment:.top) { MessageBanner() }
         .overlay { if phase == .background { Rectangle().fill(.regularMaterial).ignoresSafeArea() } }
     }
 }
@@ -61,7 +73,7 @@ private extension RemoteClient {
         if isLog {
             command = try MonitorScripts.command("events")
         } else {
-            guard ["agent", "reader", "worktree", "related"].contains(request.kind) else { throw ClientError("请求无效") }
+            guard ["agent", "reader", "worktree", "related", "artifacts"].contains(request.kind) else { throw ClientError("请求无效") }
             let files = request.kind == "related" ? ["worker", "agent", "related_agent", "mobile_rpc"] : [request.kind, "mobile_rpc"]
             let script = try "__name__='ra'\n" + files.map { try load($0) }.joined(separator: "\n")
             let python = secret == nil ? "python3" : "sudo -k -S -p '' -- /usr/bin/python3"
@@ -71,6 +83,11 @@ private extension RemoteClient {
         }
         let result = try await exec(command, input: (secret ?? request.payload) + "\n")
         let bytes = try MonitorScripts.message(result, prefix: isLog ? "RA_EVENTS " : "RA_RESULT ", maximum: 9 * 1024 * 1024)
+        if request.kind == "artifacts" && request.action == "part" {
+            try Task.checkCancellation()
+            let end = try await ExperimentFiles.shared.call("weight",payload:request.payload,part:String(decoding:bytes,as:UTF8.self))
+            return (end,nil)
+        }
         struct Root: Decodable { let root: String }
         let repo = request.kind == "reader" && request.action == "page" ? (try? JSONDecoder().decode(Root.self, from: bytes).root) : nil
         return (String(decoding: bytes, as: UTF8.self), repo)
@@ -83,6 +100,7 @@ private struct LocalPanel: UIViewRepresentable {
     let workspace: Workspace
     let page: LabPage
     let active: Bool
+    let export: (URL) -> Void
 
     func makeCoordinator() -> Handler { Handler(owner: self) }
     func makeUIView(context: Context) -> WKWebView {
@@ -129,7 +147,7 @@ private struct LocalPanel: UIViewRepresentable {
 
         init(owner: LocalPanel) { self.owner = owner; self.active = owner.active }
         private var valid: Bool {
-            web != nil && owner.session.lab == owner.page && owner.workspace.sessions.contains { $0 === owner.session }
+            web != nil && owner.session.lab == owner.page && (owner.page == .archive || owner.workspace.sessions.contains { $0 === owner.session })
         }
         func invalidate() {
             task?.cancel()
@@ -160,8 +178,13 @@ private struct LocalPanel: UIViewRepresentable {
             loaded = true
             let s = owner.session
             let path = owner.page == .training ? s.metrics.path : owner.page == .git ? s.repository : ""
-            let args = ["type":owner.page.rawValue, "host":s.host.name, "path":path, "jobs":s.watches,"control":owner.page == .process ? (UserDefaults.standard.string(forKey: storageKey) ?? "{}") : "{}"]
-            webView.callAsyncJavaScript("RA.start(type,host,path,jobs,control)", arguments:args, in:nil, in:.page, completionHandler:nil)
+            let args = ["type":owner.page.rawValue, "host":s.host.name, "path":path, "jobs":owner.page == .process ? s.watches : "[]",
+                        "control":owner.page == .process ? (UserDefaults.standard.string(forKey: storageKey) ?? "{}") : "{}",
+                        "source":owner.page == .training ? s.host.id.uuidString : "",
+                        "inside":UserDefaults.standard.bool(forKey:"muteInside") ? "false" : "true",
+                        "user":owner.page == .training ? s.host.user : "", "address":owner.page == .training ? s.host.host : "",
+                        "port":owner.page == .training ? String(s.host.port) : ""]
+            webView.callAsyncJavaScript("RA.start(type,host,path,jobs,control,source,inside,user,address,port)", arguments:args, in:nil, in:.page, completionHandler:nil)
         }
         private func reply(_ id: Int, _ value: String = "null", _ error: String = "") {
             guard valid, id == pending else { return }
@@ -176,7 +199,7 @@ private struct LocalPanel: UIViewRepresentable {
                   let req = try? JSONDecoder().decode(Packet.self, from: Data(text.utf8)) else { return }
             let s = owner.session
             if req.kind == "report" && req.id == 0 {
-                owner.workspace.notify(String(req.label.prefix(72)) + (["exit","review","ai"].contains(req.action) ? "" : "失败"), host:s.host)
+                owner.workspace.notify(String(req.label.prefix(72)) + (["exit","review","ai"].contains(req.action) ? "" : "失败"), host:s.host, shown:req.action != "exit")
                 return
             }
             if req.kind == "control" && req.id == 0 && owner.page == .process &&
@@ -192,6 +215,10 @@ private struct LocalPanel: UIViewRepresentable {
             guard pending == 0, req.id > 0 else { return }
             pending = req.id
             guard active else { reply(req.id, "null", "cancel"); return }
+            if (owner.page == .training || owner.page == .archive) && req.kind == "library" && !req.elevate {
+                local(req)
+                return
+            }
             if owner.page == .process, req.kind == "ai", !req.elevate,
                ["models","test","analyse"].contains(req.action), req.payload.utf8.count <= 20000 {
                 requestingAnalysis = true
@@ -225,7 +252,8 @@ private struct LocalPanel: UIViewRepresentable {
             }
             guard (owner.page == .git && ["reader","worktree"].contains(req.kind)) ||
                     (owner.page == .process && req.kind == "agent") ||
-                    (owner.page == .training && (req.kind == "events" || (req.kind == "related" && ["scan","stop"].contains(req.action)))) else {
+                    (owner.page == .training && (req.kind == "events" || (req.kind == "related" && ["scan","stop"].contains(req.action)) ||
+                     (req.kind == "artifacts" && ["scan","part"].contains(req.action)))) else {
                 reply(req.id, "null", "请求无效"); return
             }
             if req.elevate {
@@ -234,6 +262,37 @@ private struct LocalPanel: UIViewRepresentable {
                 }
                 authorize(req)
             } else { execute(req) }
+        }
+        private func local(_ req: Packet) {
+            task = Task { @MainActor [weak self] in
+                guard let self else { return }
+                do {
+                    switch req.action {
+                    case "resources":
+                        let rows: [[Double?]] = owner.session.metrics.history.suffix(120).map { sample in
+                            let loads = sample.load.values.filter { (0...100).contains($0) }
+                            let gpu = loads.isEmpty ? nil : Double(loads.reduce(0,+)) / Double(loads.count)
+                            return [sample.date.timeIntervalSince1970 * 1000, sample.cpu, sample.memory, gpu, sample.usedMiB]
+                        }
+                        reply(req.id,String(decoding:try JSONEncoder().encode(rows),as:UTF8.self))
+                    case "export":
+                        let staging = FileBrowser.cache.appendingPathComponent(UUID().uuidString,isDirectory:true)
+                        let file = try await ExperimentFiles.shared.export(req.payload,to:staging)
+                        guard valid && active && !Task.isCancelled else {
+                            try? FileManager.default.removeItem(at:staging)
+                            reply(req.id,"null","cancel")
+                            return
+                        }
+                        owner.export(file)
+                        reply(req.id,"true")
+                    default:
+                        let output = try await ExperimentFiles.shared.call(req.action,payload:req.payload)
+                        reply(req.id,output)
+                    }
+                } catch {
+                    reply(req.id,"null","本机实验库操作失败，请检查剩余空间并重新打开")
+                }
+            }
         }
         private func authorize(_ req: Packet) {
             guard var root = web?.window?.rootViewController else { reply(req.id,"null","cancel"); return }

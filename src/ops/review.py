@@ -2,15 +2,17 @@
 
 import time
 
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer
+from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
+    QBoxLayout,
     QFrame,
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QPlainTextEdit,
     QScrollArea,
     QSizePolicy,
     QSplitter,
@@ -39,7 +41,17 @@ from visual import (
 )
 
 from . import domain, store
-from .views import combo, live_detail, open_settings, ts
+from .overview import Overview
+from .views import (
+    combo,
+    dialog,
+    duration,
+    live_detail,
+    open_settings,
+    outcome_text,
+    run_dialog,
+    ts,
+)
 
 PENDING = store.PENDING
 AMBER = "#CE7C15"
@@ -50,7 +62,7 @@ def ink(status):
         return RED
     if status in PENDING:
         return "#F0A634" if ui.DARK else "#AF600D"
-    return TEAL if status in ("已恢复", "已结束") else GRAY
+    return TEAL if status in ("已恢复", "已结束", "已复核") else GRAY
 
 
 def summary(e, idx=0):
@@ -76,11 +88,6 @@ def summary(e, idx=0):
 
 def number(v):
     return "—" if v is None else f"{v:,.2f}".rstrip("0").rstrip(".")
-
-
-def duration(s):
-    minutes, seconds = divmod(max(0, int(s)), 60)
-    return (f"{minutes} min " if minutes else "") + f"{seconds} s"
 
 
 def pill(row, s):
@@ -126,7 +133,7 @@ class EventDelegate(QStyledItemDelegate):
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(tone(c)))
         p.drawEllipse(QPointF(left + 14, top + 20), 3.6, 3.6)
-        write(e["title"], 25, 9, width - 79, INK, 13, True)
+        write(tr(e["title"]), 25, 9, width - 79, INK, 13, True)
         write(
             time.strftime("%H:%M", time.localtime(e["stamp"])),
             width - 50,
@@ -310,6 +317,7 @@ class Review(QFrame):
         self.metric_index = 0
         self.deadline = None
         b = layout(self, True, 0, 0)
+        self.overview = None
         self.split = QSplitter(Qt.Horizontal)
         b.addWidget(self.split)
         self.split.setChildrenCollapsible(False)
@@ -355,10 +363,14 @@ class Review(QFrame):
         self.rows.itemClicked.connect(self.open_item)
         self.rows.itemActivated.connect(self.open_item)
         m.addWidget(self.rows, 1)
+        self.rows.hide()
         self.note = label(m, tr("正在查询…"), 13, GRAY, wrap=True)
         self.note.setAlignment(Qt.AlignCenter)
         m.setStretch(m.indexOf(self.note), 1)
+        self.clear_filter = button(m, tr("清除筛选"), self.unfilter, "link")
+        self.clear_filter.hide()
         self.pages = frame(m)
+        self.pages.parentWidget().hide()
         self.prev = button(
             self.pages, "", lambda: self.step(-100), "icon", "left", tr("上一页")
         )
@@ -379,6 +391,7 @@ class Review(QFrame):
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         body.addWidget(self.scroll, 1)
         self.foot = frame(body, "card", pad=(12, 9, 12, 9), gap=6)
+        self.panel.installEventFilter(self)
         self.split.setStretchFactor(0, 0)
         self.split.setStretchFactor(1, 1)
         self.split.setSizes([310, 708])
@@ -390,7 +403,7 @@ class Review(QFrame):
         self.find.textChanged.connect(self.schedule)
         self.clock = QTimer(self)
         self.clock.timeout.connect(self.countdown)
-        self.empty()
+        self.layout_for_width()
         self.update_rows()
 
     def resizeEvent(self, event):
@@ -399,9 +412,25 @@ class Review(QFrame):
 
     def layout_for_width(self):
         compact = self.width() < 835
-        self.master.setVisible(not compact or not self.focused)
-        self.panel.setVisible(not compact or self.focused)
+        self.panel.setMinimumWidth(0 if compact else 430)
+        self.master.setVisible(not self.current or not compact or not self.focused)
+        self.panel.setVisible(bool(self.current) and (not compact or self.focused))
         self.back.setVisible(compact)
+
+    def eventFilter(self, watched, event):
+        if watched is self.panel and event.type() == QEvent.Resize:
+            self.foot.setDirection(
+                QBoxLayout.TopToBottom
+                if event.size().width() < 610
+                else QBoxLayout.LeftToRight
+            )
+        return super().eventFilter(watched, event)
+
+    def unfilter(self):
+        self.find.clear()
+        self.scope = self.offset = 0
+        self.locate = ""
+        self.update_rows()
 
     def back_to_list(self):
         self.focused = False
@@ -416,6 +445,7 @@ class Review(QFrame):
     def step(self, inc):
         self.offset = max(0, self.offset + inc)
         self.selected = ""
+        self.locate = ""
         self.update_rows()
 
     def schedule(self, *_):
@@ -460,7 +490,6 @@ class Review(QFrame):
             if retry():
                 return
             data, self.offset, counts = result
-            self.locate = ""
             self.pages.parentWidget().setVisible(counts[scope] > 100)
             self.prev.setEnabled(self.offset > 0)
             self.next.setEnabled(self.offset + 100 < counts[scope])
@@ -469,12 +498,17 @@ class Review(QFrame):
             )
             self.note.hide()
             self.data = {e["id"]: e for e in data}
+            self.locate = "" if locate in self.data else locate
             same = self.last_filter == (query, scope, self.offset)
             self.last_filter = (query, scope, self.offset)
             self.render_list(data, counts, same, locate)
 
         def failed(msg):
             if not retry():
+                if self.overview:
+                    self.overview.hide()
+                self.split.show()
+                self.back_to_list()
                 self.note.show()
                 self.note.setText(msg)
 
@@ -488,6 +522,18 @@ class Review(QFrame):
             self.query_timer.start(300)
 
     def render_list(self, visible, counts, same, locate):
+        overview = not counts[0] and not self.find.text().strip()
+        self.split.setVisible(not overview)
+        if overview:
+            if self.overview is None:
+                self.overview = Overview(self)
+                self.layout().addWidget(self.overview, 1)
+            self.overview.warning.setText(tr("原事件已清理或不在当前筛选范围内"))
+            self.overview.warning.setVisible(bool(locate))
+            self.overview.refresh()
+            self.overview.show()
+        elif self.overview:
+            self.overview.hide()
         for i, (btn, key, count) in enumerate(
             zip(self.tabs, ("全部", "待复核", "已处理"), counts)
         ):
@@ -510,22 +556,24 @@ class Review(QFrame):
         target = 0
         for i, e in enumerate(visible):
             row = QListWidgetItem(
-                e["title"] + " · " + e["task"] + " · " + tr(e["status"])
+                tr(e["title"]) + " · " + e["task"] + " · " + tr(e["status"])
             )
             row.setData(Qt.UserRole, e)
             self.rows.addItem(row)
             if e["id"] == self.selected:
                 target = i
         self.note.setVisible(not visible)
+        self.clear_filter.setVisible(not visible and not overview)
         self.note.setText(
             tr("未找到匹配事件")
             if self.find.text().strip() or counts[0]
             else tr("暂无异常事件")
         )
         self.rows.setVisible(bool(visible))
-        self.rows.setCurrentRow(target)
+        missing = locate and locate not in self.data
+        self.rows.setCurrentRow(-1 if missing else target)
         self.rows.blockSignals(False)
-        if visible:
+        if visible and not missing:
             if y:
                 self.rows.verticalScrollBar().setValue(y)
             else:
@@ -534,12 +582,9 @@ class Review(QFrame):
         else:
             self.empty()
             self.back_to_list()
-        if locate and locate not in self.data:
+        if missing:
             self.note.setText(tr("原事件已清理或不在当前筛选范围内"))
             self.note.show()
-            self.back_to_list()
-            self.rows.clearSelection()
-            self.empty()
 
     def reset(self):
         self.detail_id += 1
@@ -551,69 +596,21 @@ class Review(QFrame):
         old = self.scroll.takeWidget()
         if old:
             old.deleteLater()
+        content = layout(child, True, 0, 10)
         self.scroll.setWidget(child)
-        return layout(child, True, 0, 10)
+        child.setAutoFillBackground(False)
+        return content
 
     def empty(self):
-        b = self.reset()
+        if self.current:
+            self.reset()
         self.current = None
         self.target = None
         self.foot.parentWidget().hide()
-        panel = frame(b, "card", True, 22, 12, 1)
-        rules = self.engine.rules_for(self.n)
-        h = frame(panel)
-        label(h, tr("异常复核"), 19, INK, 650, 1)
-        button(
-            h, tr("管理规则"), lambda: open_settings(self.w, "管理规则"), "", "controls"
-        )
-        label(
-            panel,
-            tr(
-                "满足持续条件后，事件会显示在这里，可查看实测值、规则和处置进度。"
-                if rules
-                else "为当前服务器启用管理规则后，可在这里复核异常。"
-            ),
-            13,
-            GRAY,
-            wrap=True,
-        )
-        line(panel)
-        h = frame(panel)
-        for k, v, c in (
-            ("生效规则", str(len(rules)), BLUE),
-            ("采样间隔", duration(self.engine.config["interval"]), INK),
-            ("AI 分析", tr("已启用" if self.engine.config["ai"] else "未启用"), VIOLET),
-        ):
-            section = frame(h, vertical=True, gap=4, stretch=1)
-            label(section, tr(k), 12, GRAY, 500, wrap=True)
-            label(section, v, 17, c, 650, wrap=True)
-        line(panel)
-        label(panel, tr("管理规则"), 14, INK, 650)
-        active = {x["id"] for x in rules}
-        for r in sorted(self.engine.rules, key=lambda v: v["id"] not in active)[:8]:
-            cell = frame(panel, vertical=True, pad=12, gap=5)
-            cell.parentWidget().setObjectName("ruleCard")
-            cell.parentWidget().setStyleSheet(
-                "QFrame#ruleCard{background:rgba(86,117,224,.075);border-radius:9px}"
-            )
-            row = frame(cell)
-            label(row, tr(r["name"]), 14, INK, 600, 1, True)
-            ok = r["id"] in active
-            badge(
-                row,
-                "已启用" if ok else ("未应用" if r["enabled"] else "未启用"),
-                1 if ok else 0,
-            )
-            label(
-                cell,
-                domain.describe(r, tr) + "   ·   " + duration(r["hold"]),
-                13,
-                GRAY,
-                wrap=True,
-            )
-        panel.addStretch()
 
     def update_target(self):
+        if self.overview and self.overview.isVisible():
+            self.overview.refresh()
         if self.current:
             e = self.current
             state = self.engine.state(self.n)
@@ -633,6 +630,8 @@ class Review(QFrame):
     def show_item(self, row, *_):
         if not row:
             return
+        self.locate = ""
+        self.note.hide()
         item = row.data(Qt.UserRole)
         if self.current == item and self.was_ai == self.engine.config["ai"]:
             self.update_target()
@@ -641,6 +640,7 @@ class Review(QFrame):
             self.metric_index = 0
         self.selected = item["id"]
         self.current = item
+        self.layout_for_width()
         self.draw(item)
 
     def draw(self, item):
@@ -650,7 +650,7 @@ class Review(QFrame):
         serial = self.detail_id
         top = frame(b, "card", True, 18, 10)
         hdr = frame(top)
-        label(hdr, item["task"], 18, INK, 680, 1, True)
+        label(hdr, tr(item["title"]), 18, INK, 680, 1, True)
         pill(hdr, item["status"])
         if item["scope"] != "member":
             button(hdr, tr("任务详情"), lambda: self.inspect(item), "link", "open")
@@ -659,6 +659,7 @@ class Review(QFrame):
             "   ·   ".join(
                 str(x)
                 for x in (
+                    item["task"],
                     tr(item["member"]),
                     ("PID " + str(item["pid"])) if item.get("pid") else None,
                     item.get("origin") if item.get("origin") != "unknown" else None,
@@ -701,6 +702,10 @@ class Review(QFrame):
             val = label(block, number_text, big, c, 650, wrap=True)
             val.setMinimumHeight(31)
         if len(series) > 1 and any(t[1] is not None for t in series):
+            legend = frame(top, gap=16)
+            label(legend, tr("触发前采样趋势"), 13, INK, 600, 1)
+            label(legend, "●  " + tr("实测"), 12, BLUE)
+            label(legend, "┄  " + tr("触发条件"), 12, AMBER)
             top.addWidget(Trend(series, limit, unit), 1)
         else:
             label(top, tr("仅有触发快照，暂无连续样本。"), 12, GRAY)
@@ -710,7 +715,7 @@ class Review(QFrame):
         )
         proof.parentWidget().setObjectName("proof")
         h = frame(proof)
-        label(h, rule["name"], 14, INK, 650, 1, True)
+        label(h, tr(rule["name"]), 14, INK, 650, 1, True)
         label(
             h,
             "v"
@@ -848,7 +853,7 @@ class Review(QFrame):
                 label(
                     r,
                     tr(v["note"])
-                    + (f"    ·    {tr(v['outcome'])}" if v["outcome"] else ""),
+                    + (f"    ·    {outcome_text(v)}" if v["outcome"] else ""),
                     13,
                     TEAL if i == 0 else INK,
                     550,
@@ -899,11 +904,90 @@ class Review(QFrame):
         )
         live_detail(self.w, self.n, target)
 
+    def review(self, item):
+        """Confirm a note before submitting to the same writer as exit claims."""
+        rid = item["id"]
+        path = self.engine.db(self.n)
+        p, box, footer = dialog(self, "标记已复核", 530, 415)
+        label(box, tr(item["title"]), 15, INK, 650, wrap=True)
+        label(
+            box,
+            self.n.server.display + " · " + item["task"] + " · " + ts(item["stamp"]),
+            13,
+            GRAY,
+            wrap=True,
+        )
+        label(box, tr("复核备注"), 13, INK, 600)
+        note = QPlainTextEdit()
+        note.setMaximumHeight(104)
+        note.setAccessibleName(tr("复核备注"))
+        box.addWidget(note, 1)
+        label(
+            box,
+            tr("仅更新事件状态与备注，不会停止进程或关闭规则。"),
+            12,
+            GRAY,
+            wrap=True,
+        )
+        error = label(box, "", 12, RED, wrap=True)
+        error.hide()
+
+        def failed(message):
+            if isValid(p):
+                note.setEnabled(True)
+                cancel.setEnabled(True)
+                save.setEnabled(True)
+                error.setText(tr(message))
+                error.show()
+
+        def finished(accepted):
+            if not accepted:
+                failed("事件状态已变化，请刷新")
+            else:
+                state = self.engine.states.get(self.n)
+                if state and any(
+                    v.get("event") == rid for v in state.policy.state.values()
+                ):
+                    state.policy.cancelled.add(rid)
+                if isValid(p):
+                    p.accept()
+            self.engine.refresh(self.n)
+
+        def submit():
+            text = note.toPlainText().strip()
+            if len(text) > 512:
+                return failed("复核备注最多 512 个字符。")
+            if (
+                self.engine.migrating
+                or self.engine.db(self.n) != path
+                or self.n not in self.w.nodes
+                or self.current != item
+                or item["status"] not in store.REVIEWABLE
+                or rid in self.engine.state(self.n).pending
+            ):
+                return failed("事件状态已变化，请刷新")
+            note.setEnabled(False)
+            cancel.setEnabled(False)
+            save.setEnabled(False)
+            if not self.engine.submit(
+                ("review", path, rid),
+                lambda: store.mark_reviewed(path, item, text),
+                finished,
+                failed,
+                pool=self.engine.writer,
+            ):
+                failed("任务繁忙，请稍后重试")
+
+        footer.addStretch()
+        cancel = button(footer, tr("取消"), p.reject)
+        save = button(footer, tr("确认复核"), submit, "primary")
+        run_dialog(p)
+
     def render_actions(self, item):
         rid = item["id"]
         state = self.engine.state(self.n)
         active = rid in state.pending
-        f = self.foot
+        f = frame(self.foot, gap=6, stretch=1)
         self.outcome = label(
             f, tr(item["status"]), 13, ink(item["status"]), 600, 1, True
         )
@@ -963,6 +1047,13 @@ class Review(QFrame):
                 btn = button(f, tr("请求退出"), end, "stop")
                 row = self.resolve(item)
                 btn.setEnabled(bool(row and not row.get("foreign")))
+            if not active and item["status"] in store.REVIEWABLE:
+                button(
+                    self.foot,
+                    tr("标记已复核"),
+                    lambda: self.review(item),
+                    "primary",
+                )
         else:
 
             def history():

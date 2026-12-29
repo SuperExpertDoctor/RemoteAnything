@@ -26,7 +26,7 @@ from i18n import change_language, language, tr
 from titlebar import TitleBar
 from visual import GRAY, INK, button, frame, icon, label, layout, line
 
-VERSION = "1.11.0"
+VERSION = "1.12.0"
 MODES = {
     "ask": "每次询问",
     "tray": "最小化到系统托盘",
@@ -483,6 +483,7 @@ class Preferences(QDialog):
         button(box, tr("清空指标缓存"), lambda: w.training.clear_cache(self), "stop")
         box.addStretch()
         box = page("消息通知")
+        button(box, tr("通知方式"), lambda: self.jump("异常提醒"), "link", "bell")
         for key, name in [
             ("ssh", "SSH 连接"),
             ("git", "Git 监视"),
@@ -506,6 +507,8 @@ class Preferences(QDialog):
         from ops.settings import build
 
         build(self, page)
+        from lab.settings import storage_settings
+        storage_settings(self, page("存储管理"), spin)
         box = page("关于 RemoteAnything")
         label(box, "RemoteAnything  " + VERSION, 18, INK, 650)
         label(box, tr("\nSSH 远程工作区 · TensorBoard 与资源监视"), 13, GRAY, wrap=True)
@@ -524,6 +527,13 @@ class Preferences(QDialog):
         row = frame(root)
         row.addStretch()
         button(row, tr("完成"), self.accept, "primary")
+
+    def jump(self, name):
+        for i in range(self.list.count()):
+            if self.list.item(i).text() == tr(name):
+                self.list.setRowHidden(i, False)
+                self.list.setCurrentRow(i)
+                return
 
     def reset_settings(self):
         from cleanup import confirm
@@ -672,6 +682,8 @@ def manual(page=""):
 
 
 def context_manual(w):
+    if getattr(w,"lab",None) is not None and w.screens.currentWidget() is w.lab:
+        return manual("experiments#"+w.lab.section)
     if w.screens.currentWidget() is not w.root:
         return manual("ssh")
     topic = MANUAL.get(w.page, "index")
@@ -732,6 +744,7 @@ def setup_menus(w):
     languages.addAction("简体中文", lambda: change_language(w, "zh"))
     languages.addAction("English", lambda: change_language(w, "en"))
     options.addAction(tr("日志管理"), lambda: w.show_logs())
+    options.addAction(tr("存储管理"), lambda: settings(w,"存储管理"))
     options.addAction(tr("存档管理"), lambda: w.view(5))
     options.addSeparator()
     options.addAction(tr("退出 RemoteAnything"), w.exit_app)
@@ -740,6 +753,7 @@ def setup_menus(w):
 
     view.addAction(tr("悬浮小窗"), lambda: show_mini(w), "Ctrl+Shift+M")
     view.addAction(tr("服务器管理"), w.manage)
+    view.addAction(tr("实验中心"), lambda: w.experiments())
     view.addAction(tr("新建连接"), w.new_connection)
     view.addAction(tr("全部监视"), lambda: w.activate("fleet"))
     view.addSeparator()

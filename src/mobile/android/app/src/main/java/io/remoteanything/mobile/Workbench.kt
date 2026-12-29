@@ -23,7 +23,9 @@ fun MainActivity.openGuide(page: String) {
 // message entry point only dispatches bundled probes on this connection.
 @SuppressLint("SetJavaScriptEnabled")
 class Workbench(val host: MainActivity, val server: Server, val page: String) {
-    private val link = requireNotNull(server.link)
+    private val offline = page == "archive"
+    private val link = if (offline) null else requireNotNull(server.link)
+    private val library = ExperimentFiles(java.io.File(host.noBackupFilesDir,"experiments-v1"))
     private val web = WebView(host)
     private var granted = ""
     private var disposed = false
@@ -33,11 +35,11 @@ class Workbench(val host: MainActivity, val server: Server, val page: String) {
     private val analysis = AnalysisClient()
     private val storageKey = "control-v1:"+server.address.id
     private val outstanding = AtomicBoolean()
-    private val title = when (page) { "training" -> "综合看板"; "git" -> "Git Graph"; else -> "进程管理" }
+    private val title = when (page) { "training" -> "实验中心"; "archive" -> "本机实验库"; "git" -> "Git Graph"; else -> "进程管理" }
     private val source = when (page) { "training" -> server.training?.path.orEmpty(); "git" -> server.repository; else -> "" }
     private fun literal(s: String) = JSONObject.quote(s).replace("\u2028","\\u2028").replace("\u2029","\\u2029")
     private fun script(name: String) = host.assets.open(name).bufferedReader().use { it.readText() }
-    private fun valid() = !disposed && !host.isDestroyed && server.link===link
+    private fun valid() = !disposed && !host.isDestroyed && (offline || server.link===link)
     private fun evaluate(js: String) { if (valid()) web.evaluateJavascript(js,null) }
 
     init {
@@ -58,7 +60,11 @@ class Workbench(val host: MainActivity, val server: Server, val page: String) {
             override fun onPageFinished(view:WebView, url:String) {
                 if(!valid() || started || !url.startsWith("https://remoteanything.invalid/")) return
                 started=true
-                val args=listOf(page,server.address.name,source,server.watches,if(page=="process")host.prefs.getString(storageKey,"{}").orEmpty() else "{}").joinToString(","){literal(it)}
+                val args=listOf(page,server.address.name,source,if(page=="process")server.watches else "[]",
+                    if(page=="process")host.prefs.getString(storageKey,"{}").orEmpty() else "{}",
+                    if(page=="training")server.address.id else "",host.prefs.getBoolean("inside",true).toString(),
+                    if(page=="training")server.address.user else "",if(page=="training")server.address.host else "",
+                    if(page=="training")server.address.port.toString() else "").joinToString(","){literal(it)}
                 evaluate("RA.start("+args+")")
             }
             override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail):Boolean {
@@ -80,7 +86,7 @@ class Workbench(val host: MainActivity, val server: Server, val page: String) {
         val header=stack(true).apply {
             setBackgroundColor(WHITE)
             setPadding(dp(6),dp(5),dp(6),dp(5))
-            button("") { leaveBench() }.apply {
+            button("") { this@Workbench.back() }.apply {
                 contentDescription="返回"
                 minWidth=dp(42)
                 background=null
@@ -90,7 +96,7 @@ class Workbench(val host: MainActivity, val server: Server, val page: String) {
                 maxLines=1
                 ellipsize=android.text.TextUtils.TruncateAt.END
             }
-            button("?") { openGuide(when(page){"training"->"tensorboard";"git"->"git-graph";else->"processes"}) }.apply {
+            button("?") { openGuide(when(page){"archive"->"experiments";"training"->"tensorboard";"git"->"git-graph";else->"processes"}) }.apply {
                 contentDescription="本页帮助"
                 minWidth=dp(42)
             }
@@ -138,7 +144,7 @@ class Workbench(val host: MainActivity, val server: Server, val page: String) {
             val label=packet.optString("label").take(1700)
             val elevated=packet.optBoolean("elevate")
             if(kind=="report"&&id==0){
-                host.notice(server.address.name+" · "+label.take(72)+if(action in listOf("exit","review","ai"))"" else "失败")
+                host.notice(server.address.name+" · "+label.take(72)+if(action in listOf("exit","review","ai"))"" else "失败",shown=action!="exit")
                 return@runOnUiThread
             }
             // These calls are local to the phone. No secrets or analysis prompts enter SSH.
@@ -158,6 +164,36 @@ class Workbench(val host: MainActivity, val server: Server, val page: String) {
             if(!active){reply(id,error="cancel");return@runOnUiThread}
             val data=runCatching{JSONObject(payload)}.getOrNull()
             if(data==null||!action.matches(Regex("[a-z-]{1,24}"))){reply(id,error="请求无效");return@runOnUiThread}
+            if ((page=="training" || offline) && kind=="library" && !elevated && action!="weight") {
+                when (action) {
+                    "resources" -> reply(id, if(offline) "[]" else server.experimentResources())
+                    "export" -> {
+                        val name=data.optString("name")
+                        if(!name.matches(Regex("[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,179}")) || host.picker!=null) {
+                            reply(id,error="请选择可用的文件名")
+                            return@runOnUiThread
+                        }
+                        runCatching {
+                            host.pick(name) { uri ->
+                                host.pool.execute {
+                                    val ok=runCatching {
+                                        requireNotNull(host.contentResolver.openOutputStream(uri,"wt")).use { library.export(data,it) }
+                                    }.isSuccess
+                                    host.runOnUiThread { if(!host.isDestroyed)host.notice(if(ok)"实验文件已导出" else "导出失败，请检查保存位置") }
+                                }
+                            }
+                            reply(id,"true")
+                        }.onFailure { host.picker=null; reply(id,error="无法打开文件选择器") }
+                    }
+                    else -> host.pool.execute {
+                        val answer=runCatching { library.call(action,data) }
+                        host.runOnUiThread {
+                            answer.onSuccess { reply(id,it) }.onFailure { reply(id,error="本机实验库操作失败，请检查剩余空间并重新打开") }
+                        }
+                    }
+                }
+                return@runOnUiThread
+            }
             if(page=="process" && kind=="ai" && !elevated && action in listOf("models","test","analyse") && payload.length<=20000) {
                 host.pool.execute {
                     val value = runCatching { analysis.query(data) }.getOrNull()
@@ -188,7 +224,8 @@ class Workbench(val host: MainActivity, val server: Server, val page: String) {
                 return@runOnUiThread
             }
             val allowed=when(page){
-                "training"->kind=="events" || (kind=="related" && action in listOf("scan","stop"))
+                "training"->kind=="events" || (kind=="related" && action in listOf("scan","stop")) ||
+                    (kind=="artifacts" && action in listOf("scan","part"))
                 "process"->kind=="agent"
                 "git"->kind=="reader"||kind=="worktree"
                 else->false
@@ -208,12 +245,18 @@ class Workbench(val host: MainActivity, val server: Server, val page: String) {
                         val interpreter=if(elevated)"sudo -k -S -p '' -- /usr/bin/python3" else "python3"
                         val command=interpreter+" -I -B -u -c "+quote(program)+args
                         val prefix=if(kind=="events")"RA_EVENTS " else "RA_RESULT "
-                        val raw=link.exec(command,(password?:payload)+"\n")
+                        val raw=requireNotNull(link).exec(command,(password?:payload)+"\n")
                         val result=raw.lineSequence().firstOrNull { it.startsWith(prefix) }?.removePrefix(prefix)
                             ?:error(if(elevated)"sudo 授权失败" else "远端助手未返回数据，请检查 Python 3")
                         check(result.length<9*1024*1024){"数据超过移动端上限"}
                         val repo=if(kind=="reader"&&action=="page")JSONObject(result).optString("root") else ""
-                        result to repo
+                        if(kind=="artifacts" && action=="part"){
+                            val response=JSONObject(result)
+                            if(response.has("error")) result to repo else {
+                                data.put("chunk",response.getString("chunk"))
+                                library.call("weight",data) to repo
+                            }
+                        } else result to repo
                     }
                     host.runOnUiThread{
                         if(valid()) output.onSuccess{ (body,repo)->

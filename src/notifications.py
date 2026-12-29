@@ -2,7 +2,7 @@
 
 import time
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 
 from PySide6.QtCore import QPoint, QRect, QRectF, QSize, Qt
@@ -61,7 +61,14 @@ class Event(Enum):
 
     @property
     def success(self):
-        return self in (self.ANALYSIS, self.GPU, self.TRANSFER, self.THRESHOLD, self.BEST, self.FINISH)
+        return self in (
+            self.ANALYSIS,
+            self.GPU,
+            self.TRANSFER,
+            self.THRESHOLD,
+            self.BEST,
+            self.FINISH,
+        )
 
     @property
     def category(self):
@@ -94,6 +101,25 @@ class Message:
     detail: str = ""
     event_id: str = ""
     endpoint: str = ""
+    created: float = field(default_factory=time.monotonic, repr=False, compare=False)
+    system: bool = False
+
+    @property
+    def symbol(self):
+        if isinstance(self.status, GitStatus):
+            return "git"
+        if isinstance(self.status, SSHStatus):
+            return "linkState"
+        if self.status in (Event.GPU, Event.OOM, Event.VRAM):
+            return "gpu"
+        return {
+            Event.DISK: "folder",
+            Event.TRANSFER: "files",
+            Event.ANALYSIS: "bolt",
+            Event.POLICY: "radar",
+            Event.OPERATION: "bell",
+            Event.EXIT: "tasks",
+        }.get(self.status, "chart")
 
     def fields(self):
         if isinstance(self.status, Event):
@@ -180,7 +206,12 @@ class CardDelegate(QStyledItemDelegate):
                 if isinstance(message.status, (GitStatus, Event))
                 else self.glyphs
             )
-            glyphs[i].paint(
+            glyph = (
+                icon(message.symbol, GRAY, 16)
+                if i == 0 and isinstance(message.status, Event)
+                else glyphs[i]
+            )
+            glyph.paint(
                 painter, QRect(card.left() + 15, y + (self.step - 16) // 2, 16, 16)
             )
             painter.setFont(self.regular)
@@ -249,6 +280,7 @@ class Inbox:
         self.entries = deque(maxlen=100)
         self.buttons = []
         self.panel = None
+        self.toast = None
 
     def attach(self, row):
         btn = button(row, "", lambda: self.open(btn), "icon")
@@ -286,8 +318,31 @@ class Inbox:
             repository=repository,
             detail=detail,
             event_id=event_id,
-            endpoint=self.w.log_key(node) if event_id else "",
+            endpoint=self.w.log_key(node) if event_id or status == Event.DISK else "",
         )
+        if event_id:
+            # Keep separate policy and AI messages. A real reminder after a
+            # deferral renews the same entry, even if the user already read it.
+            for index, old in enumerate(self.entries):
+                if (old.endpoint, old.event_id, old.status) != (
+                    item.endpoint,
+                    event_id,
+                    status,
+                ):
+                    continue
+                if (
+                    old.detail == item.detail
+                    and old.repository == item.repository
+                    and item.created - old.created < 5
+                ):
+                    return None
+                del self.entries[index]
+                item.system = old.system
+                if self.panel:
+                    self.panel.listing.takeItem(index)
+                if self.toast and self.toast.message is old:
+                    self.toast.dismiss()
+                break
         self.entries.appendleft(item)
         if self.panel and self.panel.isVisible():
             self.panel.insert(item)
@@ -296,7 +351,49 @@ class Inbox:
         self.refresh()
         return item
 
+    def visit(self, message):
+        """Reading a notification never changes an incident's review state."""
+        if self.w.closing:
+            return
+        message.read = True
+        self.refresh()
+        if self.panel:
+            self.panel.listing.viewport().update()
+        if message.endpoint:
+            node = next(
+                (n for n in self.w.nodes if self.w.log_key(n) == message.endpoint),
+                None,
+            )
+            if node:
+                self.hide()
+                if message.event_id:
+                    node.review_selected = message.event_id
+                    self.w.activate(node, 13)
+                else:
+                    self.w.activate(node, 0)
+                return
+        if not self.panel:
+            self.open()
+            for i, item in enumerate(self.entries):
+                if item is message:
+                    self.panel.listing.setCurrentRow(i)
+                    self.panel.listing.scrollToItem(self.panel.listing.item(i))
+                    break
+
+    def open_system_message(self):
+        # QSystemTrayIcon.messageClicked has no ID. Never guess which incident
+        # to open when the OS could be presenting several notifications.
+        sent = [entry for entry in self.entries if entry.system]
+        for entry in sent:
+            entry.system = False
+        if len(sent) == 1:
+            self.visit(sent[0])
+        else:
+            self.open()
+
     def open(self, anchor=None):
+        if self.toast:
+            self.toast.dismiss()
         if self.panel is not None:
             self.panel.close()
         panel = Panel(self)
@@ -310,6 +407,8 @@ class Inbox:
         self.refresh()
 
     def hide(self):
+        if self.toast:
+            self.toast.dismiss()
         if self.panel:
             self.panel.close()
 
@@ -339,10 +438,14 @@ class Panel(QFrame):
         self.sweep = button(
             row, "", self.ask_clear, "icon", "broom", tr("清空全部通知")
         )
+        self.settings = button(
+            row, "", self.configure, "icon", "settings", tr("通知设置")
+        )
         self.dismiss = button(row, "", self.close, "icon", "closeNotice", tr("关闭"))
-        for btn in [self.sweep, self.dismiss]:
+        for btn in [self.sweep, self.settings, self.dismiss]:
             btn.setIconSize(QSize(19, 19))
             btn.setFixedWidth(32)
+            btn.setToolTip(btn.accessibleName())
         line(box)
         self.listing = QListWidget()
         self.listing.setObjectName("notifications")
@@ -369,7 +472,7 @@ class Panel(QFrame):
         rows = min(3, self.listing.count())
         height = 72 + (rows * self.cards.height if rows else 112)
         self.resize(
-            min(454, screen.width()),
+            min(482, screen.width()),
             min(height, screen.height(), self.inbox.w.height() - 48),
         )
         self.move(
@@ -393,18 +496,16 @@ class Panel(QFrame):
             self.listing.takeItem(self.listing.count() - 1)
 
     def select(self, row):
-        row.data(Qt.UserRole).read = True
+        if self.inbox.panel is not self:
+            return
         self.listing.setCurrentItem(row)
-        self.listing.viewport().update()
-        self.inbox.refresh()
-        message = row.data(Qt.UserRole)
-        if message.event_id:
-            w=self.inbox.w
-            n=next((v for v in w.nodes if w.log_key(v)==message.endpoint),None)
-            if n:
-                self.close()
-                n.review_selected=message.event_id
-                w.activate(n,13)
+        self.inbox.visit(row.data(Qt.UserRole))
+
+    def configure(self):
+        from preferences import settings
+
+        self.close()
+        settings(self.inbox.w, "异常提醒")
 
     def mark_all(self):
         for entry in self.inbox.entries:
@@ -460,31 +561,34 @@ def alert(w, title, lines, node, *, status: SSHStatus | None = None):
     w.log(tr("提醒"), title + "\n" + message, node)
     if status is None or not w.preferences.value("notify/ssh", True, type=bool):
         return
-    item = w.notice.post(node, status)
-    if muted(w, not status.success) or display(w,node,item):
+    display(w, node, w.notice.post(node, status), critical=not status.success)
+
+
+def display(w, node, item, *, critical=False):
+    """Deliver once, to the channel matching the current window state."""
+    if item is None or muted(w, critical):
         return
-    if (
-        w.tray
-        and (not w.isVisible() or w.isMinimized())
-        and QSystemTrayIcon.supportsMessages()
-    ):
-        w.tray.showMessage(
-            "RemoteAnything · SSH",
-            item.text(),
-            QSystemTrayIcon.Information if status.success else QSystemTrayIcon.Warning,
-        )
-
-
-def display(w,node,item):
-    if hasattr(w,"ops"):
-        key="ai_popup" if item.status==Event.ANALYSIS else "popup"
-        if not w.ops.config[key]:
-            return True
-        if w.isVisible() and not w.isMinimized():
+    config = w.ops.config
+    if item.status == Event.ANALYSIS and not config["ai_popup"]:
+        return
+    if w.isVisible() and not w.isMinimized():
+        if config["popup"] and not w.notice.panel:
             from ops.views import toast
-            toast(w,node,item)
-            return True
-    return False
+
+            toast(w, node, item)
+        return
+    if not (config["system_popup"] and w.tray and QSystemTrayIcon.supportsMessages()):
+        return
+    private = config["system_private"]
+    title = tr(item.status.value)
+    if isinstance(item.status, SSHStatus):
+        title = "SSH · " + title if private else "SSH"
+    item.system = True
+    w.tray.showMessage(
+        "RemoteAnything · " + title,
+        tr("打开 RemoteAnything 查看详情。") if private else item.text(),
+        QSystemTrayIcon.Information if item.status.success else QSystemTrayIcon.Warning,
+    )
 
 
 def notify(w, node, status, source, detail, event_id=""):
@@ -494,21 +598,8 @@ def notify(w, node, status, source, detail, event_id=""):
     w.log(tr(status.value), source[:120] + " · " + detail, node)
     if not w.preferences.value("notify/" + status.category, True, type=bool):
         return
-    item = w.notice.post(node, status, source[:120], detail, event_id) if event_id else w.notice.post(node, status, source[:120], detail)
-    if muted(w, status in (Event.OOM, Event.INVALID, Event.EXIT)):
-        return
-    if display(w,node,item):
-        return
-    if (
-        w.tray
-        and (not w.isVisible() or w.isMinimized())
-        and QSystemTrayIcon.supportsMessages()
-    ):
-        w.tray.showMessage(
-            "RemoteAnything · " + tr(status.value),
-            item.text(),
-            QSystemTrayIcon.Information if status.success else QSystemTrayIcon.Warning,
-        )
+    item = w.notice.post(node, status, source[:120], detail, event_id)
+    display(w, node, item, critical=status in (Event.OOM, Event.INVALID, Event.EXIT))
 
 
 def operation_failed(w, node, source, reason):
@@ -531,16 +622,4 @@ def git_alert(w, node, status, repository, detail):
         return
     if not w.preferences.value("notify/git", True, type=bool):
         return
-    item = w.notice.post(node, status, repository, detail)
-    if muted(w) or display(w,node,item):
-        return
-    if (
-        w.tray
-        and (not w.isVisible() or w.isMinimized())
-        and QSystemTrayIcon.supportsMessages()
-    ):
-        w.tray.showMessage(
-            "RemoteAnything · " + tr(status.value),
-            item.text(),
-            QSystemTrayIcon.Information,
-        )
+    display(w, node, w.notice.post(node, status, repository, detail))

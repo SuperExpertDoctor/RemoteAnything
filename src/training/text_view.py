@@ -168,7 +168,7 @@ class TextView(QFrame):
             ):
                 continue
             if (
-                not src.node.active
+                (not getattr(self.studio.media,"local_reader",None) and not src.node.active)
                 or src.cancel.is_set()
                 or src.node.generation != src.generation
             ):

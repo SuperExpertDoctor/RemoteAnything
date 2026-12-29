@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import ClassVar
 
 from PySide6.QtCore import QEvent, QDateTime, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QPainter
+from PySide6.QtGui import QColor, QPainter, QTextLayout, QTextOption
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -94,6 +94,18 @@ def ts(t, full=False):
 
 def fmt(v, scale=1):
     return "—" if v is None else f"{v / scale:,.1f}"
+
+
+def duration(s):
+    minutes, seconds = divmod(max(0, int(s)), 60)
+    if not minutes:
+        return f"{seconds} s"
+    return f"{minutes} min" + (f" {seconds} s" if seconds else "")
+
+
+def outcome_text(record):
+    """Keep user-written review notes verbatim across language changes."""
+    return record["outcome"] if record["note"] == "已复核" else tr(record["outcome"])
 
 
 def combo(box, options, value=None):
@@ -1046,7 +1058,7 @@ class View(QFrame):
             else:
                 row = show(
                     x,
-                    [tr(x["note"]), tr(x["outcome"]) or "—", ts(x["t"]), x["id"][:10]],
+                    [tr(x["note"]), outcome_text(x) or "—", ts(x["t"]), x["id"][:10]],
                 )
                 if x.get("linked"):
                     row.setForeground(3, QColor(tone(BLUE)))
@@ -1433,19 +1445,76 @@ def open_settings(w, name):
 class Toast(QFrame):
     """A single lightweight countdown belongs to the window, not a server tab."""
 
-    def __init__(self, w):
+    def __init__(self, w, message):
         super().__init__(w)
         self.setObjectName("eventToast")
+        self.message = message
+        self.setAccessibleName(message.text())
+        self.setCursor(Qt.PointingHandCursor)
         self.remaining = 5000
         self.last = time.monotonic()
         self.paused = False
+        self.hovered = False
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.count)
         w.installEventFilter(self)
+        QApplication.instance().focusChanged.connect(self.focus_changed)
+
+    def focus_changed(self, old, new):
+        if self.isVisible():
+            self.pause(self.hovered or bool(new and self.isAncestorOf(new)))
+
+    def pause(self, paused):
+        if self.paused != paused:
+            self.count()
+            self.paused = paused
+
+    def open_message(self):
+        inbox = self.parentWidget().notice
+        self.dismiss()
+        inbox.visit(self.message)
 
     def place(self):
         w = self.parentWidget()
         self.setFixedWidth(max(80, min(390, w.width() - 32)))
+        width = self.width() - 34
+        self.title.setText(
+            self.title.fontMetrics().elidedText(
+                self.title.accessibleName(), Qt.ElideRight, max(1, width - 88)
+            )
+        )
+        self.source.setText(
+            self.source.fontMetrics().elidedText(
+                self.source.accessibleName(), Qt.ElideMiddle, max(1, width - 88)
+            )
+        )
+        if self.message.detail:
+            # Long paths and single-token messages should not widen the card.
+            text = " ".join(self.message.detail.split())
+            wrap = QTextOption()
+            wrap.setWrapMode(QTextOption.WrapAtWordBoundaryOrAnywhere)
+            lines = QTextLayout(text, self.body.font())
+            lines.setTextOption(wrap)
+            lines.beginLayout()
+            first = lines.createLine()
+            if first.isValid():
+                first.setLineWidth(width)
+                # QTextLine indexes UTF-16 units. Preserve non-BMP names.
+                cut = len(
+                    text.encode("utf-16-le")[: 2 * first.textLength()].decode(
+                        "utf-16-le"
+                    )
+                )
+                text = text[:cut].rstrip() + (
+                    "\n"
+                    + self.body.fontMetrics().elidedText(
+                        text[cut:].lstrip(), Qt.ElideRight, width
+                    )
+                    if cut < len(text)
+                    else ""
+                )
+            lines.endLayout()
+            self.body.setText(text)
         self.adjustSize()
         self.move(
             w.width() - self.width() - 16, max(0, w.height() - self.height() - 16)
@@ -1453,26 +1522,43 @@ class Toast(QFrame):
         self.raise_()
 
     def eventFilter(self, watched, event):
-        if watched is self.parentWidget() and self.isVisible():
-            if event.type() in (QEvent.Resize, QEvent.Show):
-                self.place()
-            elif event.type() == QEvent.WindowStateChange and watched.isMinimized():
+        if watched is self.parentWidget():
+            if event.type() == QEvent.Hide or (
+                event.type() == QEvent.WindowStateChange and watched.isMinimized()
+            ):
                 self.dismiss()
+            elif event.type() == QEvent.Resize and self.isVisible():
+                self.place()
         return False
 
     def dismiss(self):
+        w = self.parentWidget()
+        w.removeEventFilter(self)
+        if w.notice.toast is self:
+            w.notice.toast = None
         self.timer.stop()
         self.hide()
         self.deleteLater()
 
     def enterEvent(self, event):
-        self.paused = True
+        self.hovered = True
+        self.pause(True)
         super().enterEvent(event)
 
     def leaveEvent(self, event):
-        self.last = time.monotonic()
-        self.paused = False
+        self.hovered = False
+        focus = QApplication.focusWidget()
+        self.pause(bool(focus and self.isAncestorOf(focus)))
         super().leaveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.LeftButton and self.rect().contains(
+            event.position().toPoint()
+        ):
+            self.open_message()
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
 
     def count(self):
         current = time.monotonic()
@@ -1486,49 +1572,52 @@ class Toast(QFrame):
 
 def toast(w, n, message):
     """One non-blocking, owner-bound card. Hidden windows use the tray instead."""
-    for old in w.findChildren(Toast, "eventToast"):
-        old.dismiss()
-    card = Toast(w)
+    if w.notice.toast:
+        w.notice.toast.dismiss()
+    if not message.endpoint and (message.event_id or message.status.name == "DISK"):
+        message.endpoint = w.log_key(n)
+    card = w.notice.toast = Toast(w, message)
     card.setStyleSheet(
         "QFrame#eventToast{background:"
         + ("#172439" if ui.DARK else "white")
         + ";border:1px solid "
-        + tone(BLUE)
+        + ("#48648F" if ui.DARK else "#B8CAEB")
         + ";border-radius:12px;}"
     )
-    b = layout(card, True, 15, 9)
-    head = frame(b)
-    badge(head, message.status.value, 1 if message.status.success else 3)
-    label(head, message.timestamp[-8:], 12, GRAY, 450, 1)
-    button(head, "", card.dismiss, "icon", "closeNotice", tr("关闭"))
-    label(
-        b,
-        message.name + "   ·   " + (message.repository or message.account),
-        14,
-        INK,
-        650,
-        wrap=True,
+    b = layout(card, True, (16, 12, 16, 8), 7)
+    head = frame(b, gap=9)
+    graphic = label(head, "")
+    accent = TEAL if message.status.success else ui.RED
+    graphic.setPixmap(ui.icon(message.symbol, accent, 20).pixmap(20, 20))
+    graphic.setFixedSize(36, 36)
+    graphic.setAlignment(Qt.AlignCenter)
+    tint = QColor(tone(accent))
+    graphic.setStyleSheet(
+        f"background:rgba({tint.red()},{tint.green()},{tint.blue()},24);border-radius:10px"
     )
-    if message.detail:
-        label(b, message.detail[:175], 13, GRAY, wrap=True)
+    info = frame(head, vertical=True, gap=3, stretch=1)
+    title = tr(message.status.value)
+    source = message.repository or message.account
+    if message.status.name == "POLICY" and message.repository:
+        title, source = message.repository, title
+    card.title = label(info, "", 15, INK, 650)
+    card.title.setAccessibleName(title)
+    card.source = label(info, "", 12, GRAY)
+    card.source.setAccessibleName(
+        "  ·  ".join([message.name, source, message.timestamp[-8:]])
+    )
+    button(head, "", card.dismiss, "icon", "closeNotice", tr("关闭"))
+    card.body = label(b, "", 13, INK)
+    card.body.setVisible(bool(message.detail))
     bar = frame(b)
     bar.addStretch()
-
-    def open_event():
-        message.read = True
-        w.notice.refresh()
-        card.dismiss()
-        if n not in w.nodes:
-            return
-        if message.status.name in ("POLICY", "ANALYSIS"):
-            n.review_selected = message.event_id
-            w.activate(n, 13)
-        elif message.status.name == "DISK":
-            w.activate(n, 0)
-        else:
-            w.notice.open()
-
-    button(bar, tr("查看详情"), open_event, "link", "right")
+    button(
+        bar,
+        tr("查看异常详情" if message.event_id else "查看详情"),
+        card.open_message,
+        "link",
+        "right",
+    )
     card.progress = QProgressBar()
     card.progress.setRange(0, 5000)
     card.progress.setTextVisible(False)

@@ -147,8 +147,10 @@ class Tray(QSystemTrayIcon):
         self.w.restore_window()
 
     def open_notifications(self):
+        if self.w.closing:
+            return
         self.restore()
-        self.w.notice.open()
+        self.w.notice.open_system_message()
 
     def park(self):
         if not self.isSystemTrayAvailable():

@@ -41,6 +41,9 @@ class SessionTabs(QTabBar):
             BLUE,
         )
         self.manager.setCheckable(True)
+        self.library = button(row, "", window.experiments, "manager", "research", tr("实验中心"), BLUE)
+        self.library.setCheckable(True)
+        self.rename_library()
         self.setMovable(True)
         self.setUsesScrollButtons(True)
         self.setElideMode(Qt.ElideMiddle)
@@ -55,6 +58,11 @@ class SessionTabs(QTabBar):
         self.tabBarClicked.connect(self.clicked)
         self.tabCloseRequested.connect(self.close_tab)
         self.hide()
+
+    def rename_library(self):
+        text = self.w.preferences.value("lab/caption", "") or tr("实验中心")
+        self.library.setText(" " + (text if len(text)<=14 else text[:13]+"…").replace("&","&&"))
+        self.library.setAccessibleName(text)
 
     def clicked(self, index):
         # Clicking the last focused tab while in the manager emits no currentChanged.
@@ -78,6 +86,7 @@ class SessionTabs(QTabBar):
 
     def focus_key(self, key):
         self.active = key
+        self.library.setChecked(False)
         self.manager.setChecked(key is None)
         if self.property("paused") != (key is None):
             self.setProperty("paused", key is None)
@@ -126,6 +135,7 @@ class SessionTabs(QTabBar):
         self.setTabIcon(i, icon("dot", state_color(key), 15))
 
     def sync(self):
+        self.rename_library()
         nodes = set(self.w.nodes)
         for i in reversed(range(self.count())):
             key = self.tabData(i)

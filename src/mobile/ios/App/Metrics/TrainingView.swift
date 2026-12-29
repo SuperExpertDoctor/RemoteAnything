@@ -55,7 +55,7 @@ struct TrainingView: View {
                 if !remote.demo {
                     Button(action:showLab) {
                         HStack {
-                            Label("综合看板", systemImage:"square.grid.2x2")
+                            Label("综合看板 · 实验库与分析", systemImage:"square.grid.2x2")
                             Spacer()
                             Image(systemName:"chevron.right")
                         }
@@ -264,6 +264,8 @@ struct TrainingView: View {
             }.scrollIndicators(.hidden)
             if model.selected.count == 5 {
                 Text("最多同时对比 5 个实验，请先取消一个再切换。").font(.caption).foregroundStyle(.secondary)
+            } else {
+                Text("点名称看全部指标，勾选可叠加曲线。").font(.caption).foregroundStyle(.secondary)
             }
         }
     }
@@ -272,25 +274,35 @@ struct TrainingView: View {
         let index = model.selected.firstIndex(of: run)
         let active = index != nil
         let color = index.map(runColor) ?? Color.secondary
-        return Button {
-            model.toggleRun(run)
-        } label: {
-            HStack(spacing: 6) {
-                if active { Image(systemName: "checkmark").font(.caption.bold()) }
+        return HStack(spacing:0) {
+            Button {
+                model.toggleRun(run)
+                if sections(visibleKeys).isEmpty { chooseBranch("") }
+            } label: {
+                Image(systemName:active ? "checkmark.square.fill" : "square")
+                    .foregroundStyle(color).frame(width:40,height:44)
+            }
+            .accessibilityLabel("叠加 "+run)
+            .accessibilityAddTraits(active ? .isSelected : [])
+            .disabled(active ? model.selected.count == 1 : model.selected.count >= 5)
+            Button {
+                model.selected = [run]
+                filter = ""
+                chooseBranch("")
+            } label: {
                 Text(run == "." ? "根目录" : run)
                     .lineLimit(1).truncationMode(.middle).frame(maxWidth: 220)
+                    .padding(.trailing,13)
+                    .frame(minHeight:44)
+                    .contentShape(Rectangle())
             }
-            .padding(.horizontal, 13).padding(.vertical, 9)
-            .font(.subheadline.weight(.medium))
-            .foregroundStyle(active ? color : .primary)
-            .background(active ? color.opacity(0.09) : Color(uiColor: .secondarySystemGroupedBackground),
-                        in: Capsule())
-            .overlay(Capsule().strokeBorder(active ? color.opacity(0.4) : Color.clear))
-            .frame(minHeight: 44)
+            .accessibilityLabel("查看 "+run+" 的全部指标")
         }
+        .font(.subheadline.weight(.medium))
+        .foregroundStyle(active ? color : .primary)
+        .background(active ? color.opacity(0.09) : Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
+        .overlay(Capsule().strokeBorder(active ? color.opacity(0.4) : Color.clear))
         .buttonStyle(.plain)
-        .accessibilityAddTraits(active ? .isSelected : [])
-        .disabled(!active && model.selected.count >= 5)
     }
 
     private func groupHeader(_ section: TagSection) -> some View {

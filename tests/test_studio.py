@@ -163,6 +163,10 @@ class StudioTests(unittest.TestCase):
         lines = s.series(self.src, "train/loss")
         self.assertEqual(len(lines), 3)
         self.assertEqual(len(set(c for _, c, _ in lines)), 3)
+        s.filters.shared.click()
+        self.assertEqual(s.selected_tags(s.current), ["train/loss"])
+        s.filters.select_all.click()
+        self.assertEqual(s.selected_tags(s.current), ["train/loss", "val/accuracy"])
         self.assertTrue(all(j.worker is not None for j in n.jobs))
         s.switch(True)
         other.worker = None
@@ -402,6 +406,14 @@ class StudioTests(unittest.TestCase):
         p = self.s.filters
         p.groups["agent/policy"].setExpanded(True)
         self.assertLessEqual(len(p.tag_items), 128)
+        p.select_all.click()
+        self.assertEqual(p.tag_count.text(), "1024 / 1024")
+        self.assertEqual(len(self.s.charts), 16)
+        self.assertLessEqual(len(p.tag_items), 128)
+        self.w.render()
+        self.settle_board()
+        p = self.s.filters
+        self.assertLessEqual(len(p.tag_items), 128)
         p.open_node(p.more["agent/policy"])
         self.assertIn("agent/policy/0230", p.tag_items)
         p.match("1023")
@@ -509,6 +521,218 @@ class StudioTests(unittest.TestCase):
     def settle_board(self):
         for _ in range(4):
             self.app.processEvents()
+
+    def populate_run_metrics(self, extra=None):
+        self.w.timer.stop()
+        self.w.clock.stop()
+        self.run = "alfworld/2026-12-28"
+        self.metrics = [f"cold/skill/metric-{i:02}" for i in range(44)]
+        self.src.points = {
+            (self.run, tag): [(0, 1, 3), (1, 2, 1)] for tag in self.metrics
+        }
+        for run, tags in (extra or {}).items():
+            for tag in tags:
+                self.src.points[run, tag] = [(0, 1, 4)]
+        self.src.config.update(runs=[self.run], tags=[self.metrics[37]])
+        self.w.render()
+        self.settle_board()
+
+    def hit_run(self, run, checkbox=False):
+        panel = self.s.filters
+        tree = panel.runs
+        row = panel.run_items[run]
+        tree.scrollToItem(row)
+        self.settle_board()
+        rect = tree.visualItemRect(row)
+        QTest.mouseClick(
+            tree.viewport(),
+            Qt.LeftButton,
+            Qt.NoModifier,
+            QPoint(rect.left() + (10 if checkbox else 70), rect.center().y()),
+        )
+        self.settle_board()
+
+    def test_run_name_selects_all_pages_then_restores_preexisting_manual_filter(self):
+        self.populate_run_metrics()
+        s, src = self.s, self.src
+        panel = s.filters
+        self.assertEqual(panel.tag_count.text(), "1 / 44")
+        panel.search.setText("metric-37")
+        self.hit_run(self.run)
+        self.assertEqual(panel.search.text(), "")
+        self.assertEqual(panel.tag_count.text(), "44 / 44")
+        self.assertTrue(
+            all(item.checkState(0) == Qt.Checked for item in panel.tag_items.values())
+        )
+        self.assertFalse(s.previous_metrics.isEnabled())
+        displayed = []
+        for i, length in enumerate((16, 16, 12)):
+            if i:
+                s.next_metrics.click()
+                self.settle_board()
+            self.assertIs(s.filters, panel)
+            self.assertEqual(len(s.charts), length)
+            self.assertEqual(panel.tag_count.text(), "44 / 44")
+            displayed.extend(c.tag for c in s.charts)
+        self.assertEqual(displayed, self.metrics)
+        self.assertFalse(s.next_metrics.isEnabled())
+        self.assertIn("33–44 / 44", s.metric_range.text())
+        self.assertEqual(src.config["tags"], [self.metrics[37]])
+        self.w.render()
+        self.settle_board()
+        self.assertEqual([c.tag for c in s.charts], self.metrics[32:])
+        s.filters.tag_items[self.metrics[3]].setCheckState(0, Qt.Unchecked)
+        self.assertEqual(s.filters.tag_count.text(), "43 / 44")
+        self.assertEqual([c.tag for c in s.charts], self.metrics[33:])
+        self.assertNotIn(self.metrics[3], s.selected_tags(src))
+        s.filters.restore.click()
+        self.settle_board()
+        self.assertEqual([c.tag for c in s.charts], [self.metrics[37]])
+        self.assertEqual(s.filters.search.text(), "metric-37")
+        self.assertFalse(s.filters.restore.isEnabled())
+        self.assertFalse(s.pager.isVisible())
+
+    def test_all_metric_controls_fit_short_windows_in_both_locales(self):
+        from dashboard import set_theme
+        from i18n import change_language
+
+        self.populate_run_metrics({"b": ["cold/skill/metric-01"]})
+        self.hit_run(self.run)
+        self.hit_run("b", checkbox=True)
+        w, s = self.w, self.s
+        for code, theme in (("zh", "云白"), ("en", "深夜")):
+            change_language(w, code)
+            set_theme(w, theme)
+            for height in (690, 615):
+                w.resize(930, height)
+                self.settle_board()
+                w.render()
+                self.settle_board()
+                self.assertTrue(s.filters.runs.isVisible())
+                self.assertTrue(s.filters.select_all.isVisible())
+                self.assertTrue(s.filters.restore.isEnabled())
+                self.assertTrue(s.filters.shared.isEnabled())
+                self.assertEqual(w.scroll.horizontalScrollBar().maximum(), 0)
+                self.assertEqual(w.scroll.verticalScrollBar().maximum(), 0)
+                self.assertEqual(s.filters.tag_count.text(), "44 / 44")
+        change_language(w, "zh")
+        set_theme(w, "云白")
+
+    def test_run_checkboxes_union_shared_and_exclusive_name_selection(self):
+        common = [f"cold/skill/metric-{i:02}" for i in range(40)]
+        self.populate_run_metrics({"b": common + ["rollout/extra"], "c": ["other"]})
+        s, src = self.s, self.src
+        panel = s.filters
+        self.hit_run(self.run)
+        self.hit_run("b", checkbox=True)
+        self.assertEqual(s.chosen(src), [self.run, "b"])
+        self.assertEqual(panel.tag_count.text(), "45 / 45")
+        self.assertEqual(len(s.charts[0].lines), 2)
+        self.assertEqual(len(s.series(src, "rollout/extra")), 1)
+        self.assertEqual(len(s.series(src, self.metrics[-1])), 1)
+        self.assertTrue(panel.shared.isEnabled())
+        panel.shared.click()
+        self.assertEqual(panel.tag_count.text(), "40 / 45")
+        self.assertEqual(s.selected_tags(src), common)
+        panel.shared.click()
+        self.assertEqual(panel.tag_count.text(), "45 / 45")
+        panel.shared.click()
+        self.hit_run("c", checkbox=True)
+        self.assertFalse(panel.shared.isEnabled())
+        self.assertFalse(s.charts)
+        self.assertTrue(s.empty_metrics.isVisible())
+        panel.select_all.click()
+        self.assertEqual(panel.tag_count.text(), "46 / 46")
+        panel.restore.click()
+        self.settle_board()
+        self.assertEqual(s.chosen(src), [self.run])
+        self.assertEqual(panel.tag_count.text(), "1 / 44")
+        self.assertFalse(panel.shared.isVisible())
+        panel.runs.setCurrentItem(panel.run_items["b"])
+        QTest.keyClick(panel.runs, Qt.Key_Return)
+        self.assertEqual(s.chosen(src), ["b"])
+        self.assertEqual(s.selected_tags(src), common + ["rollout/extra"])
+        self.assertEqual(panel.tag_count.text(), "41 / 41")
+        with patch("training.filters.controls.edit_run") as edit:
+            self.hit_run(self.run, checkbox=True)
+            rect = panel.runs.visualItemRect(panel.run_items[self.run])
+            QTest.mouseDClick(
+                panel.runs.viewport(),
+                Qt.LeftButton,
+                Qt.NoModifier,
+                QPoint(rect.left() + 10, rect.center().y()),
+            )
+            edit.assert_not_called()
+            self.hit_run("b")
+            QTest.mouseDClick(
+                panel.runs.viewport(),
+                Qt.LeftButton,
+                Qt.NoModifier,
+                panel.runs.visualItemRect(panel.run_items["b"]).center(),
+            )
+            edit.assert_called_once_with(s, "b")
+
+    def test_live_tag_ownership_changes_reconcile_page_and_keep_scroll(self):
+        self.populate_run_metrics({"b": ["rollout/extra"]})
+        s, src = self.s, self.src
+        self.hit_run(self.run)
+        s.next_metrics.click()
+        s.next_metrics.click()
+        self.settle_board()
+        self.s.pane.verticalScrollBar().setValue(70)
+        self.s.filters.tags.verticalScrollBar().setValue(100)
+        old = src.view_state()
+        src.points = {
+            ("b" if tag in self.metrics[30:] else run, tag): values
+            for (run, tag), values in src.points.items()
+        }
+        self.assertNotEqual(old, src.view_state())
+        self.w.render()
+        self.settle_board()
+        self.assertEqual(s.filters.tag_count.text(), "30 / 30")
+        self.assertEqual([c.tag for c in s.charts], self.metrics[16:30])
+        self.assertTrue(all(c.lines for c in s.charts))
+        self.assertEqual(s.pane.verticalScrollBar().value(), 70)
+        self.assertEqual(s.filters.tags.verticalScrollBar().value(), 100)
+        src.points = {(self.run, "x/new"): [(1, 1, 2)]}
+        self.w.render()
+        self.settle_board()
+        self.assertEqual(s.filters.tag_count.text(), "1 / 1")
+        self.assertEqual([c.tag for c in s.charts], ["x/new"])
+        self.assertIsNone(src.metric_pages)
+
+    def test_run_metrics_respect_kind_and_keep_other_runs_reachable(self):
+        from training.rich_data import tag_key
+
+        self.populate_run_metrics()
+        s, src = self.s, self.src
+        self.hit_run(self.run)
+        s.next_metrics.click()
+        text_tag = tag_key(self.metrics[0], "text")
+        src.rich = {
+            ("b", text_tag): [(1, 2, {"kind": "text", "payload": {"text": "log"}})]
+        }
+        src.kind = "text"
+        self.w.render()
+        self.settle_board()
+        self.assertEqual(s.filters.tag_count.text(), "0 / 0")
+        self.assertTrue(s.empty_metrics.isVisible())
+        self.assertIsNone(src.metric_pages)
+        self.hit_run("b")
+        self.assertEqual([c.tag for c in s.charts], [text_tag])
+        self.assertFalse(s.empty_metrics.isVisible())
+        self.hit_run(self.run, checkbox=True)
+        self.assertFalse(s.filters.shared.isEnabled())
+        src.kind = "scalar"
+        self.w.render()
+        self.settle_board()
+        self.assertEqual(s.selected_tags(src), self.metrics)
+        self.assertEqual(s.visible_tags(src), self.metrics[:16])
+        self.s.filters.restore.click()
+        self.settle_board()
+        self.assertEqual(src.kind, "all")
+        self.assertEqual(s.chosen(src), [self.run])
+        self.assertEqual(s.visible_tags(src), [self.metrics[37]])
 
     def test_live_checkboxes_keep_all_three_scrollbars_and_search(self):
         self.populate_long_board()
@@ -802,20 +1026,24 @@ class StudioTests(unittest.TestCase):
         self.assertEqual(filters.run_items["run-00"].checkState(0), Qt.Checked)
         self.assertEqual(self.s.table.rowCount(), 1)
 
-    def test_selection_limits_revert_without_resetting_filters(self):
+    def test_run_limit_reverts_and_extra_metrics_paginate_without_resetting_filters(self):
         self.populate_long_board()
         panel = self.s.filters
         panel.search.setText("loss")
         for item in list(panel.run_items.values())[2:8]:
             item.setCheckState(0, Qt.Checked)
-        for item in list(panel.tag_items.values())[10:16]:
-            item.setCheckState(0, Qt.Checked)
+        for tag in self.src.tags[10:16]:
+            panel.tag_items[tag].setCheckState(0, Qt.Checked)
         with patch("training.studio.QMessageBox.information") as warning:
             panel.run_items["run-08"].setCheckState(0, Qt.Checked)
             panel.tag_items["train/loss-16"].setCheckState(0, Qt.Checked)
-            self.assertEqual(warning.call_count, 2)
+            warning.assert_called_once()
         self.assertEqual(panel.run_items["run-08"].checkState(0), Qt.Unchecked)
-        self.assertEqual(panel.tag_items["train/loss-16"].checkState(0), Qt.Unchecked)
+        self.assertEqual(panel.tag_items["train/loss-16"].checkState(0), Qt.Checked)
+        self.assertEqual(self.s.visible_tags(self.src), ["train/loss-16"])
+        self.assertEqual(len(self.s.selected_tags(self.src)), 17)
+        panel.tag_items["train/loss-16"].setCheckState(0, Qt.Unchecked)
+        self.assertEqual(self.s.visible_tags(self.src), self.src.tags[:16])
         self.assertIs(self.s.filters, panel)
         self.assertEqual(panel.search.text(), "loss")
 

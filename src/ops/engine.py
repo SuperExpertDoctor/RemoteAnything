@@ -114,6 +114,9 @@ class Engine:
         self.base = Path(base)
         saved = self.load("config", {})
         self.config = {k: saved.get(k, v) for k, v in d.DEFAULTS.items()}
+        # Older installations used one switch for both display channels.
+        if "system_popup" not in saved:
+            self.config["system_popup"] = self.config["popup"]
         self.config["folder"] = saved.get("folder")
         if not self.config["api_slot"]:
             self.config["ai"] = False
@@ -586,10 +589,21 @@ class Engine:
                 return
             # Open only an event that can already be located in the journal.
             e = next((x for x in opened if x["status"] == "等待退出"), opened[0])
-            msg = e["task"] + "  ·  " + e["member"] + "  ·  " + e["title"]
+            rule = e["rules"][0]
+            proof = e.get("proof", {}).get(rule["id"], e)
+            metric = proof.get("metric", rule["conditions"][0][0])
+            value = proof["data"].get(metric)
+            fields = [e["task"], tr(e["member"])]
+            if value is not None:
+                key, unit = d.METRICS[metric]
+                fields.append(f"{tr(key)} {value:,.2f} {tr(unit)}")
+                fields.append(d.describe(rule, tr))
+                seconds = max(0, int(proof["stamp"] - proof["since"]))
+                fields.append(tr("已持续") + f" {seconds} s")
+            msg = "  ·  ".join(fields)
             if len(opened) > 1:
                 msg += tr("  ·  本轮共 {0} 条异常").format(len(opened))
-            notify(self.w, n, Event.POLICY, "资源规范", msg, e["id"])
+            notify(self.w, n, Event.POLICY, tr(e["title"]), msg, e["id"])
             if self.config["ai"] and self.config["auto"]:
                 authorised = next(
                     (x for x in opened if all(r["ai"] for r in x["rules"])), None
@@ -632,8 +646,8 @@ class Engine:
 
         def ok(lines):
             success = bool(lines) and all(
-                "已退出" in l or "已发送退出请求" in l and "仍在运行" not in l
-                for l in lines
+                "已退出" in line or "已发送退出请求" in line and "仍在运行" not in line
+                for line in lines
             )
             self.record(
                 n,
