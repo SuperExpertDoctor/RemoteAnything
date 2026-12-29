@@ -61,8 +61,9 @@ private extension RemoteClient {
         if isLog {
             command = try MonitorScripts.command("events")
         } else {
-            guard ["agent", "reader", "worktree"].contains(request.kind) else { throw ClientError("请求无效") }
-            let script = try "__name__='ra'\n" + load(request.kind) + "\n" + load("mobile_rpc")
+            guard ["agent", "reader", "worktree", "related"].contains(request.kind) else { throw ClientError("请求无效") }
+            let files = request.kind == "related" ? ["worker", "agent", "related_agent", "mobile_rpc"] : [request.kind, "mobile_rpc"]
+            let script = try "__name__='ra'\n" + files.map { try load($0) }.joined(separator: "\n")
             let python = secret == nil ? "python3" : "sudo -k -S -p '' -- /usr/bin/python3"
             var args = [script, request.action, scope]
             if secret != nil { args.append(request.payload) }
@@ -192,7 +193,7 @@ private struct LocalPanel: UIViewRepresentable {
             pending = req.id
             guard active else { reply(req.id, "null", "cancel"); return }
             if owner.page == .process, req.kind == "ai", !req.elevate,
-               ["test","analyse"].contains(req.action), req.payload.utf8.count <= 20000 {
+               ["models","test","analyse"].contains(req.action), req.payload.utf8.count <= 20000 {
                 requestingAnalysis = true
                 task = Task { @MainActor [weak self] in
                     do {
@@ -224,7 +225,7 @@ private struct LocalPanel: UIViewRepresentable {
             }
             guard (owner.page == .git && ["reader","worktree"].contains(req.kind)) ||
                     (owner.page == .process && req.kind == "agent") ||
-                    (owner.page == .training && req.kind == "events") else {
+                    (owner.page == .training && (req.kind == "events" || (req.kind == "related" && ["scan","stop"].contains(req.action)))) else {
                 reply(req.id, "null", "请求无效"); return
             }
             if req.elevate {

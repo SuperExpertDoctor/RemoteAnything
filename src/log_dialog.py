@@ -55,8 +55,14 @@ class LogDialog(QDialog):
         self.limit.setRange(MIN_KIB, MAX_KIB)
         self.limit.setSingleStep(64)
         self.limit.setSuffix(" KiB")
-        self.limit.setFixedWidth(108)
+        self.limit.setMinimumWidth(130)
         row.addWidget(self.limit)
+        self.presets = QComboBox()
+        self.presets.addItem(tr("常用容量"), None)
+        for size in (1, 5, 10, 20, 50, 100, 256, 512, 1024):
+            self.presets.addItem(f"{size} MiB", size * KIB)
+        self.presets.activated.connect(self.preset)
+        row.addWidget(self.presets)
         self.apply_button = button(row, tr("应用"), self.apply_limit, "primary")
         row.addStretch()
         self.usage = label(row, "", 13, BLUE, 600)
@@ -89,6 +95,7 @@ class LogDialog(QDialog):
 
     def showEvent(self, event):
         super().showEvent(event)
+        self.store = self.w.journals
         selected = self.key or (
             self.w.log_key(self.w.filter) if self.w.filter else None
         )
@@ -124,12 +131,19 @@ class LogDialog(QDialog):
         self.path = self.store.limit_path(self.key)
         self.history = self.store.history(self.key)
         self.limit.setEnabled(self.history.path is not None)
+        self.presets.setEnabled(self.history.path is not None)
         self.cursor = None
         self.viewer.clear()
         self.source.setAccessibleDescription(self.source.currentText())
         self.refresh()
         self.limit.setValue(self.active_kib)
         self.check_changed()
+
+    def preset(self, index):
+        value = self.presets.itemData(index)
+        if value is not None:
+            self.limit.setValue(value)
+        self.presets.setCurrentIndex(0)
 
     def check_changed(self):
         self.apply_button.setEnabled(
@@ -166,7 +180,11 @@ class LogDialog(QDialog):
         if follow:
             bar.setValue(bar.maximum())
         usage = f"{state.used} B" if state.used < KIB else f"{state.used / KIB:.1f} KiB"
-        self.usage.setText(tr("已用 {0}  /  {1} KiB").format(usage, self.active_kib))
+        if self.active_kib >= 1024 and not self.active_kib % 1024:
+            usage = f"{state.used / KIB ** 2:.2f} MiB"
+            self.usage.setText(tr("已用 {0}  /  {1} MiB").format(usage, self.active_kib // 1024))
+        else:
+            self.usage.setText(tr("已用 {0}  /  {1} KiB").format(usage, self.active_kib))
         self.count.setText(
             tr("显示 {0} 条    ·    本次自动移除 {1} 条").format(
                 state.count, state.dropped

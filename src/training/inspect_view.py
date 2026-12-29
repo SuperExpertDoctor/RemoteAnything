@@ -135,8 +135,8 @@ class Inspector(QDialog):
         if kind == "hparams":
             self.setup_table()
         elif kind == "text":
-            self.notes = QPlainTextEdit()
-            self.notes.setReadOnly(True)
+            from .text_view import TextView
+            self.notes = TextView(studio, src, tag, head)
             box.addWidget(self.notes, 1)
         else:
             view = frame(box, "card", True, 12, 5, stretch=3)
@@ -335,17 +335,8 @@ class Inspector(QDialog):
         if self.table is not None:
             self.link_timer.start(48)
         elif self.kind == "text":
-            rows = []
-            for name, _, _, _, seq in records(self.studio, self.src, self.tag):
-                point = at(seq, self.src.cursor)
-                if point:
-                    rows.append(
-                        f"{name}   ·   Step {point[0]}\n\n"
-                        + point[2]["payload"]["text"]
-                    )
-            self.notes.setPlainText(
-                "\n\n──────────────\n\n".join(rows) or tr("该步暂无记录")
-            )
+            from .rich_chart import actual
+            self.notes.set_records(actual(records(self.studio, self.src, self.tag),self.src.cursor))
         if self.tile:
             self.tile.sync_step()
         if self.chart:

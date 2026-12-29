@@ -367,7 +367,7 @@ class Instances:
         card = frame(w.stack, "card", True, 0, 0, 4)
         bar = frame(card, pad=(12, 10, 14, 10), gap=4)
         self.buttons = {}
-        states = ["", "运行中", "待恢复", "已停止", "失败"]
+        states = ["", "运行中", "待恢复", "待选择", "待核实", "已停止", "失败"]
         for state in states:
             count = sum(not state or j.state == state for n, j in self.jobs)
             if not count and state and state != self.status:
@@ -767,15 +767,15 @@ class Instances:
             )
         if self.can_start(n, j):
             action(
-                "恢复连接" if j.recovery else "重试" if j.error else "启动",
+                "恢复连接" if j.recovery else "重试" if j.error else "重新检测" if j.candidates else "启动",
                 lambda: self.run_action(n, j, True),
                 "",
-                "refresh" if j.recovery or j.error else "play",
+                "refresh" if j.recovery or j.error or j.candidates else "play",
                 BLUE if j.error else TEAL,
             )
         elif j.state != "停止中":
             action(
-                "停止" if ready else "取消",
+                "停止转发" if ready and getattr(j.worker, "reused", None) else "停止" if ready else "取消",
                 lambda: self.run_action(n, j, False),
                 "stop",
                 "pause",

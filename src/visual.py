@@ -75,11 +75,11 @@ QPushButton#server,QPushButton#picked {min-height:36px;font-size:13px;}
 QPushButton#picked {background:#EDF2FB;font-weight:600;}
 QPushButton#stop {color:#AE3540;}
 QPushButton:disabled, QPushButton#primary:disabled {background:#F0F3F8;color:#8B9BB2;border:1px solid #E1E6EF;}
-QLineEdit,QSpinBox,QComboBox {background:white;border:1px solid #CCD6E4;min-height:32px;padding:0 8px;border-radius:7px;selection-background-color:#3759DB;}
-QLineEdit:focus,QSpinBox:focus,QComboBox:focus {border:1px solid #5474E9;}
+QLineEdit,QSpinBox,QDoubleSpinBox,QComboBox {background:white;border:1px solid #CCD6E4;min-height:32px;padding:0 8px;border-radius:7px;selection-background-color:#3759DB;}
+QLineEdit:focus,QSpinBox:focus,QDoubleSpinBox:focus,QComboBox:focus {border:1px solid #5474E9;}
 QLineEdit:disabled {background:#F1F4F9;color:#8998B2;}
 QComboBox::drop-down {width:24px;border:0;background:transparent;}
-QSpinBox::up-button, QSpinBox::down-button {border:none;background:transparent;width:20px;}
+QSpinBox::up-button, QSpinBox::down-button, QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {border:none;background:transparent;width:20px;}
 QComboBox QAbstractItemView {background:white;selection-background-color:#E8EFFF;selection-color:#162339;padding:4px;}
 QListView#remoteFolders {background:#FFFFFF;border:1px solid #CCD6E4;outline:0;padding:0 3px;}
 QListView#remoteFolders::item {min-height:30px;padding:0 6px;border-radius:5px;}

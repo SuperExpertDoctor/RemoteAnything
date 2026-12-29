@@ -44,7 +44,8 @@ try:
     # Popen has completed exec. Future launches can now identify this child in
     # /proc and offer forwarding without taking ownership of this SSH session.
     task.close()
-    print("RA_CHILD "+str(child.pid),flush=True)
+    identity = describe(child.pid) or {}
+    print("RA_CHILD", child.pid, identity.get("birth", ""), flush=True)
     print("RA_STARTED " + port, flush=True)
     deadline = time.monotonic() + 60
     while child.poll() is None and time.monotonic() < deadline:

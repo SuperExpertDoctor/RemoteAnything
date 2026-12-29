@@ -1,6 +1,8 @@
 """Cancellable SSH event reads. Run Reader.read on a single background worker."""
 
+import base64
 import json
+import zlib
 import posixpath
 import shlex
 import threading
@@ -11,7 +13,15 @@ import paramiko
 
 from . import events
 
-SOURCE = Path(__file__).with_name("events.py").read_text(encoding="utf-8")
+# Only the packaged helper is code. Paths, tags and all event content stay on
+# the JSON data channel. Keep the command below Windows' 32K launcher limit.
+_HELPER = Path(__file__).with_name("events.py").read_bytes()
+SOURCE = (
+    "import base64,zlib\n"
+    "exec(compile(zlib.decompress(base64.b64decode("
+    + repr(base64.b64encode(zlib.compress(_HELPER)))
+    + ")), 'events.py', 'exec'))"
+)
 COMMAND = shlex.join(["python3", "-I", "-u", "-c", SOURCE])
 QUERY_TIMEOUT = 25
 ERRORS = {
@@ -162,8 +172,6 @@ class Reader:
             channel.close()
 
     def media(self, transport, locator):
-        import base64
-
         if not 0 < locator["bytes"] <= events.MEDIA_LIMIT:
             raise ValueError("媒体超过预览大小限制")
         reply = self._query(transport, self.mode, locator)

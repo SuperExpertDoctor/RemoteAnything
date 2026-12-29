@@ -108,6 +108,7 @@ class Job:
         self.instructions = ""
         self.restart = None
         self.changing = None
+        self.candidates = None
         self.recovery = None
         self.since = 0
         self.worker = None
@@ -1339,6 +1340,11 @@ class Window(QMainWindow):
             and (not j.worker or (j.state == "运行中" and not j.changing))
         )
         inspect = menu.addAction(tr("端口检测"))
+        related = menu.addAction(tr("关联进程管理"))
+        related.setEnabled(
+            n.active and j.board.mode == "launch" and not j.changing
+            and (j.state == "运行中" or not j.worker and j.state != "停止中")
+        )
         copy = menu.addAction(tr("复制本地地址"))
         copy.setEnabled(j.state == "运行中")
         tutorial = menu.addAction(tr("连接教程"))
@@ -1358,6 +1364,10 @@ class Window(QMainWindow):
         if result == inspect:
             cfg = j.worker.cfg if j.worker else j.board
             port_dialog(self, self, n, cfg.remote, cfg.local)
+        elif result == related and n.active:
+            from training.related_dialog import show_related
+
+            show_related(self, n, j)
         elif result == modify and n.active:
             self.edit_task(n, j, True)
         elif result == edit and not j.worker:
@@ -1705,10 +1715,11 @@ class Window(QMainWindow):
         if render:
             self.render()
 
-    def start_job(self, n, j):
+    def start_job(self, n, j, reuse=None):
         gen = n.generation
         n.resume.add(j)
         j.error = ""
+        j.candidates = None
         j.state = "启动中"
 
         def emit(kind, value):
@@ -1730,8 +1741,9 @@ class Window(QMainWindow):
                 n.server.config(j.board),
                 reserved_local=tuple(local),
                 reserved_remote=tuple(remote),
+                related_popup=self.preferences.value("train/relatedPopup", False, type=bool),
             )
-            j.worker = n.conn.start(cfg, emit, j.recovery)
+            j.worker = n.conn.start(cfg, emit, j.recovery, reuse)
             j.recovery = None
             self.log(n.server.name + " / " + j.board.name, tr("启动监视任务"), n)
         except RuntimeError as exc:
@@ -1846,6 +1858,7 @@ class Window(QMainWindow):
             for j in n.jobs:
                 j.worker = None
                 j.recovery = None
+                j.candidates = None
                 j.changing = None
                 j.restart = None
                 if not j.error:
@@ -2109,8 +2122,14 @@ class Window(QMainWindow):
                 n.resume.discard(j)
             j.worker = None
             j.changing = None
-            j.state = "失败" if j.error else "已停止"
-            self.log(name, tr("任务已结束"), n)
+            if j.candidates and not j.error and n.active:
+                _, rows, partial = j.candidates
+                j.state = "待选择" if not partial and any(r.get("port") for r in rows) else "待核实"
+                self.log(name, tr(j.state), n)
+            else:
+                j.candidates = None
+                j.state = "失败" if j.error else "已停止"
+                self.log(name, tr("任务已结束"), n)
             if self.after_stop(n, j):
                 pass
             elif (
@@ -2128,14 +2147,15 @@ class Window(QMainWindow):
                 and self.page == 1
             ):
                 QTimer.singleShot(0, self, lambda: self.port_problem(n, j))
+        elif kind == "candidates":
+            if n.active and j.state != "停止中":
+                j.candidates = (n.generation, *v)
+                if self.filter is n and self.page == 1:
+                    self.training.selected[n] = j
         elif kind == "external":
-            port, event = v
-            event.accepted = not self.closing and self.ask(
-                tr(
-                    "同目录已有外部 TensorBoard（端口 {0}）。仅转发此服务？停止转发不会关闭外部进程。"
-                ).format(port)
-            )
-            event.set()
+            from training.related_dialog import show_related
+
+            show_related(self, n, j, v)
         elif kind == "choose":
             choices, event = v
             port, ok = QInputDialog.getItem(

@@ -12,6 +12,12 @@ const blue = '#315AE7'
 const green = '#008C79'
 const dim = '#586780'
 
+class BoardCandidate {
+  pid: number = 0
+  port: number = 0
+  identity: string = ''
+}
+
 @Styles function panel() {
   .width('100%').backgroundColor('#FFFFFF').padding(16).borderRadius(18)
 }
@@ -104,6 +110,9 @@ struct Index {
   @State private env: string = ''
   @State private persistentBoard: boolean = false
   @State private boardNote: string = ''
+  @State private boardForward: boolean = false
+  @State private boardChoices: BoardCandidate[] = []
+  @State private relatedPopup: boolean = false
   @State private remotePort: string = ''
   @State private localPort: string = ''
   @State private notificationsEnabled: boolean = false
@@ -270,6 +279,9 @@ struct Index {
     this.command = ''
     this.link = s.link
     this.boardNote = s.boardNote
+    this.boardForward = s.boardForward
+    this.boardChoices = []
+    this.relatedPopup = this.prefs?.getSync('relatedPopup',false) === true
     this.info = ''
     this.persistentBoard = s.link ? s.boardTmux : false
     this.env = ''
@@ -442,11 +454,11 @@ struct Index {
       }
     } catch (err) { this.info = (err as Error).message }
   }
-  private async board(): Promise<void> {
+  private async board(chosen?: BoardCandidate): Promise<void> {
     const s = this.selected
     if (!s || !s.connected || s.boardBusy) return
     const path = this.path.trim()
-    const remote = this.remotePort.trim() || '0'
+    let remote = this.remotePort.trim() || '0'
     const local = this.localPort.trim() || '0'
     const env = this.env.trim()
     const persistent = this.persistentBoard
@@ -457,13 +469,15 @@ struct Index {
     }
     this.busy = true
     s.boardBusy = true
+    this.boardChoices = []
     this.boardNote = s.boardNote = s.link ? '正在停止…' : '正在启动并验证服务…'
     let started = false
     try {
       if (s.link) {
         try { await call(s.sessionId,'stop',['finish']) }
         finally { s.link = '' }
-        s.boardNote = '成功 · 已停止服务和转发'
+        s.boardNote = s.boardForward ? '成功 · 仅停止转发，保留远端服务' : '成功 · 已停止服务和转发'
+        s.boardForward = false
       } else {
         const prefs = this.prefs
         if (!prefs) throw new Error('无法读取本机连接记录')
@@ -477,8 +491,34 @@ struct Index {
         await prefs.flush()
         if (!s.connected) return
         const script = this.readAsset('worker.py')+'\n'+this.readAsset('mobile_board.py')
+        let pick: BoardCandidate | undefined = chosen
+        if (!pick) {
+          const scan: string[] = ['import sys;ra_source=sys.argv.pop(1);exec(ra_source)',script,path,'0',
+            persistent?'scan-tmux':'scan',owner,'','']
+          const raw = await call(s.sessionId,'exec',['exec python3 -I -u -B -c '+scan.map((arg:string)=>quoted(arg)).join(' '),''])
+          if (this.selected !== s || !s.connected || this.path.trim() !== path) return
+          const marker = raw.indexOf('RA_FOUND ')
+          if (marker<0) throw new Error('检测失败，请检查日志目录与 Python 3')
+          const choices = JSON.parse(raw.slice(marker+9).split('\n')[0]) as BoardCandidate[]
+          if (choices.length>0 && (this.relatedPopup || choices.length !== 1 || choices[0].port <= 0 ||
+              (Number(remote)>0 && Number(remote)!==choices[0].port))) {
+            this.boardChoices = choices
+            s.boardNote = '请选择同目录服务。未确认监听的服务请稍后重新检测。'
+            if (this.relatedPopup) {
+              await this.getUIContext().getPromptAction().showDialog({
+                title:'关联进程', message:choices.slice(0,8).map((v: BoardCandidate)=>
+                  'PID '+v.pid+'    ·    '+(v.port>0?'端口 '+v.port:'未确认监听')).join('\n')+'\n仅建立转发，远端服务会保留。',
+                buttons:[{text:'返回选择服务',color:blue}]
+              })
+            }
+            return
+          }
+          if (choices.length===1) pick=choices[0]
+        }
+        if (pick) remote=String(pick.port)
+        const mode = pick ? 'reuse:'+pick.pid+':'+pick.identity : (persistent?'tmux':'direct')
         const args: string[] = ['import sys;ra_source=sys.argv.pop(1);exec(ra_source)',script,path,
-          remote,persistent?'tmux':'direct',owner,env,'']
+          remote,mode,owner,pick?'':env,'']
         const command = 'exec python3 -I -u -B -c '+args.map((arg:string)=>quoted(arg)).join(' ')
         const port = await call(s.sessionId,'start',[command,remote,local,'v2'])
         started = true
@@ -486,9 +526,10 @@ struct Index {
           const state = await call(s.sessionId,'boardState',[])
           if (state.startsWith('ready ')) {
             s.boardPort=state.slice(6)
-            s.boardTmux=persistent
+            s.boardTmux=persistent && !pick
+            s.boardForward=!!pick
             s.link='http://127.0.0.1:'+port+'/'
-            s.boardNote='成功 · '+(persistent?'tmux 常驻':'SSH 直连')+' · '+s.boardPort+' → '+port
+            s.boardNote='成功 · '+(pick?'仅转发':(persistent?'tmux 常驻':'SSH 直连'))+' · '+s.boardPort+' → '+port
             break
           }
           if (state.startsWith('error ')) throw new Error(state.slice(6))
@@ -504,7 +545,7 @@ struct Index {
       s.boardNote='失败 · '+(err as Error).message.slice(0,160)
       if (s.connected) this.event(s.address.name+' · TensorBoard · '+s.boardNote)
     } finally {
-      if (s === this.selected) { this.link=s.link; this.boardNote=s.boardNote }
+      if (s === this.selected) { this.link=s.link; this.boardNote=s.boardNote; this.boardForward=s.boardForward }
       s.boardBusy=false
       this.busy=false
     }
@@ -746,7 +787,7 @@ struct Index {
   @Builder
   private trainingView() {
     if (!this.small) {
-      TextInput({text:this.path,placeholder:'远程日志目录'}).onChange((v: string) => this.path=v)
+      TextInput({text:this.path,placeholder:'远程日志目录'}).onChange((v: string) => { this.path=v; this.boardChoices=[] })
       Row({space:8}) {
         Button('综合看板').fontSize(14).layoutWeight(1).backgroundColor(blue).onClick(() => this.lab='training')
         Button('标量').fontSize(14).layoutWeight(0.75).backgroundColor(this.external ? dim : blue).onClick(() => {
@@ -781,6 +822,14 @@ struct Index {
             }.width('100%')
             Text(this.persistentBoard?'断线后保留服务，同一设备可重新接管。':'服务随 SSH 连接结束，无需安装 tmux。')
               .width('100%').fontColor(dim).fontSize(13)
+            Row({space:10}) {
+              Text('启动时弹出关联进程窗口').fontSize(14).fontColor(navy).layoutWeight(1)
+              Toggle({type:ToggleType.Switch,isOn:this.relatedPopup}).onChange((on:boolean)=>{
+                this.relatedPopup=on
+                this.prefs?.putSync('relatedPopup',on)
+                this.prefs?.flush()
+              })
+            }.width('100%')
             TextInput({text:this.env,placeholder:'Conda 环境（可选）'}).onChange((v: string) => this.env=v)
             Row({space:8}) {
               TextInput({text:this.remotePort,placeholder:'远端端口 · 自动'}).type(InputType.Number)
@@ -793,7 +842,13 @@ struct Index {
         if (this.boardNote) {
           Text(this.boardNote).fontSize(14).fontColor(this.boardNote.startsWith('失败')?'#AD243C':green)
         }
-        Button(this.link ? '停止服务与转发' : '启动并转发').enabled(!this.busy).onClick(() => this.board())
+        if (!this.link) {
+          ForEach(this.boardChoices,(entry: BoardCandidate)=>{
+            Button('PID '+entry.pid+'  ·  '+(entry.port>0?'端口 '+entry.port+'    复用':'未确认监听'))
+              .enabled(!this.busy && entry.port>0).onClick(()=>this.board(entry))
+          },(entry:BoardCandidate)=>String(entry.pid))
+        }
+        Button(this.link ? (this.boardForward?'停止转发':'停止服务与转发') : (this.boardChoices.length?'重新检测':'启动并转发')).enabled(!this.busy).onClick(() => this.board())
         Text('仅限本机访问 · 浏览网页时请保持 SSH 在线').fontColor(dim).fontSize(12)
       }.panel()
     } else {

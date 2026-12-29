@@ -26,7 +26,7 @@ from i18n import change_language, language, tr
 from titlebar import TitleBar
 from visual import GRAY, INK, button, frame, icon, label, layout, line
 
-VERSION = "1.10.0"
+VERSION = "1.11.0"
 MODES = {
     "ask": "每次询问",
     "tray": "最小化到系统托盘",
@@ -477,6 +477,8 @@ class Preferences(QDialog):
         browser.currentIndexChanged.connect(
             lambda _: self.update_value("train/browser", browser.currentData())
         )
+        checkbox(box, "train/relatedPopup", "启动时弹出关联进程窗口", False)
+        label(box, tr("关闭时自动复用唯一可核实的同目录服务，多个服务在实例详情中选择。"), 12, GRAY, wrap=True)
         checkbox(box, "train/disk", "在此设备缓存指标与读取位置", True)
         button(box, tr("清空指标缓存"), lambda: w.training.clear_cache(self), "stop")
         box.addStretch()
@@ -496,62 +498,10 @@ class Preferences(QDialog):
         checkbox(box, "notify/critical", "严重异常仍提醒", True)
         box.addStretch()
         box = page("资源告警")
-        threshold = setting(box, "磁盘可用空间低于", QSpinBox())
-        threshold.setObjectName("alerts/free")
-        threshold.setRange(0, 100000)
-        threshold.setSpecialValueText(tr("仅剩 0 B"))
-        threshold.setSuffix(" GiB")
-        threshold.setValue(prefs.value("alerts/free", 5, type=int))
-        scope = setting(box, "触发条件", QComboBox())
-        scope.addItems([tr("所有磁盘"), tr("至少指定数量")])
-        count = setting(box, "磁盘数量", QSpinBox())
-        count.setObjectName("alerts/diskCount")
-        count.setRange(1, 128)
-        current = prefs.value("alerts/diskCount", 0, type=int)
-        scope.setCurrentIndex(int(current > 0))
-        count.setValue(max(1, current))
-        disk_preview = label(box, "", 13, GRAY, wrap=True)
-
-        def update_disks(*_, save=True):
-            from telemetry import disk_condition
-
-            count.setEnabled(scope.currentIndex() == 1)
-            limit = threshold.value()
-            minimum = count.value() if count.isEnabled() else 0
-            if save:
-                self.update_value("alerts/free", limit)
-                self.update_value("alerts/diskCount", minimum)
-            note = tr("每台服务器独立判断。仅统计可写磁盘，重复挂载只计一次。")
-            active = [
-                n for n in w.nodes if n.active and (not w.filter or w.filter is n)
-            ]
-            for n in active[:4]:
-                state, low = disk_condition(
-                    n.host.disks, n.host.disk_complete, limit, minimum
-                )
-                note += (
-                    "\n"
-                    + n.server.display
-                    + "  ·  "
-                    + (
-                        tr("等待完整采样")
-                        if state is None
-                        else tr("{0} / {1} 块磁盘空间不足").format(
-                            len(low), len(n.host.disks)
-                        )
-                    )
-                )
-            disk_preview.setText(note)
-
-        for signal in (
-            threshold.valueChanged,
-            scope.currentIndexChanged,
-            count.valueChanged,
-        ):
-            signal.connect(update_disks)
-        update_disks(save=False)
+        from disk_settings import build as build_disk_settings
+        build_disk_settings(self, box, setting)
         spin(box, "alerts/vram", "显存占用达到", 98, 100, "%")
-        spin(box, "alerts/samples", "连续样本数", 3, 100, "次")
+        spin(box, "alerts/vramSamples", "连续样本数", number(prefs, "alerts/samples", 3, 100), 100, "次")
         box.addStretch()
         from ops.settings import build
 
@@ -618,13 +568,13 @@ class Preferences(QDialog):
                 for k in w.preferences.allKeys()
                 if k.startswith(("ops/members/", "ops/archives", "ops/logdir"))
             }
-            w.ops.configure(**DEFAULTS, folder=folder, cli={}, probe="")
+            w.ops.forget_api()
+            w.ops.configure(**DEFAULTS, folder=folder)
             w.ops.set_rules(examples())
             w.preferences.clear()
             w.ops.save("config", w.ops.config)
             for k, v in preserved.items():
                 w.preferences.setValue(k, v)
-            w.ops.discover()
             w.preferences.sync()
             if w.preferences.status() != w.preferences.Status.NoError:
                 raise OSError(tr("无法保存配置"))
@@ -653,9 +603,7 @@ class Preferences(QDialog):
 
             counters = self.w.training.resource
             for k in list(counters):
-                if key == "alerts/samples" or k[1] == (
-                    Event.VRAM if key == "alerts/vram" else Event.DISK
-                ):
+                if k[1] == (Event.VRAM if key in ("alerts/vram", "alerts/vramSamples") else Event.DISK):
                     counters.pop(k, None)
         self.w.policy = RetryPolicy.load(self.w.preferences)
 

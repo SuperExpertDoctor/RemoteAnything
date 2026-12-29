@@ -9,6 +9,7 @@ Each run has its own directory. This example will not overwrite existing logs.
 
 import argparse
 import io
+import json
 import math
 from pathlib import Path
 
@@ -60,6 +61,13 @@ def training_run(directory, index, learning_rate, batch_size):
     seed = 510 + index
     rng = np.random.default_rng(seed)
     with SummaryWriter(str(directory)) as writer:
+        # Keep tag names and object keys stable across runs for field comparison.
+        parameters = {
+            "policy": "PPO",
+            "optimizer": {"name": "AdamW", "lr": learning_rate},
+            "training": {"batch_size": batch_size, "seed": seed, "gamma": 0.99 - index * 0.01},
+        }
+        writer.add_text("config/train", json.dumps(parameters, ensure_ascii=False), 0)
         for i in range(201):
             step = i * 100
             score = (
@@ -84,6 +92,16 @@ def training_run(directory, index, learning_rate, batch_size):
                 writer.file_writer.add_summary(episode(index * 0.65 + i * 0.0035), step)
                 writer.add_text(
                     "eval/notes", f"Step {step} · score {score:.2f} · seed {seed}", step
+                )
+                writer.add_text(
+                    "eval/results",
+                    json.dumps(
+                        [
+                            {"metric": "env_return", "value": round(float(score), 4)},
+                            {"metric": "actor_loss", "value": round(float(loss), 4)},
+                        ]
+                    ),
+                    step,
                 )
                 writer.flush()
         wave = np.sin(np.arange(16000) * (0.1 + 0.01 * index)) * 0.3

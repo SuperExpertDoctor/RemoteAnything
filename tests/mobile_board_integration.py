@@ -1,5 +1,6 @@
 """Opt-in Linux lifecycle check with a real Conda env via RA_TB_TEST_ENV."""
 
+import json
 import os
 from pathlib import Path
 import sys
@@ -43,7 +44,11 @@ def check(folder):
         )
         jobs.append(p)
         text = p.stdout.readline().strip()
-        print(mode, text, flush=True)
+        if mode.startswith("scan"):
+            assert text.startswith("RA_FOUND "), text
+            assert p.wait(timeout=5) == 0
+            return json.loads(text.split(" ", 1)[1])
+        print(mode.split(":")[0], text, flush=True)
         if not expect:
             assert text.startswith("RA_TB ERROR") and p.wait(timeout=5) != 0
             return
@@ -65,6 +70,8 @@ def check(folder):
         p.communicate(timeout=10)  # unexpected EOF detaches
         row = inspect_all([folder], owner)[folder]
         assert row["port"] == chosen
+        assert connect("scan-tmux") == []
+        assert connect("scan")[0]["pid"] == row["pid"]
         connect("direct", chosen, expect=False)
         p, reused = connect("tmux")
         assert (
@@ -75,7 +82,17 @@ def check(folder):
         assert not inspect_all([folder], owner)
         p, direct = connect("direct", chosen)
         assert direct == chosen
+        (item,) = connect("scan")
+        assert item["port"] == direct
+        mode = f"reuse:{item['pid']}:{item['identity']}"
+        connect(mode + "1", direct, expect=False)
+        link, reused = connect(mode, direct)
+        assert reused == direct
+        stop(link)
+        assert connect("scan") == [item]  # detaching a borrowed link never kills it
         stop(p)
+        connect(mode, direct, expect=False)
+        assert connect("scan") == []
         p, repeated = connect("direct", chosen)
         p.communicate(timeout=10)
         assert p.returncode == 0

@@ -15,7 +15,10 @@ SHARED = ROOT / "mobile" / "shared"
 
 
 def mobile(file, action, body, scope=""):
-    program = "__name__='ra'\n" + (ROOT / file).read_text(encoding="utf-8")
+    paths = (file,) if isinstance(file, str) else file
+    program = "__name__='ra'\n" + "\n".join(
+        (ROOT / path).read_text(encoding="utf-8") for path in paths
+    )
     program += "\n" + (SHARED / "mobile_rpc.py").read_text(encoding="utf-8")
     raw = subprocess.run(
         [sys.executable, "-I", "-B", "-u", "-c", program, action, scope],
@@ -54,11 +57,52 @@ class MobileWorkbenchTests(unittest.TestCase):
                 "workbench.html",
                 "mobile_rpc.py",
                 "agent.py",
+                "related_agent.py",
+                "worker.py",
                 "reader.py",
                 "worktree.py",
                 "events.py",
             ):
                 self.assertIn(asset, recipe)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux /proc required")
+    def test_related_process_requires_an_exact_writable_log_and_live_identity(self):
+        parts = ("boards/worker.py", "tasks/agent.py", "boards/related_agent.py")
+        with tempfile.TemporaryDirectory(prefix="ra-scan-") as root:
+            handle = Path(root) / "events.out.tfevents.mobile"
+            handle.touch()
+            writer = subprocess.Popen(
+                [
+                    sys.executable,
+                    "-c",
+                    "import sys,time; f=open(sys.argv[1],'ab'); print('ok',flush=True); time.sleep(60)",
+                    str(handle),
+                ],
+                stdout=subprocess.PIPE,
+            )
+            with writer:
+                try:
+                    self.assertEqual(writer.stdout.readline().strip(), b"ok")
+                    rows = mobile(parts, "scan", {"folder": root})["rows"]
+                    (item,) = [r for r in rows if r["pid"] == writer.pid]
+                    self.assertEqual(item["kind"], "writer")
+                    self.assertTrue(all(isinstance(v, str) for v in item["directory"]))
+                    # An outdated/inexact directory identity cannot stop the child.
+                    old = dict(item, directory=["0", "0"])
+                    response = mobile(
+                        parts, "stop", dict(folder=root, force=False, items=[old])
+                    )
+                    self.assertIn("已跳过", response[0]["state"])
+                    self.assertIsNone(writer.poll())
+                    response = mobile(
+                        parts, "stop", dict(folder=root, force=False, items=[item])
+                    )
+                    self.assertEqual(writer.wait(timeout=4), -15)
+                    self.assertIn(response[0]["state"], ("已退出", "仍在运行"))
+                finally:
+                    if writer.poll() is None:
+                        writer.terminate()
+            self.assertFalse(mobile(parts, "scan", {"folder": root})["rows"])
 
     def test_only_an_exact_grant_can_change_files(self):
         with tempfile.TemporaryDirectory() as temp:

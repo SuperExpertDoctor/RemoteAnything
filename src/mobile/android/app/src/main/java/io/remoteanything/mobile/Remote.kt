@@ -43,6 +43,7 @@ class Remote(val address: Address) {
     private var replies: BufferedReader? = null
     var actualPort = 0
         private set
+    @Volatile var forwardOnly = false
     var persistent = false
         private set
     @Volatile var localPort = 0
@@ -149,7 +150,7 @@ class Remote(val address: Address) {
         } finally { timeout.cancel(false) }
     }
 
-    @Synchronized fun startBoard(command: String, remote: Int, local: Int, tmux: Boolean) {
+    @Synchronized fun startBoard(command: String, remote: Int, local: Int, tmux: Boolean, reuse: Boolean=false) {
         check(!serving) { "请先停止当前服务" }
         detach()
         val channel=session.openChannel("exec") as ChannelExec
@@ -165,6 +166,7 @@ class Remote(val address: Address) {
             check(state.startsWith("READY ") && number in 1..65535 && (remote==0 || remote==number)) { "端口校验失败" }
             actualPort=number
             persistent=tmux
+            forwardOnly=reuse
             localPort=session.setPortForwardingL("127.0.0.1",local,"127.0.0.1",number)
             pulse=deadlines.scheduleWithFixedDelay({
                 if (channel.isClosed) error("closed")
@@ -203,6 +205,7 @@ class Remote(val address: Address) {
         if(localPort!=0) runCatching { session.delPortForwardingL("127.0.0.1",localPort) }
         localPort=0
         actualPort=0
+        forwardOnly=false
     }
 
     companion object {

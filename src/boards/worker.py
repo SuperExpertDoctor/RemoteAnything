@@ -58,6 +58,23 @@ def flag(argv, key, default=""):
     return default
 
 
+def tensorboard_command(args):
+    # A training script may itself take "tensorboard" as a logging option.
+    # Match the actual entry point, never an arbitrary argument.
+    if os.path.basename(args[0]) == "tensorboard":
+        return True
+    if not os.path.basename(args[0]).startswith(("python", "pypy")):
+        return False
+    for index, arg in enumerate(args[1:], 1):
+        if arg == "-m":
+            return args[index + 1 : index + 2] == ["tensorboard.main"]
+        if arg in ("-c", "-"):
+            return False
+        if not arg.startswith("-"):
+            return os.path.basename(arg) == "tensorboard"
+    return False
+
+
 def describe(pid):
     # Ignore unrelated processes, including TensorBoard's data server and other users.
     root = Path("/proc") / str(pid)
@@ -66,9 +83,7 @@ def describe(pid):
             return
         with (root / "cmdline").open("rb") as fh:
             args = os.fsdecode(fh.read(65536)).rstrip("\0").split("\0")
-        if not any(
-            os.path.basename(a) in ("tensorboard", "tensorboard.main") for a in args[:5]
-        ):
+        if not tensorboard_command(args):
             return
         folder = flag(args, "--logdir")
         if not folder:
@@ -90,10 +105,37 @@ def describe(pid):
             birth=stat[19],
             age=age,
             port=int(flag(args, "--port", "6006")),
+            auto_port=not int(flag(args, "--port", "0")),
             host=flag(args, "--host"),
         )
     except (OSError, ValueError, IndexError):
         return
+
+
+def endpoint(row, service):
+    """Only offer the IPv4 endpoints the SSH tunnel can actually reach."""
+    inodes = set()
+    for fd in Path("/proc", str(row["pid"]), "fd").iterdir():
+        try:
+            link = os.readlink(fd)
+            if link.startswith("socket:["):
+                inodes.add(link[8:-1])
+        except OSError:
+            continue
+    ports = set()
+    with open("/proc/net/tcp") as table:
+        for line in table:
+            fields = line.split()
+            if len(fields) < 10 or fields[3] != "0A" or fields[9] not in inodes:
+                continue
+            host, number = fields[1].split(":")
+            if host in ("0100007F", "00000000"):
+                ports.add(int(number, 16))
+    if service["port"] in ports:
+        return service["port"]
+    if service["auto_port"] and len(ports) == 1:
+        return ports.pop()
+    return 0
 
 
 def listening(info):

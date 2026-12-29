@@ -184,7 +184,7 @@ export struct Lab {
     this.pending = msg
     if (!this.foreground) { this.cancel(); return }
     if (!/^[a-z-]{1,24}$/.test(msg.action)) { this.reply('null','请求无效'); return }
-    if (this.kind==='process' && msg.kind==='ai' && !msg.elevate && ['test','analyse'].includes(msg.action) && msg.payload.length<=20000) {
+    if (this.kind==='process' && msg.kind==='ai' && !msg.elevate && ['models','test','analyse'].includes(msg.action) && msg.payload.length<=20000) {
       this.analyse(msg)
       return
     }
@@ -205,7 +205,7 @@ export struct Lab {
       this.authorize('允许更改仓库？',where+'\nGit 可能运行仓库钩子。仅在信任该仓库时允许更改。',false)
       return
     }
-    if (!(this.kind==='training' && msg.kind==='events') &&
+    if (!(this.kind==='training' && (msg.kind==='events'||(msg.kind==='related' && ['scan','stop'].includes(msg.action)))) &&
         !(this.kind==='process' && msg.kind==='agent') &&
         !(this.kind==='git' && (msg.kind==='reader'||msg.kind==='worktree'))) {
       this.reply('null','请求无效')
@@ -226,6 +226,7 @@ export struct Lab {
     try {
       const log = req.kind==='events'
       const script = log ? this.asset('events.py') :
+        req.kind==='related' ? "__name__='ra'\n"+this.asset('worker.py')+'\n'+this.asset('agent.py')+'\n'+this.asset('related_agent.py')+'\n'+this.asset('mobile_rpc.py') :
         "__name__='ra'\n"+this.asset(req.kind+'.py')+'\n'+this.asset('mobile_rpc.py')
       const params = log?'':' '+quoted(req.action)+' '+quoted(this.scope)+(req.elevate?' '+quoted(req.payload):'')
       const python = req.elevate ? "sudo -k -S -p '' -- /usr/bin/python3" : 'python3'

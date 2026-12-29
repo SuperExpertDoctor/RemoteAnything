@@ -31,6 +31,7 @@ class Config:
     last_remote: int = 0
     reserved_local: tuple = ()
     reserved_remote: tuple = ()
+    related_popup: bool = False
     remote: int = 6006
     local: int = 16006
     interval: int = 3

@@ -8,6 +8,8 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
+    QComboBox,
+    QProgressBar,
     QDoubleSpinBox,
     QFileDialog,
     QFrame,
@@ -23,7 +25,7 @@ from visual import BLUE, GRAY, INK, RED, TEAL, button, frame, label, layout, lin
 
 from . import ai, store
 from . import domain as d
-from .paths import relocate
+from .paths import local_volumes, relocate
 from .views import cell, combo, dialog, grid, run_dialog
 
 
@@ -108,8 +110,74 @@ def storage(dlg, b):
     section.addStretch()
     switch(0)
     out = pages[0]
+    from host_charts import capacity
+
+    label(out, tr("本机硬盘"), 14, INK, 650)
+    pick = frame(out)
+    volumes = QComboBox()
+    volumes.setObjectName("localVolumes")
+    volumes.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+    pick.addWidget(volumes, 1)
+
+    def choose_volume():
+        p = volumes.currentData()
+        if p:
+            root = Path(p) / "RemoteAnything-data"
+            samples.setText(str(root / "samples"))
+            logs.setText(str(root / "logs"))
+
+    assign = button(pick, tr("使用此硬盘"), choose_volume, "link")
+    assign.setEnabled(False)
+    gauge = QProgressBar()
+    gauge.setFixedHeight(6)
+    gauge.setTextVisible(False)
+    gauge.setRange(0, 1000)
+    out.addWidget(gauge)
+
+    def ready(data):
+        volumes.clear()
+        if not data:
+            volumes.addItem(tr("请手动选择目录"))
+            gauge.hide()
+            return
+        for p, free, total in data:
+            volumes.addItem(
+                f"{p}   ·   "
+                + tr("可用 {0} / {1}").format(capacity(free), capacity(total)),
+                str(p),
+            )
+
+        def change_volume(i):
+            if 0 <= i < len(data):
+                _, free, total = data[i]
+                gauge.setValue(round((total - free) * 1000 / total))
+                gauge.setStyleSheet(
+                    "QProgressBar::chunk{background:"
+                    + tone(RED if free < total * 0.1 else TEAL)
+                    + ";}"
+                )
+
+        volumes.currentIndexChanged.connect(change_volume)
+        path = Path(samples.text())
+        volumes.setCurrentIndex(
+            next(
+                (
+                    i
+                    for i, (p, _, _) in enumerate(data)
+                    if p in path.parents or p.drive and path.drive == p.drive
+                ),
+                0,
+            )
+        )
+        change_volume(volumes.currentIndex())
+        assign.setEnabled(True)
+
     samples = pathbox(out, "进程采样数据库", c["folder"])
     logs = pathbox(out, "会话日志目录", w.journals.folder)
+    if not e.submit(
+        ("volumes", id(dlg)), local_volumes, ready, lambda _: ready([]), owner=volumes
+    ):
+        ready([])
     copy = toggle(out, "复制旧数据并校验后切换", True)
     label(
         out,
@@ -118,10 +186,31 @@ def storage(dlg, b):
         GRAY,
         wrap=True,
     )
+    line(out)
+    retention = spin(out, "历史保存期限", c["days"], 1, 3650, "天")
+    retention.valueChanged.connect(lambda v: e.configure(days=v))
+
+    def open_limits():
+        for i in range(dlg.list.count()):
+            if dlg.list.item(i).text() == tr("日志管理"):
+                dlg.list.setCurrentRow(i)
+                dlg.log_view.limit.setFocus()
+                return
+
+    quota_row = frame(out)
+    label(quota_row, tr("每台服务器的会话日志上限"), 13, INK, 500, 1)
+    button(quota_row, tr("设置容量上限"), open_limits, "link")
     feed = label(out, "", 13, TEAL, wrap=True)
     out.addStretch()
     bar = frame(out)
+
+    def restore():
+        samples.setText(str(e.config["folder"]))
+        logs.setText(str(w.journals.folder))
+        feed.clear()
+
     bar.addStretch()
+    button(bar, tr("还原路径"), restore, "link")
 
     def change():
         def result(msg):
@@ -191,7 +280,6 @@ def storage(dlg, b):
         ("interval", "进程采样间隔", 3, 3600, "秒"),
         ("disk_minutes", "目录统计间隔", 10, 1440, "分钟"),
         ("raw_hours", "原始采样明细", 1, 720, "小时"),
-        ("days", "历史保存期限", 1, 3650, "天"),
         ("quota", "单连接采样容量", 8, 65536, "MiB"),
         ("max_total", "全部连接采样容量", 16, 262144, "MiB"),
         ("retention", "事件与处置记录期限", 1, 3650, "天"),
@@ -601,189 +689,239 @@ def policy(dlg, out):
 def ai_panel(dlg, b):
     e = dlg.w.ops
     c = e.config
-    toggle(b, "启用 AI 管理", c["ai"], lambda v: e.configure(ai=v))
-    label(
-        b,
-        tr("关闭后停止模型调用，基础监控与管理规则继续运行。启动时仅检查本机 CLI。"),
-        12,
-        GRAY,
-        wrap=True,
+    top = frame(b)
+    master = toggle(top, "启用 AI 管理", c["ai"])
+    master.setObjectName("apiEnabled")
+    top.addStretch()
+    label(top, tr("仅提供分析与建议"), 12, TEAL, 500)
+    link = frame(b, "card", True, 14, 10)
+    title = frame(link)
+    label(title, tr("服务连接"), 15, INK, 650, 1)
+    label(title, tr("兼容 OpenAI 接口"), 12, BLUE, 500)
+    url = QLineEdit(c["api_url"])
+    url.setObjectName("apiEndpoint")
+    url.setMaxLength(420)
+    url.setPlaceholderText("https://api.example.com/v1")
+    label(link, tr("服务地址 URL"), 12, GRAY)
+    link.addWidget(url)
+    pair = frame(link, gap=12)
+    k = frame(pair, vertical=True, gap=5, stretch=1)
+    label(k, "API Key", 12, GRAY)
+    secret = QLineEdit()
+    secret.setObjectName("apiSecret")
+    secret.setEchoMode(QLineEdit.Password)
+    secret.setMaxLength(1024)
+    k.addWidget(secret)
+    m = frame(pair, vertical=True, gap=5, stretch=1)
+    label(m, tr("模型"), 12, GRAY)
+    model = combo(m, [])
+    model.setObjectName("apiModel")
+    model.setEditable(True)
+    model.setInsertPolicy(type(model).NoInsert)
+    model.lineEdit().setPlaceholderText(tr("留空自动识别，或输入模型名"))
+    model.lineEdit().setMaxLength(128)
+    model.setEditText(c["model"])
+    options = frame(link)
+    remember = toggle(
+        options, "使用系统凭据库保存 API Key", bool(c["api_slot"]) or not e.session_key
     )
-    automatic = toggle(b, "持续异常时自动分析", c["auto"])
+    options.addStretch()
+    status = label(link, "", 13, GRAY, wrap=True)
+    checks = frame(link)
+    phases = [label(checks, "", 12, GRAY, 500) for _ in range(3)]
+    checks.addStretch()
+    flag = {
+        "busy": False,
+        "dirty": False,
+        "passed": e.verified and time.monotonic() < e.expires,
+        "error": False,
+    }
 
-    def authorize(v):
+    def indicators():
+        waiting = flag["busy"]
+        msg = e.ai_state if waiting else ""
+        if flag["passed"]:
+            completed = 3
+        elif waiting and msg == "密钥验证通过 · 正在测试模型":
+            completed = 2
+        elif waiting and msg == "网络可达 · 正在验证密钥":
+            completed = 1
+        else:
+            completed = 0
+        for i, (name, badge) in enumerate(zip(("网络", "密钥", "模型"), phases)):
+            ok = i < completed
+            checking = waiting and i == completed
+            badge.setText(("✓ " if ok else "… " if checking else "○ ") + tr(name))
+            badge.setStyleSheet(
+                "font-size:12px;color:"
+                + tone(TEAL if ok else BLUE if checking else GRAY)
+            )
+        status.setStyleSheet(
+            "font-size:12px;color:"
+            + tone(RED if flag["error"] else TEAL if flag["passed"] else GRAY)
+        )
+
+    def fill():
+        indicators()
+        stored = bool(c["api_slot"] or e.session_key)
+        forget.setEnabled(stored and not flag["busy"])
+        secret.setPlaceholderText(
+            tr("已配置，留空沿用")
+            if stored and url.text() == c["api_url"]
+            else tr("请输入 API Key")
+        )
+        master.setEnabled(not flag["busy"] and not flag["dirty"] and e.verified)
+
+    def power(v):
         if v and not dlg.w.ask(
             tr(
                 "向所选模型服务发送脱敏的规则阈值、持续时间和资源数值？不传账号、目录、命令与凭据。"
             )
         ):
-            automatic.setChecked(False)
+            master.setChecked(False)
             return
-        e.configure(auto=v)
+        e.configure(ai=v)
 
-    automatic.toggled.connect(authorize)
-    toggle(b, "弹出 AI 分析结果", c["ai_popup"], lambda v: e.configure(ai_popup=v))
-    timeout = spin(b, "单次调用超时", c["timeout"], 10, 120, "秒")
-    limit = spin(b, "每小时分析上限", c["budget"], 1, 120, "次")
-    timeout.valueChanged.connect(lambda v: e.configure(timeout=v))
-    limit.valueChanged.connect(lambda v: e.configure(budget=v))
-    line(b)
-    label(b, tr("分析提示词偏好"), 14, INK, 600)
-    hint = QPlainTextEdit()
-    hint.setPlainText(c["hint"])
-    hint.setFixedHeight(82)
-    hint.setPlaceholderText(tr("例如，优先说明资源回落趋势和样本是否充足。"))
-    b.addWidget(hint)
-    hint.textChanged.connect(lambda: e.configure(hint=hint.toPlainText()[:360]))
-    state = label(b, "", 13, TEAL, wrap=True)
-    tick = QTimer(dlg)
-    tick.timeout.connect(
-        lambda: state.setText(tr(e.ai_state or ("待命" if c["ai"] else "AI 已关闭")))
-    )
-    tick.start(500)
-    b.addStretch()
+    def invalidate(*_):
+        flag.update(dirty=True, passed=False, error=False)
+        if master.isChecked():
+            master.setChecked(False)
+        fill()
+        status.setText(tr("配置已变更，请重新测试"))
 
+    def url_changed(*_):
+        secret.clear()
+        invalidate()
 
-def cli_panel(dlg, b):
-    e = dlg.w.ops
-    row = frame(b)
-    label(row, tr("默认分析工具"), 13, INK, 600)
-    choice = combo(
-        row, [(k, v[0]) for k, v in ai.PROVIDERS.items()], e.config["provider"]
-    )
-    choice.setMinimumWidth(160)
+    def lock(busy):
+        flag["busy"] = busy
+        for widget in (url, model, secret, test, remember, advanced, auto, popup):
+            widget.setEnabled(not busy)
+        fill()
 
-    def choose():
-        cfg = e.provider(choice.currentData())
-        e.configure(provider=cfg["provider"], binary=cfg["binary"], probe=cfg["probe"])
+    def finish(name, models, msg):
+        if not isValid(status):
+            return
+        model.blockSignals(True)
+        model.clear()
+        model.addItems(models)
+        model.setEditText(name)
+        model.blockSignals(False)
+        url.setText(c["api_url"])
+        secret.clear()
+        flag.update(dirty=False, passed=True, error=False)
+        lock(False)
+        status.setText(tr(msg))
 
-    choice.currentIndexChanged.connect(choose)
-    row.addStretch()
-    button(row, tr("重新识别"), e.discover, "", "refresh")
-    label(
-        b,
+    def error(msg):
+        if isValid(status):
+            master.setChecked(c["ai"])
+            flag.update(passed=False, error=True)
+            lock(False)
+            status.setText(tr(msg))
+
+    def check():
+        flag.update(passed=False, error=False)
+        lock(True)
+        status.setText(tr("正在测试 HTTPS 连接"))
+        e.test_api(
+            url.text(),
+            model.currentText(),
+            secret.text(),
+            remember.isChecked(),
+            finish,
+            error,
+        )
+
+    def remove():
+        if not dlg.w.ask(tr("移除已保存的 API Key 并关闭 AI 管理？")):
+            return
+        master.setChecked(False)
+        secret.clear()
+        e.forget_api()
+        invalidate()
+        status.setText(tr("请填写 API Key"))
+
+    forget = button(options, tr("移除密钥"), remove, "link")
+    test = button(checks, tr("测试连接"), check, "primary", "refresh")
+    test.setAccessibleName(tr("测试连接"))
+    master.toggled.connect(power)
+    url.textEdited.connect(url_changed)
+    secret.textEdited.connect(invalidate)
+    model.currentTextChanged.connect(invalidate)
+    remember.toggled.connect(invalidate)
+    status.setText(
         tr(
-            "测试将连接服务并请求一次简短回复，可能消耗少量额度。自动识别不会调用模型。"
-        ),
+            e.ai_result
+            or (
+                "上次测试通过，分析前将重新验证。"
+                if e.verified
+                else "测试将发出一次简短模型请求，可能消耗少量额度。"
+            )
+        )
+    )
+    fill()
+    mode = frame(b, "settingGroup", True, 12, 8)
+    label(mode, tr("接管方式"), 14, INK, 600)
+    auto = toggle(mode, "持续异常时自动分析", c["auto"], lambda v: e.configure(auto=v))
+    label(
+        mode,
+        tr("仅处理已授权 AI 复核的规则。关闭自动分析后仍可手动复核。"),
         12,
         GRAY,
         wrap=True,
     )
-    pane = scroll(b)
-    refresh = []
-
-    def entry(provider, title):
-        row = frame(pane)
-        label(row, title, 14, INK, 650)
-        result = label(row, "", 12, GRAY, 500, 1, True)
-        desc = label(pane, "", 12, GRAY, wrap=True)
-
-        def path():
-            cfg = e.provider(provider)
-            p, inside, bar = dialog(dlg, "指定 CLI", 623, 344)
-            lineedit = QLineEdit(cfg["binary"])
-            lineedit.setPlaceholderText(tr("留空自动读取 PATH"))
-            r = frame(inside)
-            r.addWidget(lineedit, 1)
-
-            def select():
-                location, _ = QFileDialog.getOpenFileName(p, tr("选择程序"))
-                if location:
-                    lineedit.setText(location)
-
-            button(r, tr("浏览"), select)
-            host = edit(inside, "HTTPS 检测域名", cfg["probe"], "留空使用服务默认地址")
-            label(
-                inside,
-                tr("请仅选择受信任的本机程序。测试会调用其登录配置。"),
-                12,
-                GRAY,
-                wrap=True,
-            )
-            inside.addStretch()
-
-            def save():
-                profiles = e.config.get("cli", {}).copy()
-                profiles[provider] = {
-                    "binary": lineedit.text().strip(),
-                    "probe": host.text().strip(),
-                }
-                e.configure(
-                    cli=profiles,
-                    **(profiles[provider] if provider == e.config["provider"] else {}),
-                )
-                e.discover(provider)
-                p.accept()
-
-            bar.addStretch()
-            button(bar, tr("取消"), p.reject)
-            button(bar, tr("保存"), save, "primary")
-            run_dialog(p)
-
-        setpath = button(row, "", path, "icon", "settings", tr("指定 CLI"))
-        test = button(
-            row, tr("测试连接"), lambda: e.test_provider(provider), "", "network"
-        )
-
-        last = None
-
-        def update():
-            nonlocal last
-            state = dict(e.cli_state.get(provider, {}))
-            busy = any((action, provider) in e.busy for action in ("scan", "check"))
-            if last == (state, busy):
-                return
-            last = state, busy
-            ready = state.get("ok")
-            result.setText(
-                tr(state.get("stage", "等待识别"))
-                + (f" · {state['seconds']:.1f}s" if ready else "")
-            )
-            color = (
-                TEAL
-                if ready
-                else BLUE
-                if busy
-                else GRAY
-                if state.get("usable") and not state.get("error")
-                else RED
-            )
-            result.setStyleSheet(f"color:{tone(color)};font-size:12px;font-weight:600;")
-            desc.setText(
-                "   ·   ".join(
-                    v
-                    for v in (
-                        state.get("version"),
-                        state.get("host") if ready else "",
-                        state.get("path"),
-                    )
-                    if v
-                )
-                or tr("可手动指定安装位置")
-            )
-            setpath.setEnabled(not busy)
-            test.setEnabled(bool(state.get("path")) and not busy)
-
-        update()
-        refresh.append(update)
-        line(pane)
-
-    for k, v in ai.PROVIDERS.items():
-        entry(k, v[0])
-    pane.addStretch()
-    timer = QTimer(dlg)
-    timer.timeout.connect(
-        lambda: [fn() for fn in refresh] if choice.isVisible() else None
+    popup = toggle(
+        mode, "弹出 AI 分析结果", c["ai_popup"], lambda v: e.configure(ai_popup=v)
     )
-    timer.start(380)
+    advanced = QFrame()
+    options_row = frame(b)
+    label(
+        options_row, tr("分析内容不含 SSH 凭据、命令或目录。"), 12, GRAY, 400, 1, True
+    )
+    expand = button(
+        options_row,
+        tr("更多设置"),
+        lambda: advanced.setVisible(advanced.isHidden()),
+        "link",
+    )
+    expand.setCheckable(True)
+    expand.toggled.connect(lambda on: expand.setText(tr("收起" if on else "更多设置")))
+    b.addWidget(advanced)
+    advanced.hide()
+    details = layout(advanced, True, 0, 9)
+    timeout = spin(details, "单次调用超时", c["timeout"], 10, 120, "秒")
+    limit = spin(details, "每小时分析上限", c["budget"], 1, 120, "次")
+    timeout.valueChanged.connect(lambda v: e.configure(timeout=v))
+    limit.valueChanged.connect(lambda v: e.configure(budget=v))
+    label(details, tr("分析提示词偏好"), 14, INK, 600)
+    hint = QPlainTextEdit()
+    hint.setPlainText(c["hint"])
+    hint.setFixedHeight(74)
+    hint.setPlaceholderText(tr("例如，优先说明资源回落趋势和样本是否充足。"))
+    details.addWidget(hint)
+    hint.textChanged.connect(lambda: e.configure(hint=hint.toPlainText()[:360]))
+
+    def refresh():
+        if flag["busy"] and "analysis" not in e.busy:
+            lock(False)
+        if status.isVisible() and flag["busy"]:
+            indicators()
+            if e.ai_state:
+                status.setText(tr(e.ai_state))
+
+    tick = QTimer(dlg)
+    tick.timeout.connect(refresh)
+    tick.start(350)
+    refresh()
+    b.addStretch()
 
 
 def build(dlg, page):
     e = dlg.w.ops
     storage(dlg, page("采样与存储"))
     policy(dlg, page("管理规则"))
-    ai_panel(dlg, scroll(page("AI 管理")))
-    cli_panel(dlg, page("CLI 与连接测试"))
+    ai_panel(dlg, page("AI 管理"))
     out = page("异常提醒")
     toggle(
         out,

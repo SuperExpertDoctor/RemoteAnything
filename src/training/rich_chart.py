@@ -431,7 +431,7 @@ class Canvas(QWidget):
 
 
 class RichChart(QFrame):
-    def __init__(self, studio, src, tag, wide=False):
+    def __init__(self, studio, src, tag, wide=False, text_head=None):
         super().__init__()
         self.studio, self.src, self.tag = studio, src, tag
         self.kind = studio.kind_of(tag)
@@ -450,7 +450,11 @@ class RichChart(QFrame):
             or src.kind != "histogram"
             and src.preview_mode.get(tag, False)
         ) and self.kind == "histogram"
-        self.canvas = Canvas(self)
+        if self.kind == "text":
+            from .text_view import TextView
+            self.canvas = TextView(studio,src,tag,text_head or frame(self.overview),compact=not wide)
+        else:
+            self.canvas = Canvas(self)
         self.overview.addWidget(self.canvas, 1)
         if self.kind == "histogram":
             self.legend = label(self.overview, "", 11, GRAY)
@@ -507,6 +511,9 @@ class RichChart(QFrame):
         )
 
     def sync_step(self):
+        if self.kind == "text":
+            self.canvas.set_records(actual(self.rows,self.src.cursor))
+            return
         signature = tuple(
             (id(src), run, s[0] if s else None, s[2]["payload"].get("crc") if s else "")
             for _, _, src, run, s in self.current()
@@ -632,7 +639,7 @@ def card(studio, src, tag):
         leaf = path.split("/")[-2]
     name = label(title, tr(KINDS[kind]) if kind == "hparams" else leaf, 15, INK, 650, 1)
     name.setAccessibleName(path)
-    chart = RichChart(studio, src, tag)
+    chart = RichChart(studio, src, tag, text_head=title)
     if kind == "histogram":
 
         def toggle():
@@ -642,7 +649,7 @@ def card(studio, src, tag):
         switch = button(
             title, tr("直方图" if chart.distribution else "分布"), toggle, "link"
         )
-    elif kind != "hparams":
+    elif kind not in ("hparams","text"):
         label(title, tr(KINDS[kind]), 11, GRAY)
 
     def expand():
@@ -650,6 +657,11 @@ def card(studio, src, tag):
         from .inspect_view import inspect
 
         inspect(studio, src, tag)
+        if kind == "text":
+            from shiboken6 import isValid
+            if isValid(chart):
+                select = chart.canvas.mode
+                select.setCurrentIndex(select.findData(src.preview_mode.get(("text",tag),"auto")))
 
     button(
         title,

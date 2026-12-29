@@ -247,11 +247,12 @@ class Connection:
 
         background(query)
 
-    def start(self, board, emit, recovery=None):
+    def start(self, board, emit, recovery=None, reuse=None):
         with self.lock:
             if self.stop.is_set() or not self.transport:
                 raise RuntimeError("服务器已断开。")
             job = Task(self.transport, board, emit, self.owner, recovery)
+            job.reused = reuse
             self.tasks.add(job)
 
         def run():
@@ -381,6 +382,10 @@ class Task:
         self.terminate = False
         self.direct = False
         self.pid = None
+        self.birth = None
+        self.reused = None
+        self.related_stop = threading.Event()
+        self.no_restart = False
         self.external = None
         # Conda often prints a hint after the real error. Keep a small tail
         # for the details dialog without retaining the whole process log.
@@ -415,13 +420,16 @@ class Task:
             elif line.startswith("RA_MANAGED "):
                 self.managed = json.loads(line[11:])
                 self.pid = self.managed["pid"]
+                self.birth = self.managed["birth"]
             elif line.startswith("RA_EXTERNAL "):
                 self.external = int(line.split()[1])
             elif line == "RA_DIRECT":
                 self.direct = True
                 self.emit("log", "使用 SSH 直连，服务随会话结束。")
             elif line.startswith("RA_CHILD "):
-                self.pid = int(line.split()[1])
+                parts = line.split()
+                self.pid = int(parts[1])
+                self.birth = parts[2] if len(parts) > 2 else None
             elif line:
                 self._diagnostics.append(line[:350])
                 self.emit("log", line[:800])
@@ -447,8 +455,47 @@ class Task:
         self.recovery = None
         self.managed = info
         self.pid = info["pid"]
+        self.birth = info["birth"]
         self.started = True
         self.cfg = replace(self.cfg, remote=info["port"], runtime="tmux")
+
+    def choose_external(self, requested_remote):
+        if self.cfg.related_popup:
+            event = threading.Event()
+            event.choice = None
+            self.emit("external", event)
+            while not event.wait(0.2):
+                if self.stop.is_set():
+                    return None
+            return event.choice
+
+        # Ordinary startup only inspects service endpoints. Opening the explicit
+        # manager is the only action that scans training writers' descriptors.
+        from boards.related import request
+
+        info = request(
+            self.transport, self.cfg.logdir, "services",
+            owner=self.owner, cancel=self.stop,
+        )
+        rows = [r for r in info["rows"] if r["kind"] == "board"]
+        partial = info["partial"]
+        if not partial and len(rows) == 1:
+            port = rows[0].get("port")
+            if port and (not requested_remote or port == requested_remote):
+                return rows[0]
+        if not self.stop.is_set():
+            self.emit("candidates", (rows, partial))
+        return None
+
+    def forward_related(self, row):
+        from boards.related import verify
+
+        verify(self.transport, self.cfg.logdir, row, self.stop)
+        self.cfg = replace(self.cfg, remote=row["port"], mode="forward")
+        self.reused = row
+        self.pid, self.birth = row["pid"], str(row["start"])
+        self.managed = self.recovery = None
+        self.started = True
 
     def run(self):
         cfg = self.cfg
@@ -457,6 +504,9 @@ class Task:
         serving = False
         try:
             cfg.validate()
+            if self.reused:
+                self.forward_related(self.reused)
+                cfg = self.cfg
             if cfg.mode == "forward" and not cfg.remote:
                 options = run_json(self.transport, DISCOVER)
                 if len(options) > 1:
@@ -493,25 +543,34 @@ class Task:
             while not self.stop.is_set():
                 if not self.transport.is_active():
                     raise ConnectionError("SSH 已断开。")
+                # An explicit single-PID stop must not trigger tmux auto-restart.
+                if self.related_stop.is_set():
+                    self.stop.wait(0.1)
+                    continue
                 now = time.monotonic()
                 if process:
                     self.output(process)
                     if process.exit_status_ready():
+                        if self.related_stop.is_set():
+                            continue
                         self.output(process, True)
                         code = process.recv_exit_status()
+                        if self.direct and self.no_restart:
+                            break
                         if self.external is not None and not code:
-                            event = threading.Event()
-                            event.accepted = False
-                            self.emit("external", (self.external, event))
-                            while not event.wait(0.2):
-                                if self.stop.is_set():
-                                    return
-                            if not event.accepted:
+                            choice = self.choose_external(requested_remote)
+                            if self.stop.is_set() or not choice:
                                 return
-                            self.cfg = cfg = replace(
-                                cfg, remote=self.external, mode="forward"
-                            )
-                            self.started = True
+                            self.external = None
+                            if choice == "retry":
+                                process.close()
+                                process = self.launch()
+                                deadline = time.monotonic() + 90
+                                continue
+                            self.forward_related(choice)
+                            cfg = self.cfg
+                            deadline = time.monotonic() + 16
+                            probe = 0
                         elif code or not self.started or not self.managed:
                             raise RuntimeError(
                                 self.detail
@@ -539,6 +598,10 @@ class Task:
                 if ready and self.rebind is not None:
                     candidate, self.rebind = self.rebind, None
                     try:
+                        if self.reused:
+                            # A local port edit must not restore the configured
+                            # launch port or change ownership of the tunnel.
+                            candidate = replace(candidate, remote=cfg.remote, mode="forward")
                         tunnel = switch(self, tunnel, candidate, Tunnel)
                         requested_remote = candidate.remote
                         cfg = self.cfg
@@ -546,6 +609,13 @@ class Task:
                     except Exception as exc:
                         self.emit("rebind_failed", str(exc))
                 if now >= probe and (self.started or not process):
+                    if self.reused and ready and now >= check_owner_at:
+                        # A new process can reuse a port between HTTP probes.
+                        # Renew a borrowed tunnel only for the approved instance.
+                        from boards.related import verify
+
+                        verify(self.transport, cfg.logdir, self.reused, self.stop)
+                        check_owner_at = time.monotonic() + 30
                     healthy = tunnel.ready()
                     if (
                         ready
@@ -562,13 +632,15 @@ class Task:
                         except Exception:
                             # A failed SSH probe is not proof that a process died.
                             info = self.managed
-                        if self.stop.is_set():
-                            break
+                        if self.stop.is_set() or self.related_stop.is_set():
+                            continue
                         if info is None or any(
                             info.get(k) != self.managed.get(k)
                             for k in ("pid", "birth", "pane", "port", "name")
                         ):
-                            self.managed = self.pid = self.recovery = None
+                            if self.no_restart:
+                                break
+                            self.managed = self.pid = self.birth = self.recovery = None
                             self._diagnostics.clear()
                             self.started = ready = False
                             self.pending = b""

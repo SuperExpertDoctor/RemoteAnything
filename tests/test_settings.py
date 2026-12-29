@@ -109,6 +109,71 @@ class SettingsTests(unittest.TestCase):
         self.app.processEvents()
         self.tmp.cleanup()
 
+    def test_disk_per_server_samples_and_selection(self):
+        from PySide6.QtWidgets import QComboBox, QDoubleSpinBox, QTreeWidget, QCheckBox
+        from disk_settings import load
+        n, n2 = self.nodes[:2]
+        n.state = "在线"
+        n.conn = MagicMock()
+        n.host.disk_complete = True
+        n.host.disks = [("/", 2**30, 2**33), ("/data", 6*2**30, 2**34)]
+        try:
+            self.d.findChild(QComboBox, "diskHost").setCurrentIndex(1)
+            self.d.findChild(QDoubleSpinBox, "alerts/free").setValue(2.5)
+            table = self.d.findChild(QTreeWidget, "diskMounts")
+            self.assertEqual(table.topLevelItemCount(),2)
+            table.topLevelItem(1).setCheckState(0, Qt.Unchecked)
+            rule = load(self.w.preferences, self.w.log_key(n))
+            self.assertEqual(rule.mounts,("/",))
+            self.assertEqual(rule.limit, 2.5)
+            self.assertTrue(rule.evaluate(n.host.disks, False)[0])
+            self.assertIsNone(rule.evaluate(n.host.disks[1:], True)[0])
+            other = load(self.w.preferences, self.w.log_key(n2))
+            self.assertIsNone(other.mounts)
+            self.assertFalse(other.evaluate(n.host.disks,True)[0])
+            self.assertFalse(self.d.findChild(QCheckBox,"train/relatedPopup").isChecked())
+        finally:
+            n.conn = None
+            n.state = "未连接"
+
+    def test_api_form_requires_test_and_invalidates_on_change(self):
+        from PySide6.QtWidgets import QCheckBox,QComboBox,QLineEdit,QPushButton
+        from ops import ai
+        from i18n import tr
+
+        d=self.d
+        d.list.setCurrentRow(next(i for i in range(d.list.count()) if d.list.item(i).text()==tr("AI 管理")))
+        endpoint=d.findChild(QLineEdit,"apiEndpoint")
+        password=d.findChild(QLineEdit,"apiSecret")
+        switch=d.findChild(QCheckBox,"apiEnabled")
+        model=d.findChild(QComboBox,"apiModel")
+        request=next(b for b in d.findChildren(QPushButton) if b.accessibleName()==tr("测试连接"))
+        self.assertFalse(switch.isEnabled())
+        self.assertFalse(switch.isChecked())
+        endpoint.setText("https://test.invalid/v1")
+        password.setText("test-only")
+        with (
+            patch.object(self.w.vault,"api_key",side_effect=RuntimeError),
+            patch.object(ai,"request",side_effect=[{"data":[{"id":"demo-model"}]}, {"choices":[{"message":{"content":"RA_OK"}}]}]),
+        ):
+            request.click()
+            for _ in range(200):
+                self.w.ops.drain()
+                if request.isEnabled():
+                    break
+                QTest.qWait(10)
+        self.assertEqual(model.currentText(),"demo-model")
+        self.assertFalse(password.text())
+        self.assertTrue(switch.isEnabled())
+        self.assertFalse(switch.isChecked())
+        self.assertNotIn("test-only",str(self.w.ops.config))
+        with patch.object(self.w,"ask",return_value=True):
+            switch.click()
+        self.assertTrue(self.w.ops.config["ai"])
+        model.setEditText("other-model")
+        self.assertFalse(switch.isEnabled())
+        self.assertFalse(self.w.ops.config["ai"])
+
     def test_paths_and_reset_automatic(self):
         self.d.list.setCurrentRow(4)
         field = self.d.locations["VS Code"]

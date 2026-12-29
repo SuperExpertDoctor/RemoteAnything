@@ -13,8 +13,9 @@ internal class AnalysisClient {
 
     fun query(input: JSONObject): String {
         val endpoint = URI(input.getString("url"))
+        val listing = endpoint.path?.endsWith("/models") == true
         require(endpoint.scheme == "https" && endpoint.host != null && endpoint.userInfo == null &&
-                endpoint.query == null && endpoint.fragment == null && endpoint.path.endsWith("/chat/completions"))
+                endpoint.query == null && endpoint.fragment == null && (listing || endpoint.path.endsWith("/chat/completions")))
         val secret = input.getString("key")
         val body = input.getString("body").toByteArray(Charsets.UTF_8)
         require(body.size <= 16_384 && secret.matches(Regex("[!-~]{1,1024}")))
@@ -26,13 +27,15 @@ internal class AnalysisClient {
                 connectTimeout = 8000
                 readTimeout = 35000
                 useCaches = false
-                requestMethod = "POST"
-                doOutput = true
-                setFixedLengthStreamingMode(body.size)
+                requestMethod = if (listing) "GET" else "POST"
+                if (!listing) {
+                    doOutput = true
+                    setFixedLengthStreamingMode(body.size)
+                }
                 setRequestProperty("Content-Type", "application/json")
                 setRequestProperty("Authorization", "Bearer "+secret)
             }
-            connection.outputStream.use { it.write(body) }
+            if (!listing) connection.outputStream.use { it.write(body) }
             val status = connection.responseCode
             val reply = JSONObject().put("status",status)
             if (status == 200) {
@@ -47,6 +50,15 @@ internal class AnalysisClient {
                     }
                 }
                 val response = JSONObject(bytes.toString("UTF-8"))
+                if (listing) {
+                    val models = org.json.JSONArray()
+                    val data = response.optJSONArray("data")
+                    if (data != null) for (i in 0 until minOf(data.length(), 128)) {
+                        val name = data.optJSONObject(i)?.optString("id").orEmpty()
+                        if (name.length in 1..128 && !name.contains(secret)) models.put(name)
+                    }
+                    return reply.put("models", models).toString()
+                }
                 val result = response.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")
                     ?.optString("content").orEmpty().take(4096)
                 reply.put("text",result.replace(secret,"***"))

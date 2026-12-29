@@ -110,6 +110,7 @@ export class Server {
   boardPort: string = ''
   boardBusy: boolean = false
   boardNote: string = ''
+  boardForward: boolean = false
   status: string = ''
   next: number = 0
   busy: boolean = false

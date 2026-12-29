@@ -5,6 +5,7 @@ from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
+    QComboBox,
     QLineEdit,
     QPlainTextEdit,
     QPushButton,
@@ -196,6 +197,67 @@ def value_row(box, caption, value, action, link=None):
     return copy
 
 
+def show_candidates(manager, n, j, box):
+    generation, rows, partial = j.candidates
+    if n.generation != generation or not n.active:
+        return
+    from training.related_dialog import show_related
+
+    w = manager.w
+    strip = frame(box, "settingGroup", True, 10, 6)
+    header = frame(strip)
+    available = [row for row in rows if row.get("port")] if not partial else []
+    message = (
+        "请选择要复用的服务"
+        if available
+        else "同目录服务尚未就绪或检测不完整，已暂停启动。"
+    )
+    label(header, tr(message), 13, INK, 600, 1, True)
+    button(header, tr("关联进程管理"), lambda: show_related(w, n, j), "link")
+    controls = frame(strip, gap=8)
+
+    def start(row=None):
+        if (
+            n.active
+            and n.generation == generation
+            and j in n.jobs
+            and manager.can_start(n, j)
+            and not j.recovery
+        ):
+            w.start_job(n, j, reuse=row)
+            w.render()
+
+    if available:
+        services = QComboBox()
+        services.setObjectName("relatedServices")
+        services.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        services.setMinimumContentsLength(12)
+        for row in available:
+            services.addItem(
+                tr("端口 {0}").format(row["port"])
+                + "    ·    PID "
+                + str(row["pid"])
+                + "    ·    "
+                + (
+                    row.get("origin")
+                    if row.get("origin") not in (None, "", "unknown")
+                    else "-"
+                )
+            )
+        controls.addWidget(services, 1)
+        button(
+            controls,
+            tr("复用"),
+            lambda: start(available[services.currentIndex()]),
+            "primary",
+        )
+    else:
+        controls.addStretch()
+    button(controls, tr("重新检测"), lambda: start(), "", "refresh")
+
+
 def show_detail(manager, n, j):
     box = manager.detail
     w = manager.w
@@ -255,6 +317,8 @@ def show_detail(manager, n, j):
         value_row(box, "日志目录", b.logdir, "复制日志目录")
     else:
         value_row(box, "服务器", n.server.display, "复制服务器地址")
+    if editable and getattr(j, "candidates", None):
+        show_candidates(manager, n, j, box)
     if ready:
         value_row(
             box, "本地访问", j.worker.cfg.url, "复制本地地址", lambda: manager.open(j)
@@ -273,7 +337,9 @@ def show_detail(manager, n, j):
         row = frame(box, gap=10, stretch=1)
         row.parentWidget().setMaximumHeight(60 if manager.s.compact else 114)
         for value in ("tmux", "direct"):
-            option = ModeButton(value, mode == value, bool(switchable), manager.s.compact)
+            option = ModeButton(
+                value, mode == value, bool(switchable), manager.s.compact
+            )
             option.clicked.connect(
                 lambda checked=False, value=value: manager.change_runtime(n, j, value)
             )
@@ -282,5 +348,8 @@ def show_detail(manager, n, j):
             label(box, mode_hint(mode), 12, GRAY, wrap=True)
     else:
         detail = frame(box, "settingGroup", True, 14, 6, 1)
-        label(detail, tr("仅转发现有 TensorBoard"), 14, INK, 600)
+        status = frame(detail)
+        label(status, tr("仅转发现有 TensorBoard"), 14, INK, 600, 1)
+        if getattr(j.worker, "reused", None):
+            label(status, f"PID  {j.worker.pid}", 12, TEAL, 600)
         label(detail, mode_hint(mode), 13, GRAY, wrap=True)

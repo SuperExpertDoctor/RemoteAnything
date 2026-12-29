@@ -203,6 +203,54 @@ def _strings(tensor, limit=10):
     return out
 
 
+TEXT_PREVIEW = 8192
+TEXT_DETAIL = 256 * 1024
+TEXT_CELLS = 1024
+
+
+def _text_item(tensor):
+    """Preserve scalar text exactly. Do not guess the shape of a string tensor."""
+    pieces = _strings(tensor, TEXT_CELLS + 1)
+    if not pieces:
+        return
+    shape = []
+    for f, w, value in _fields(_value(tensor, 2)):
+        if f == 3 and value:
+            return {
+                "text": pieces[0][:TEXT_PREVIEW].decode("utf8", "replace"),
+                "partial": True,
+            }
+        if f == 2 and w == 2:
+            shape.append(_value(value, 1, 0, 0))
+            if len(shape) > 8:
+                break
+    parts, lengths = [], []
+    left = TEXT_PREVIEW
+    for piece in pieces[:TEXT_CELLS]:
+        if left < 0:
+            break
+        part = piece[:left].decode("utf8", "replace")
+        parts.append(part)
+        lengths.append(len(part))
+        left -= len(piece) + 1
+    truncated = (
+        left < -1
+        or len(parts) < len(pieces)
+        or bool(shape and math.prod(shape) != len(pieces))
+    )
+    result = dict(text="\n".join(parts), partial=truncated)
+    if len(pieces) > 1:
+        result.update(shape=shape or [len(pieces)], lengths=lengths)
+    elif (
+        truncated
+        and len(pieces[0]) > TEXT_PREVIEW
+        and (not shape or math.prod(shape) == 1)
+    ):
+        if len(pieces[0]) <= TEXT_DETAIL:
+            result.update(slot=0, format="utf8", bytes=len(pieces[0]))
+    return result
+
+
 def _hparams(plugin):
     start = _value(plugin, 3)
     values = {}
@@ -357,21 +405,24 @@ def _rich_items(item, plugins, run):
         if hist:
             yield tag, "histogram", hist
     elif name == "text" or tag.endswith("/text_summary"):
-        raw = _strings(tensor, 16)
-        if raw:
-            value = b"\n".join(x[:4096] for x in raw)[:4096].decode("utf8", "replace")
-            yield tag, "text", {"text": value}
+        result = _text_item(tensor)
+        if result:
+            yield tag, "text", result
     elif (
         _value(item, 4) or _value(item, 6) or (tensor and _value(tensor, 1, 0, 0) == 7)
     ):
         for slot, raw in enumerate(_binaries(item)):
             kind, fmt = _media(raw)
             if kind:
-                yield tag + (("/" + str(slot)) if slot else ""), kind, {
-                    "bytes": len(raw),
-                    "format": fmt,
-                    "slot": slot,
-                }
+                yield (
+                    tag + (("/" + str(slot)) if slot else ""),
+                    kind,
+                    {
+                        "bytes": len(raw),
+                        "format": fmt,
+                        "slot": slot,
+                    },
+                )
 
 
 def _summary_items(payload):
@@ -428,6 +479,26 @@ def fetch_media(request, fs):
             raise ValueError("stale media")
     item = next((x for i, x in enumerate(_summary_items(payload)) if i == index), None)
     if item:
+        if loc.get("format") == "utf8":
+            tensor = _value(item, 8)
+            plugin = _value(_value(_value(item, 9), 1), 1)
+            if (
+                slot != 0
+                or plugin not in (b"", b"text")
+                or _value(tensor, 1, 0, 0) != 7
+            ):
+                raise ValueError("invalid text")
+            parts = _strings(tensor, 2)
+            if (
+                len(parts) != 1
+                or len(parts[0]) != loc["bytes"]
+                or len(parts[0]) > TEXT_DETAIL
+            ):
+                raise ValueError("stale text")
+            return {
+                "data": base64.b64encode(parts[0]).decode("ascii"),
+                "format": "utf8",
+            }
         for i, raw in enumerate(_binaries(item)):
             if i != slot:
                 continue

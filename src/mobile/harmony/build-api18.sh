@@ -15,7 +15,7 @@ tar --exclude=vendor --exclude=rawfile --exclude=build --exclude=.hvigor --exclu
     -cf - entry/src entry/build-profile.json5 entry/hvigorfile.ts entry/oh-package.json5 |
     tar -C "$work/mobile/harmony" -xf -
 cp ../shared/{metrics.hpp,probe.py,mobile_rpc.py,mobile_board.py,workbench.html} "$work/mobile/shared/"
-cp ../../boards/worker.py "$work/boards/"
+cp ../../boards/{worker.py,related_agent.py} "$work/boards/"
 cp ../../tasks/agent.py "$work/tasks/"
 cp ../../gitgraph/{worktree.py,reader.py} "$work/gitgraph/"
 cp ../../training/events.py "$work/training/"
@@ -37,7 +37,7 @@ with zipfile.ZipFile(sys.argv[1]) as hap:
     assert not hap.testzip()
     for path in ("libs/arm64-v8a/libmetrics.so","ets/modules.abc","resources/rawfile/probe.py",
                  "resources/rawfile/events.py","resources/rawfile/mobile_rpc.py","resources/rawfile/agent.py",
-                 "resources/rawfile/worker.py","resources/rawfile/mobile_board.py",
+                 "resources/rawfile/worker.py","resources/rawfile/related_agent.py","resources/rawfile/mobile_board.py",
                  "resources/rawfile/workbench.html","resources/rawfile/reader.py",
                  "resources/rawfile/worktree.py","resources/rawfile/libssh2-COPYING","resources/rawfile/OpenSSL-LICENSE.txt"):
         assert hap.getinfo(path).file_size > 0,path

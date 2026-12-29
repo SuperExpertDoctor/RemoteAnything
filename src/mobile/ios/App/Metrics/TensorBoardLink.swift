@@ -5,6 +5,8 @@ import SafariServices
 struct TensorBoardLink: View {
     @ObservedObject var model: MetricsModel
     let remote: RemoteClient
+    @AppStorage("relatedPopup") private var ask = false
+    @State private var choose = false
     @State private var open = false
     @State private var demoNotice = false
     @FocusState private var focused: Bool
@@ -47,6 +49,7 @@ struct TensorBoardLink: View {
             .accessibilityIdentifier("metrics.runtime")
             Text(model.options.persistent ? "断开后远端继续运行。用同一设备和目录重新连接，点停止结束服务。" : "服务随 SSH 连接结束，无需安装 tmux。")
                 .foregroundStyle(.secondary).font(.footnote)
+            Toggle("启动时弹出关联进程窗口", isOn: $ask).font(.subheadline)
             Text("Conda 环境").font(.subheadline.weight(.medium))
             TextField("可选，留空使用 PATH", text: $model.options.conda)
             if !model.options.conda.isEmpty {
@@ -56,21 +59,41 @@ struct TensorBoardLink: View {
                 port("远端端口", value: $model.options.remotePort)
                 port("本地端口", value: $model.options.localPort)
             }
+            if !model.choices.isEmpty {
+                Text("请选择同目录服务。停止转发会保留已有服务。").font(.footnote).foregroundStyle(.secondary)
+                ForEach(model.choices) { choice in
+                    Button(candidateName(choice)) { Task { await model.start(remote, picked: choice) } }
+                        .disabled(choice.port == 0)
+                }
+            }
             Button {
                 focused = false
-                Task { await model.start(remote) }
+                Task {
+                    await model.start(remote)
+                    choose = ask && !model.choices.isEmpty
+                }
             } label: {
                 Label(model.boardBusy ? "正在处理" : "启动并转发", systemImage: "play")
                     .frame(maxWidth: .infinity, minHeight: 34)
             }
             .buttonStyle(.borderedProminent)
             .accessibilityIdentifier("metrics.startBoard")
+            .confirmationDialog("关联进程", isPresented: $choose, titleVisibility: .visible) {
+                ForEach(model.choices.filter { $0.port > 0 }) { choice in
+                    Button(candidateName(choice)) { Task { await model.start(remote, picked: choice) } }
+                }
+                Button("取消", role: .cancel) {}
+            }
         }
         .textFieldStyle(.roundedBorder)
         .textInputAutocapitalization(.never)
         .autocorrectionDisabled()
         .focused($focused)
         .disabled(model.boardBusy)
+    }
+
+    private func candidateName(_ c: BoardCandidate) -> String {
+        c.port > 0 ? "PID \(c.pid) · 端口 \(c.port)   复用" : "PID \(c.pid) · 未确认监听"
     }
 
     private func port(_ label: String, value: Binding<String>) -> some View {
@@ -91,7 +114,7 @@ struct TensorBoardLink: View {
                 .padding(.vertical, 14).padding(.horizontal, 6)
                 .frame(maxWidth: .infinity)
                 .background(.blue.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
-            LabeledContent("启动方式", value: model.options.persistent ? "tmux 常驻" : "SSH 直连")
+            LabeledContent("启动方式", value: endpoint.forward ? "仅转发" : (model.options.persistent ? "tmux 常驻" : "SSH 直连"))
             LabeledContent("远端端口", value: String(endpoint.remote))
             LabeledContent("本地端口", value: String(endpoint.local))
             LabeledContent("Conda 环境", value: model.options.conda.isEmpty ? "PATH" : model.options.conda)
@@ -103,7 +126,7 @@ struct TensorBoardLink: View {
             Button(role: .destructive) {
                 Task { await model.stop(remote) }
             } label: {
-                Label("停止服务与转发", systemImage: "stop").frame(maxWidth: .infinity, minHeight: 44)
+                Label(endpoint.forward ? "停止转发" : "停止服务与转发", systemImage: "stop").frame(maxWidth: .infinity, minHeight: 44)
             }
             .accessibilityIdentifier("metrics.stopBoard")
         }

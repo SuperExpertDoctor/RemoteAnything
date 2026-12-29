@@ -45,5 +45,5 @@ cp "$work/ssh/src/libssh2.a" "$ssl/libcrypto.a" "$vendor/libs/arm64-v8a/"
 cp "$ssh_source"/include/*.h "$vendor/include/"
 cp "$ssh_source/COPYING" "$raw/libssh2-COPYING"
 cp "$ssl/LICENSE.txt" "$raw/OpenSSL-LICENSE.txt"
-cp ../shared/{probe.py,mobile_rpc.py,mobile_board.py,workbench.html} ../../boards/worker.py ../../training/events.py \
+cp ../shared/{probe.py,mobile_rpc.py,mobile_board.py,workbench.html} ../../boards/worker.py ../../boards/related_agent.py ../../training/events.py \
     ../../tasks/agent.py ../../gitgraph/{worktree.py,reader.py} "$raw/"

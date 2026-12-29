@@ -41,11 +41,14 @@ fun MainActivity.logDirectory(s: Server) {
     }
 }
 
-private fun MainActivity.boardOperation(s: Server, stopping: Boolean, op: (Remote)->Unit) {
+private fun MainActivity.boardOperation(s: Server, stopping: Boolean, op: (Remote)->List<BoardChoice>) {
     val remote=s.link ?: return
     if(s.boardBusy) return
+    val tr=s.training
+    val wasForward=remote.forwardOnly
     s.boardBusy=true
-    s.boardNote=if(stopping) "正在停止服务…" else "正在启动并验证服务…"
+    tr?.choices=emptyList()
+    s.boardNote=if(stopping) "正在停止…" else "正在检查同目录服务…"
     refresh(s)
     pool.execute {
         val result=runCatching { op(remote) }
@@ -53,12 +56,66 @@ private fun MainActivity.boardOperation(s: Server, stopping: Boolean, op: (Remot
             if(isDestroyed || s.link!==remote) return@runOnUiThread
             s.boardBusy=false
             s.boardNote=result.fold(
-                { if(stopping) "成功 · 已停止服务和转发" else "成功 · TensorBoard 已就绪" },
+                { rows ->
+                    if(rows.isNotEmpty() && tr!=null) {
+                        tr.choices=rows
+                        if(prefs.getBoolean("relatedPopup",false) && s.training===tr && !isFinishing) {
+                            val options=rows.filter { it.port>0 }
+                            if(options.isNotEmpty()) {
+                                android.app.AlertDialog.Builder(this)
+                                    .setTitle("选择服务 · 仅转发")
+                                    .setItems(options.map { choiceLabel(it) }.toTypedArray()) { _, i ->
+                                        reuseBoard(s,tr,options[i])
+                                    }
+                                    .setNegativeButton("取消",null)
+                                    .show()
+                            } else {
+                                android.app.AlertDialog.Builder(this)
+                                    .setTitle("关联进程")
+                                    .setMessage("尚未确认监听，请稍后重新检测。")
+                                    .setPositiveButton("关闭",null)
+                                    .show()
+                            }
+                        }
+                        "请选择同目录服务。未确认监听的服务请稍后重新检测。"
+                    } else if(stopping) {
+                        if(wasForward)"成功 · 仅停止转发，保留远端服务" else "成功 · 已停止服务和转发"
+                    } else if(remote.forwardOnly)"成功 · 已复用同目录服务" else "成功 · TensorBoard 已就绪"
+                },
                 { "失败 · "+(it.message?.take(150) ?: "请检查服务状态") }
             )
             if(result.isFailure) notice(s.address.name+" · TensorBoard · "+s.boardNote)
             refresh(s)
         }
+    }
+}
+
+private fun MainActivity.boardCode():String = listOf("worker.py","mobile_board.py").joinToString("\n") {
+    assets.open(it).bufferedReader().use { stream -> stream.readText() }
+}
+
+private fun boardCommand(code:String,path:String,port:Int,mode:String,owner:String,env:String):String {
+    val args=listOf("import sys;ra_source=sys.argv.pop(1);exec(ra_source)",code,path,port.toString(),mode,owner,env,"")
+    return "exec python3 -I -u -B -c "+args.joinToString(" "){quote(it)}
+}
+
+private fun choiceLabel(choice:BoardChoice) =
+    "PID "+choice.pid+"  ·  "+(if(choice.port>0)"端口 "+choice.port else "未确认监听")
+
+private fun MainActivity.reuseBoard(s:Server,tr:Training,choice:BoardChoice) {
+    if(s.training!==tr || choice !in tr.choices || s.link?.serving==true || choice.port<=0)return
+    boardOperation(s,false) { link ->
+        val mode="reuse:"+choice.pid+":"+choice.identity
+        link.startBoard(boardCommand(boardCode(),tr.path,choice.port,mode,"",""),choice.port,tr.localChoice,false,true)
+        emptyList()
+    }
+}
+
+private fun MainActivity.choices(s:Server,tr:Training,f:LinearLayout) {
+    for(choice in tr.choices) {
+        val title=choiceLabel(choice)
+        if(choice.port<=0) f.label(title,13,SUB)
+        else f.button(title+"    复用") { reuseBoard(s,tr,choice) }
     }
 }
 
@@ -84,7 +141,12 @@ private fun MainActivity.board(s: Server,tr: Training) {
     val env=f.field("Conda 环境名（选填）",prefs.getString("env:"+s.address.id,"").orEmpty())
     val remote=f.field("远端端口（留空自动分配）")
     val local=f.field("手机端口（留空自动分配）")
-    f.label("仅限本机访问，浏览网页时请保持 SSH 连接。",13,SUB)
+    val popup=android.widget.CheckBox(this)
+    popup.text="启动时弹出关联进程窗口"
+    popup.isChecked=prefs.getBoolean("relatedPopup",false)
+    popup.setOnCheckedChangeListener { _, checked -> prefs.edit().putBoolean("relatedPopup",checked).apply() }
+    f.attach(popup)
+    f.label("检测到唯一可用服务时自动复用。仅限本机访问。",13,SUB)
     dialog("启动 TensorBoard",f,"启动并转发") {
         val rp=remote.text.toString().trim().ifBlank { "0" }.toIntOrNull() ?: -1
         val lp=local.text.toString().trim().ifBlank { "0" }.toIntOrNull() ?: -1
@@ -95,12 +157,27 @@ private fun MainActivity.board(s: Server,tr: Training) {
             false
         } else {
             prefs.edit().putBoolean(key,tmux).putString("env:"+s.address.id,name).apply()
+            tr.localChoice=lp
+            val ask=popup.isChecked
             boardOperation(s,false) { link ->
-                fun source(file:String)=assets.open(file).bufferedReader().use { it.readText() }
-                val code=source("worker.py")+"\n"+source("mobile_board.py")
-                val args=listOf("import sys;ra_source=sys.argv.pop(1);exec(ra_source)",code,tr.path,rp.toString(),
-                    if(tmux)"tmux" else "direct",owner,name,"")
-                link.startBoard("exec python3 -I -u -B -c "+args.joinToString(" "){quote(it)},rp,lp,tmux)
+                val code=boardCode()
+                val cmd=boardCommand(code,tr.path,0,if(tmux)"scan-tmux" else "scan",owner,"")
+                val line=link.exec(cmd).lineSequence().firstOrNull { it.startsWith("RA_FOUND ") }
+                    ?:error("检测失败，请检查日志目录与 Python 3")
+                val report=org.json.JSONArray(line.removePrefix("RA_FOUND "))
+                val rows=List(report.length()) { index ->
+                    val it=report.getJSONObject(index)
+                    BoardChoice(it.getInt("pid"),it.getInt("port"),it.getString("identity"))
+                }
+                val choice=rows.singleOrNull()
+                if(rows.isNotEmpty() && (ask || choice==null || choice.port<=0 || rp!=0 && choice.port!=rp)) {
+                    rows
+                } else {
+                    val port=choice?.port?:rp
+                    val mode=if(choice!=null)"reuse:"+choice.pid+":"+choice.identity else if(tmux)"tmux" else "direct"
+                    link.startBoard(boardCommand(code,tr.path,port,mode,owner,if(choice==null)name else ""),port,lp,tmux && choice==null,choice!=null)
+                    emptyList()
+                }
             }
             true
         }
@@ -132,17 +209,18 @@ fun MainActivity.training(body: LinearLayout,s: Server) = with(body) {
                 attach(android.widget.ProgressBar(context))
             } else if(link?.serving==true) {
                 val url="http://127.0.0.1:"+link.localPort+"/"
-                label((if(link.persistent)"tmux 常驻" else "SSH 直连")+"  ·  "+link.actualPort+" → "+link.localPort,14,TEAL,true)
+                label((if(link.forwardOnly)"仅转发" else if(link.persistent)"tmux 常驻" else "SSH 直连")+"  ·  "+link.actualPort+" → "+link.localPort,14,TEAL,true)
                 label(url,16,INK,true).setTextIsSelectable(true)
                 row {
                     button("在浏览器中打开",true,1f) {
                         runCatching { startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url))) }.onFailure { toast("未找到浏览器") }
                     }
-                    button("停止") { boardOperation(s,true) { it.stopBoard() } }
+                    button(if(link.forwardOnly)"停止转发" else "停止") { boardOperation(s,true) { it.stopBoard();emptyList() } }
                 }
-                label("浏览时保持 SSH 连接。停止服务后可切换启动方式。",13,SUB)
+                label(if(link.forwardOnly)"停止转发会保留远端服务。" else "浏览时保持 SSH 连接。停止服务后可切换启动方式。",13,SUB)
             } else {
-                button("启动并生成链接",true) { board(s,tr) }
+                choices(s,tr,this)
+                button(if(tr.choices.isEmpty()) "启动并生成链接" else "重新检测",true) { board(s,tr) }
                 button("更换日志目录") { logDirectory(s) }
             }
         }

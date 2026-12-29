@@ -202,7 +202,7 @@ def same(now, item):
     )
 
 
-def act(item, port, force):
+def act(item, port, force, validate=None):
     pid = int(item["pid"])
     fd = None
     try:
@@ -218,6 +218,8 @@ def act(item, port, force):
             return "身份已变化，已跳过"
         if now["name"] in PROTECTED:
             return "受保护的进程"
+        if validate and not validate(now):
+            return "关联已变化，已跳过"
         if port:
             owner = inspect_port(port)
             if owner.get("pid") != pid or not same(owner, item):
@@ -805,6 +807,7 @@ def writable_disks():
     import re
     import shutil
     paths = [("/", "/"), ("~", os.path.expanduser("~"))]
+    devices = {}
     missing = False
     try:
         with open("/proc/self/mountinfo", errors="replace") as mounts:
@@ -815,6 +818,8 @@ def writable_disks():
                     missing = True
                     continue
                 fs, source = right[:2]
+                if source.startswith("/dev/"):
+                    devices.setdefault(left[2], source[:128])
                 if "ro" in left[5].split(",") or fs in ("squashfs", "iso9660", "tmpfs", "devtmpfs", "proc", "sysfs", "ramfs", "autofs"):
                     continue
                 target = re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), left[4])
@@ -842,7 +847,8 @@ def writable_disks():
             if len(disks) == 128:
                 missing = True
                 break
-            disks.append([mount[:512], max(0, size.free), size.total, size.used])
+            device = devices.get("%s:%s" % (os.major(st.st_dev), os.minor(st.st_dev)), "")
+            disks.append([mount[:512], max(0, size.free), size.total, size.used, device])
             seen.add(st.st_dev)
         except OSError:
             missing = True

@@ -36,6 +36,63 @@ def digest(path):
     return h.digest()
 
 
+def local_volumes():
+    """Enumerate local writable targets in a worker, skipping network mounts."""
+    home = Path.home()
+    roots = [home]
+    if os.name == "nt":
+        import ctypes
+
+        api = ctypes.windll.kernel32
+        mask = api.GetLogicalDrives()
+        for i in range(26):
+            if mask & (1 << i):
+                root = Path(chr(65 + i) + ":\\")
+                if api.GetDriveTypeW(str(root)) in (2, 3):
+                    roots.append(root)
+    else:
+        try:
+            with open("/proc/self/mountinfo", errors="replace") as table:
+                for row in table:
+                    before, _, after = row.partition(" - ")
+                    fields, info = before.split(), after.split()
+                    if (
+                        len(fields) > 5
+                        and len(info) > 1
+                        and info[1].startswith("/dev/")
+                        and "ro" not in fields[5].split(",")
+                    ):
+                        path = Path(
+                            re.sub(
+                                r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), fields[4]
+                            )
+                        )
+                        if not str(path).startswith(
+                            ("/proc/", "/sys/", "/dev/", "/var/lib/")
+                        ):
+                            roots.append(path)
+                    if len(roots) >= 128:
+                        break
+        except OSError:
+            pass
+    result = {}
+    for p in roots:
+        try:
+            if not p.is_dir() or not os.access(p, os.W_OK):
+                continue
+            dev = p.stat().st_dev
+            if dev in result:
+                continue
+            usage = shutil.disk_usage(p)
+            if usage.total and not (
+                os.name != "nt" and os.statvfs(p).f_flag & os.ST_RDONLY
+            ):
+                result[dev] = (p, usage.free, usage.total)
+        except OSError:
+            pass
+    return list(result.values())
+
+
 def validate(a, b):
     if (
         not a.is_absolute()

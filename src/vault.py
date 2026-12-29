@@ -79,6 +79,23 @@ class Vault:
             return self.linux(tag, operation, data)
         raise VaultError()
 
+    def api_key(self, slot, url, operation, value=None):
+        """Keep API credentials separate from SSH and bound to the exact endpoint."""
+        try:
+            if not re.fullmatch("[0-9a-f]{32}", slot):
+                raise VaultError()
+            tag = hashlib.sha256(json.dumps(["api",slot,url]).encode()).hexdigest()
+            if sys.platform == "win32":
+                call = self.windows
+            elif sys.platform.startswith("linux"):
+                call = self.linux
+            else:
+                raise VaultError()
+            raw = call(tag, operation, value.encode() if value else None)
+            return raw.decode() if raw else ""
+        except Exception:
+            raise VaultError() from None
+
     def windows(self, tag, operation, data):
         import win32crypt
 

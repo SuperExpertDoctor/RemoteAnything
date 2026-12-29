@@ -24,7 +24,7 @@
 
 ## 下载与安装
 
-**v1.10.0**　[异常复核与成员管理](#共享服务器与异常复核) · [内置综合看板](#训练看板与实验对比) · [进程管理](#进程管理) · [Git 工作区](#git-graph) · [生成示例日志](src/examples/training_log.py)
+**v1.11.0**　[文本表格](#文本指标与配置对比) · [异常复核与成员管理](#共享服务器与异常复核) · [内置综合看板](#训练看板与实验对比) · [进程管理](#进程管理) · [Git 工作区](#git-graph) · [生成示例日志](src/examples/training_log.py)
 
 | 平台 | 下载与使用 |
 | --- | --- |
@@ -223,6 +223,20 @@ python src/examples/training_log.py ./demo/tf-logs
 
 </details>
 
+### 文本指标与配置对比
+
+打开 `config/train/text_summary` 可对照 [示例日志](src/examples/training_log.py) 中三组实验的学习率、批大小和随机种子。点卡片右上角的放大按钮，在表格中搜索字段或值，勾选 **仅看差异** 查看与首组实验不同的字段。
+
+[![使用示例事件文件对照三个实验的配置](src/screenshots/text-summary.png)](https://superexpertdoctor.github.io/RemoteAnything.github.io/tensorboard.html#text)
+
+| 展示方式 | 如何使用 |
+| --- | --- |
+| **自动展示**（默认） | JSON 对象按字段展开，对象数组按记录显示。规整的矩阵、文本张量、Markdown 表格和简单键值配置也能转成表格。 |
+| **表格** | 适合核对配置和评估明细。结构不一致、JSON 键名重复或记录被截断时，显示原因并保留原文。 |
+| **原文** | 直接查看所选实验、当前 Step 对应的文本。桌面放大视图可复制原文、导出筛选后的 CSV。 |
+
+内置看板只做本地展示，不改写远端事件文件，也不调用 AI。每条文本先读取最多 8 KiB，符合条件的长文本可按需读取完整记录，最大 256 KiB。移动端在 **训练 → 综合看板** 使用同样的展示方式，宽表可横向滚动。
+
 ### TensorBoard 连接
 
 在远端为实验准备好已安装 TensorBoard 的 Conda 环境，并确认服务器允许 SSH TCP 转发。远端和本地端口都可留给程序自动分配，也可独立指定。
@@ -234,10 +248,18 @@ python src/examples/training_log.py ./demo/tf-logs
 <details>
 <summary><b>启动与转发</b>　Conda 路径、端口检测及转发现有服务</summary>
 
+**日志目录关联进程**　启动时弹窗默认关闭。客户端遇到唯一、可核实且与指定端口匹配的同目录服务时只建立转发。存在多个服务、端口不匹配或监听未确认时会暂停，点实验名在详情中选择或重新检测。停止转发会保留原服务。
+
+桌面在 **设置 → 训练可视化** 可打开 **启动时弹出关联进程窗口**，也可以从 **实例管理 → … → 关联进程管理** 手动检查。移动端在链接页调整启动弹窗，在 **综合看板 → 关联进程** 查看服务和写入进程。
+
+- 点某行 **复用** 可转发该服务。复用前会核对 PID、启动时间、目录和监听端口。仅需访问网页时不用勾选进程。
+- **训练与日志写入进程** 显示当前 SSH 用户以可写方式打开该目录或子目录中事件文件的进程。文件修改时间只表示文件最近更新的时间。采样时已关闭文件的程序、无权读取的进程可能不在列表中。无法确认的启动方式显示为 `-`。
+- 勾选后点 **结束所选进程**，按 PID 核对并确认。中断写入任务可能丢失未保存的训练进度。客户端先请求正常退出，刷新后仍在运行的目标可重新勾选并单独确认 **强制结束**。若检测到身份或目录关联变化，客户端会跳过该进程。不会删除事件文件。
+
 点击实验名称可展开完整路径、托管会话和本地链接。**最近使用** 从已存任务中查找上次打开的目录。移除任务不会删除服务器上的事件文件。
 
 - **tmux 后台常驻** 为每个目录建立独立会话。断开 SSH 或退出客户端会保留后台服务。下次连接时检查实际目录、进程和监听端口，选择 **恢复连接** 可复用服务。运行中若确认原会话已消失，客户端会尝试重新启动，限制短时间内反复重启。
-- **SSH 直连** 适合没有 tmux 的服务器。TensorBoard 随 SSH 会话结束。已有的外部实例经确认后仅做转发，停止转发保留原进程。
+- **SSH 直连** 适合没有 tmux 的服务器。TensorBoard 随 SSH 会话结束。复用已有外部实例时仅做转发，停止转发保留原进程。
 
 手动命名的任务保留原名，旧版“默认实验”会自动采用日志目录的父目录名。实例列表会显示环境名或环境路径。只有在线时才能添加任务。每个任务可单独填写 Conda 程序路径，例如 `~/miniconda3/bin/conda`，留空时自动查找。
 
@@ -261,7 +283,7 @@ python src/examples/training_log.py ./demo/tf-logs
 
 ## 监视规则与告警
 
-**磁盘空间**　在设置的 **资源告警** 中，默认当同一服务器上所有受监测可写磁盘的可用空间连续 3 次低于 5 GiB 时提醒。可以改为至少 N 块，阈值设为 0 时只计算剩余 0 B 的磁盘。同一文件系统重复挂载只计一次，缺失数据不会被当作满盘。恢复后再次达到条件才会重新提醒。
+**磁盘空间**　在 **设置 → 资源告警** 中选择全局默认或指定服务器，查看各挂载点的占用条和可用空间。支持全部可写盘或手动勾选。默认当同一服务器上所有受监测可写磁盘的可用空间连续 3 次低于 5 GiB 时提醒。可以改为至少 N 块，阈值设为 0 时只计算剩余 0 B 的磁盘。同一文件系统重复挂载只计一次，缺失数据不会被当作满盘。恢复后再次达到条件才会重新提醒。
 
 **可用 GPU** 包括采样正常的忙碌显卡。**空闲 GPU** 还要同时满足利用率与显存条件，默认上限为 **5%** 和 **1 GiB**。修改阈值后，雷达会立即重新统计。
 
@@ -334,7 +356,7 @@ python src/examples/training_log.py ./demo/tf-logs
 
 1. 在 **用户管理** 登记 `/data/team/lin`。名称留空时显示 `lin`。目录归属用于统计，修改登记不会改变远端账号或文件权限。
 2. 在 **进程管理 → 任务管理** 展开主进程与工作进程，查看启动来源、运行时长以及任务合计的显存与内存。整卡利用率可能包含别人的任务。
-3. 在 **设置 → 采样与存储** 选择采样库和日志位置。启用持续记录后可在 **进程历史** 按启动时间或运行区间查看近 24 小时、7 天、30 天或自定义时间段，导出 XLSX、CSV 或 JSON。仅记录客户端在线且有权读取的样本，退出时间按最后存活与首次消失之间的区间理解。
+3. 在 **设置 → 采样与存储** 中选本机硬盘或分别浏览采样库和日志目录。可选择复制旧数据，校验通过后切换，原文件保留。启用持续记录后可在 **进程历史** 按启动时间或运行区间查看近 24 小时、7 天、30 天或自定义时间段，导出 XLSX、CSV 或 JSON。仅记录客户端在线且有权读取的样本，退出时间按最后存活与首次消失之间的区间理解。
 4. 在 **管理规则** 选择任务、进程或成员，添加条件，设置持续时间和冷却时间。可先试算，再启用。触发后打开 **异常事件**，核对实测值、阈值和规则版本。窗口打开时可点应用内提醒，最小化至托盘后接收系统通知。
 5. 在 **处置记录** 追溯处理结果。只有本客户端启动并明确授权的任务，才允许已授权规则在宽限期后请求正常退出。可在倒计时结束前取消。采样中断或目标身份变化会阻止自动处置。
 
@@ -342,9 +364,10 @@ python src/examples/training_log.py ./demo/tf-logs
 
 **默认关闭。** 人工复核、采样、规则和通知可独立使用。分析结果只供参考，模型没有执行命令或结束进程的权限。
 
-- **Windows / Linux** 启动后在后台查找 Codex CLI、Claude Code、Gemini CLI 和 OpenCode，检查本地版本。在 [设置 → CLI 与连接测试](https://superexpertdoctor.github.io/RemoteAnything.github.io/settings.html#ai) 逐项测试网络和真实模型应答。首次分析前自动校验，成功结果缓存 5 分钟。
-- **Android / HarmonyOS / iOS** 打开 [更多 → 进程管理 → 齿轮 → AI 管理](https://superexpertdoctor.github.io/RemoteAnything.github.io/mobile.html#review)，填写可信的 HTTPS API URL、模型与 API Key，测试后应用。密钥仅在本次工作区使用。
-- 自动分析需要单独启用并允许对应规则。分析发送数值证据、阈值与持续时间。桌面自定义偏好或草案请求中请勿输入口令、私钥或个人信息。测试和分析可能使用模型额度。
+1. 桌面打开 [设置 → AI 管理](https://superexpertdoctor.github.io/RemoteAnything.github.io/settings.html#ai)，手机打开 [进程管理 → 齿轮 → AI 管理](https://superexpertdoctor.github.io/RemoteAnything.github.io/mobile.html#review)。各平台统一使用兼容 Chat Completions 的 HTTPS URL 和 API Key，旧版桌面 CLI 配置需要重新设置。
+2. 填写服务根地址（如 `https://api.example.com/v1`）或完整的 `/chat/completions` 地址。模型留空时会尝试从 `/models` 获取，服务不支持时手动填写。点击 **测试连接** 核对网络、凭据与实际模型响应。测试与正式请求都可能产生费用。
+3. 测试通过后主动打开 **启用 AI 管理**。桌面可选择系统凭据库或仅本次会话，移动端密钥仅在本次工作区使用。移动端还需点 **应用**。分析前会重新校验超过 5 分钟的连接测试结果。
+4. **持续异常时自动分析** 仅处理已授权的规则，关闭后可手动复核。**弹出 AI 分析结果** 默认关闭。分析发送数值证据、阈值与持续时间，桌面的分析偏好和规则草案描述也会发送给所选服务。请勿填写口令、私钥或个人信息。
 
 ## 远端文件与开发工具
 
@@ -455,7 +478,7 @@ python src/examples/training_log.py ./demo/tf-logs
 <details>
 <summary><b>日志与清理</b>　单个连接的容量上限、格式化配置与存档清理</summary>
 
-在 **设置 → 日志管理** 中选择服务器连接，单独指定容量。每个主机、用户名、SSH 端口组合共用一个文件，汇总 SSH、TensorBoard、告警、终端和文件传输事件，不记录终端输入或输出正文。默认每个文件 1024 KiB，可设为 64 至 4096 KiB。按时间顺序向文件末尾追加，达到上限时移除最早的完整记录。旧版混合日志保留在“应用事件与旧版日志”中。手动保存的快照和远端 TensorBoard 事件文件不参与清理。
+在 **设置 → 日志管理** 中选择服务器连接，单独指定容量。每个主机、用户名、SSH 端口组合共用一个文件，汇总 SSH、TensorBoard、告警、终端和文件传输事件，不记录终端输入或输出正文。默认每个文件 1 MiB，允许设置 64 KiB 至 1 GiB，可选常用容量或按 KiB 输入。按时间顺序向文件末尾追加，达到上限时移除最早的完整记录。旧版混合日志保留在“应用事件与旧版日志”中。手动保存的快照和远端 TensorBoard 事件文件不参与清理。
 
 以下操作会先弹窗说明范围，默认取消，确认清理后不可复原。
 
@@ -566,10 +589,10 @@ python src/build.py --installers
 [linux-bin]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-linux-x86_64
 [ios-ipa]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-iOS-arm64-unsigned.ipa
 [ios-sim]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-iOS-Simulator-universal.zip
-[harmony-app]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.10.0/RemoteAnything-HarmonyOS-DevEco26-arm64-unsigned-APP.zip
-[harmony-project]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.10.0/RemoteAnything-HarmonyOS-DevEco26-project.zip
-[harmony-hap]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.10.0/RemoteAnything-HarmonyOS-DevEco26-arm64-unsigned.hap
-[harmony-check]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.10.0/SHA256SUMS-HarmonyOS-DevEco26.txt
+[harmony-app]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.11.0/RemoteAnything-HarmonyOS-DevEco26-arm64-unsigned-APP.zip
+[harmony-project]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.11.0/RemoteAnything-HarmonyOS-DevEco26-project.zip
+[harmony-hap]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.11.0/RemoteAnything-HarmonyOS-DevEco26-arm64-unsigned.hap
+[harmony-check]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.11.0/SHA256SUMS-HarmonyOS-DevEco26.txt
 [mobile-check]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/SHA256SUMS-mobile.txt
 [android-apk]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-Android-debug.apk
 [android-sha]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-Android-debug.apk.sha256

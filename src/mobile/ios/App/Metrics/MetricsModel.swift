@@ -1,6 +1,12 @@
 import Foundation
 import Combine
 
+struct BoardCandidate: Decodable, Identifiable, Sendable {
+    let pid, port: Int
+    let identity: String
+    var id: String { identity }
+}
+
 struct BoardOptions {
     var conda = ""
     var executable = ""
@@ -17,7 +23,7 @@ struct BoardOptions {
         return number
     }
 
-    func prepare(path: String, remote: RemoteClient) async throws -> (command: String, server: Int, local: Int) {
+    func prepare(path: String, remote: RemoteClient, picked: BoardCandidate?, ask: Bool) async throws -> (command: String, server: Int, local: Int, choices: [BoardCandidate], forward: Bool) {
         let server = try port(remotePort), local = try port(localPort)
         let env = conda.trimmingCharacters(in: .whitespacesAndNewlines)
         let binary = executable.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -25,7 +31,7 @@ struct BoardOptions {
               !path.isEmpty, ![env, binary, path].contains(where: { $0.contains("\0") }) else {
             throw MetricsFailure("请检查日志目录和 Conda 配置。")
         }
-        if remote.demo { return ("", server, local) }
+        if remote.demo { return ("", server, local, [], false) }
         func resource(_ name: String) throws -> String {
             guard let file = Bundle.main.url(forResource: name, withExtension: "py") else {
                 throw MetricsFailure("缺少 TensorBoard 组件")
@@ -36,15 +42,36 @@ struct BoardOptions {
         let key = "tensorboard-owner"
         let owner = UserDefaults.standard.string(forKey: key) ?? UUID().uuidString
         UserDefaults.standard.set(owner, forKey: key)
-        let args = ["import sys;ra_source=sys.argv.pop(1);exec(ra_source)", program,
-                    path, String(server), persistent ? "tmux" : "direct", owner, env, binary]
-        return ("exec python3 -I -u -B -c " + args.map(MonitorScripts.quote).joined(separator: " "), server, local)
+        func command(_ port: Int, _ mode: String, _ environment: String) -> String {
+            let args = ["import sys;ra_source=sys.argv.pop(1);exec(ra_source)", program,
+                        path, String(port), mode, owner, environment, binary]
+            return "exec python3 -I -u -B -c " + args.map(MonitorScripts.quote).joined(separator: " ")
+        }
+        var selected = picked
+        if selected == nil {
+            let output = try await remote.exec(command(0, persistent ? "scan-tmux" : "scan", ""))
+            guard let line = output.split(separator: "\n").first(where: { $0.hasPrefix("RA_FOUND ") }) else {
+                throw MetricsFailure("检测失败，请检查日志目录和 Python 3")
+            }
+            let choices = try JSONDecoder().decode([BoardCandidate].self, from: Data(line.dropFirst(9).utf8))
+            if let only = choices.first {
+                if ask || choices.count > 1 || only.port == 0 || (server > 0 && only.port != server) {
+                    return ("", server, local, choices, false)
+                }
+                selected = only
+            }
+        }
+        if let entry = selected {
+            return (command(entry.port, "reuse:\(entry.pid):\(entry.identity)", ""), entry.port, local, [], true)
+        }
+        return (command(server, persistent ? "tmux" : "direct", env), server, local, [], false)
     }
 }
 
 struct BoardEndpoint {
     let remote: Int
     let local: Int
+    let forward: Bool
     var url: URL? { URL(string: "http://127.0.0.1:\(local)/") }
 }
 
@@ -72,6 +99,7 @@ final class MetricsModel: ObservableObject {
     @Published var smooth = 0.65
     @Published var rawOverlay = true
     @Published var options = BoardOptions()
+    @Published private(set) var choices: [BoardCandidate] = []
     @Published private(set) var endpoint: BoardEndpoint?
     @Published private(set) var boardBusy = false
     @Published private(set) var boardIssue: String? {
@@ -150,6 +178,7 @@ final class MetricsModel: ObservableObject {
         let directory = path.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !directory.isEmpty, directory.utf8.count <= 4096, !directory.contains("\0"),
               !boardBusy, endpoint == nil else { return false }
+        choices = []
         self.path = directory
         self.recursive = recursive
         clearTraining()
@@ -274,7 +303,7 @@ final class MetricsModel: ObservableObject {
         String(format: "%.5g", value)
     }
 
-    func start(_ remote: RemoteClient) async {
+    func start(_ remote: RemoteClient, picked: BoardCandidate? = nil) async {
         guard !boardBusy, endpoint == nil else { return }
         let token = session
         boardBusy = true
@@ -282,16 +311,18 @@ final class MetricsModel: ObservableObject {
         defer { if token == session { boardBusy = false } }
         var launched = false
         do {
-            let launch = try await options.prepare(path: path, remote: remote)
+            choices = []
+            let launch = try await options.prepare(path: path, remote: remote, picked: picked, ask: UserDefaults.standard.bool(forKey: "relatedPopup"))
             guard session == token else { return }
             try Task.checkCancellation()
+            if !launch.choices.isEmpty { choices = launch.choices; return }
             let port = try await remote.startBoard(command: launch.command, remote: launch.server, local: launch.local)
             launched = true
             guard session == token else { return }
             let assigned = try await remote.waitForBoard(remote: launch.server)
             try Task.checkCancellation()
             guard session == token else { return }
-            endpoint = BoardEndpoint(remote: assigned, local: port)
+            endpoint = BoardEndpoint(remote: assigned, local: port, forward: launch.forward)
         } catch {
             guard session == token else { return }
             if launched { try? await remote.stopBoard() }
@@ -336,6 +367,7 @@ final class MetricsModel: ObservableObject {
         delayMS = 0
         chosenGPU = ""
         endpoint = nil
+        choices = []
         boardBusy = false
         boardIssue = nil
         unpin()

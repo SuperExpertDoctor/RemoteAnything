@@ -73,7 +73,10 @@ class MetricLine private constructor(private val steps: LongArray, private val v
     }
 }
 
+data class BoardChoice(val pid:Int, val port:Int, val identity:String)
 class Training(val path: String) {
+    var choices:List<BoardChoice> = emptyList()
+    var localChoice=0
     var cursor = JSONObject()
     var lines: Map<Series,MetricLine> = emptyMap()
         private set

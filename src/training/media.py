@@ -38,6 +38,10 @@ class Preview:
 
 
 def decode(raw, fmt, cancel):
+    if fmt == "utf8":
+        if len(raw) > 256 * 1024:
+            raise ValueError("文本超过大小限制")
+        return Preview(raw, [], [])
     if fmt == "wav":
         with wave.open(io.BytesIO(raw)) as f:
             if not (
@@ -153,7 +157,7 @@ class MediaPool(QObject):
             loc["offset"],
             loc["crc"],
             loc["index"],
-            loc["slot"],
+            loc["slot"], loc.get("format", ""),
         )
         found = self.items.get(key)
         if found is not None:

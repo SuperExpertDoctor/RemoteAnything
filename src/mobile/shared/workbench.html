@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-KVn7H0gJb0iQdN4GYMI9o3DFmb9bKM9bhkoub5cWLkc='; img-src blob: data:; media-src blob: data:; base-uri 'none'; form-action 'none'; frame-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-/nHRs1TvnyeftFzOTrQsfCB/ktkERaQ4c8r7YaF8Tp0='; img-src blob: data:; media-src blob: data:; base-uri 'none'; form-action 'none'; frame-src 'none'">
 <title>RemoteAnything</title>
 <style>
 :root{color-scheme:light dark;--bg:#f3f6fc;--paper:#fff;--ink:#162949;--muted:#566987;--rule:#dce4f2;--brand:#3058e3;--tint:#ebf0ff;--ok:#037768;--bad:#ba2740;--soft:#e3f7f1;--danger:#ffedf1;--dark:#121e35;--f:15px}
@@ -247,6 +247,8 @@ button.opsIcon{padding:8px;min-width:43px}
   .opsReview .opsTrail{grid-template-columns:minmax(0,1fr);gap:2px}
 }
 @media(max-width:365px){.opsStats{gap:4px}.opsStats .stat{padding:7px}.opsStats small{font-size:11px}.opsBar button{padding:5px 9px}.opsSignal{padding:9px}}
+.driveRow{display:grid;gap:7px;min-width:0;overflow-wrap:anywhere}.driveTrack{height:6px;border-radius:10px;background:var(--rule);overflow:hidden}.driveTrack div{height:100%;background:var(--brand);border-radius:10px}
+.textPanel,.textGrid{min-width:0;max-width:100%}.textPanel .seg{width:100%;min-width:0}.textPanel .seg button{min-width:0;padding:7px 3px}.textGrid{max-height:42vh;overscroll-behavior:contain}.textGrid td,.textGrid th{white-space:normal;overflow-wrap:anywhere;min-width:6em;max-width:20em}.textGrid th{z-index:1}.textBranch{background:var(--bg);padding:0 10px}.textBranch button{white-space:normal;text-align:left;overflow-wrap:anywhere}.textDiff{color:var(--brand);background:var(--tint);font-weight:600}.textRaw{white-space:pre-wrap;overflow:auto;max-height:32vh;overflow-wrap:anywhere;user-select:text;-webkit-user-select:text;background:var(--bg);border-radius:10px;padding:12px;font:13px/1.55 ui-monospace,monospace}.dialog .textRaw{max-height:55vh}
 </style>
 </head>
 <body>
@@ -493,10 +495,10 @@ async function download(loc,needed){
   if(loc.bytes>5*1024*1024)throw new Error('素材超过 5 MiB，请打开 TensorBoard 网页');
   const reply=await request('events','media',{path:logPath,recursive:true,media:loc},'',false,needed);
   if(!needed())throw new Error('cancel');
-  if(!['png','jpeg','jpg','webp','gif','wav'].includes(reply.format))throw new Error('暂不支持该格式');
+  if(!['png','jpeg','jpg','webp','gif','wav','utf8'].includes(reply.format))throw new Error('暂不支持该格式');
   const bytes=binary(reply.data);
   if(bytes.length!==loc.bytes)throw new Error('素材已更新');
-  if(!['gif','wav'].includes(reply.format))validateImage(bytes,reply.format);
+  if(!['gif','wav','utf8'].includes(reply.format))validateImage(bytes,reply.format);
   while(cache.size&&(cache.size>=10||totalBytes+bytes.length>8*1024*1024)){
     const oldest=cache.keys().next().value;totalBytes-=cache.get(oldest).length;cache.delete(oldest);
   }
@@ -696,7 +698,7 @@ function merge(data){
 }
 function resetLog(path){
   ++readId;clearTimeout(timer);clearMedia();logPath=path;
-  sources.clear();chosen.clear();allRuns.clear();expanded.clear();steps=[];stepAt=null;branch=single=metricType=search=summary='';
+  textModes.clear();sources.clear();chosen.clear();allRuns.clear();expanded.clear();steps=[];stepAt=null;branch=single=metricType=search=summary='';
   truncated=false;state={};seriesCount=pointCount=mediaBytes=0;showMore=10;
 }
 async function sync(manual=false){
@@ -720,6 +722,70 @@ async function sync(manual=false){
   }catch(e){if(token===readId){failure(e,'读取训练日志');delay=20000}}
   finally{if(token===readId)schedule(()=>sync(),delay)}
 }
+function relatedSheet(folder){
+  if(!folder||folder!==logPath)throw new Error('请先读取要检查的日志目录');
+  const list=stack(),actions=flow(),msg=note(''),result=stack(),pop=modal('关联进程',[txt(folder,'wrap'),msg,list,result,actions]);
+  const canUse=()=>pop.inner.isConnected&&live&&logPath===folder;
+  let active=false;
+  const selected=new Set(),remaining=new Set();
+  const key=r=>JSON.stringify([r.boot,r.uid,r.pid,r.start,r.kind,r.directory,r.port,r.configured]);
+  const refresh=()=>btn('重新检测',scan);
+  function paint(){
+    const items=[...selected];
+    content(actions,refresh(),btn('请求退出'+(items.length?' ('+items.length+')':''),()=>stop(items,false),'warn',!items.length||items.length>64));
+    if(items.length&&items.every(item=>remaining.has(key(item))))actions.append(btn('强制结束',()=>stop(items,true),'warn'));
+    if(items.length>64)actions.append(note('一次最多选择 64 个进程'));
+  }
+  async function scan(){
+    if(active||!canUse())return;
+    active=true;selected.clear();content(actions);content(list);msg.textContent='正在核对进程与目录…';
+    try{
+      const x=await request('related','scan',{folder},'',false,canUse);
+      if(!canUse())return;
+      msg.textContent=x.partial?'仅显示已核实的进程，部分数据不可用。':'仅列出当前账号下已核实的进程';
+      for(const kind of ['board','writer']){
+        const rows=x.rows.filter(r=>r.kind===kind);
+        if(!rows.length)continue;
+        const sub=stack(spread(h(kind==='board'?'TensorBoard 服务':'事件文件写入进程'),badge(rows.length)));
+        if(kind==='writer')sub.append(note('退出写入进程可能中断训练，丢失尚未保存的数据。'));
+        for(const r of rows){
+          const name=r.script||r.name||'-';
+          sub.append(card(spread(check('PID '+r.pid,false,on=>{if(on)selected.add(r);else selected.delete(r);paint()}),
+            badge(kind==='board'?'端口 '+(r.port||'-'):'正在写入',kind==='board'?'ok':'')),
+            txt(name,'wrap'),note((r.user||'-')+' · '+(r.origin&&r.origin!=='unknown'?r.origin:'-')),kind==='writer'?txt(r.files?.[0]||'-','wrap'):null));
+        }
+        list.append(sub);
+      }
+      if(!x.rows.length)list.append(blank(x.partial?'未能确认关联进程':'未发现关联进程'));
+      paint();
+    }catch(e){if(canUse()){msg.textContent='检测失败 · '+e.message;content(actions,refresh());failure(e,'检测关联进程')}}
+    finally{active=false}
+  }
+  async function stop(items,force){
+    if(active||!canUse()||!items.length||items.length>64||force&&!items.every(r=>remaining.has(key(r))))return;
+    const writers=items.filter(r=>r.kind==='writer'),label=force?'强制结束':'请求退出';
+    if(!await ask(label+'所选进程',stack(txt(folder,'wrap'),...items.map(r=>txt('PID '+r.pid+' · '+(r.script||r.name||'-'),'wrap')),
+      note(force?'强制结束无法保存尚未写入的数据。':'只操作本次勾选的进程，其他连接也可能受到影响。')),label,true))return;
+    if(writers.length&&!await ask('可能中断训练','所选 '+writers.length+' 个进程仍在写入事件文件，未保存的训练进度可能丢失。','确认中断训练',true))return;
+    if(!canUse())return;
+    active=true;content(actions);content(list);content(result);msg.textContent='正在重新核对进程身份…';
+    try{
+      const targets=items.map(({pid,uid,name,start,boot,kind,directory,port,configured})=>({pid,uid,name,start,boot,kind,directory,port,configured}));
+      const out=await request('related','stop',{folder,items:targets,force},'',false,canUse);
+      if(!canUse())return;
+      remaining.clear();
+      for(const r of out){
+        const target=items.find(x=>x.pid===r.pid);
+        if(!force&&target&&r.state==='仍在运行')remaining.add(key(target));
+        result.append(txt('PID '+r.pid+' · '+r.state,'wrap'));
+      }
+      const success=out.length===items.length&&out.every(r=>r.state==='已退出');
+      if(success)feedback('所选进程已退出','ok');else failure(new Error('部分进程未退出，请核对结果'),label);
+    }catch(e){if(canUse()){content(result,txt('操作失败 · '+e.message,'wrap'));failure(e,label)}}
+    finally{active=false;if(canUse())await scan()}
+  }
+  return scan();
+}
 function openTraining(){
   const addr=input('远程 TensorBoard 日志目录',initialPath);
   function open(){
@@ -729,7 +795,7 @@ function openTraining(){
   }
   addr.onkeydown=e=>{if(e.key==='Enter')open()};
   const line=note('只读 · 通过 SSH 读取事件记录');line.id='syncStatus';
-  const setup=node('details','',node('summary','', '目录与筛选'),stack(card(row(addr,btn('读取',open,'main')),spread(line,ib('reload','同步日志',open))),controls));
+  const setup=node('details','',node('summary','', '目录与筛选'),stack(card(row(addr,btn('读取',open,'main')),spread(line,row(btn('关联进程',()=>relatedSheet(addr.value.trim()),'flat'),ib('reload','同步日志',open)))),controls));
   setup.id='setup';setup.open=true;setup.querySelector('summary').hidden=true;
   content(panel,setup,box('deck',filters,stack(info,cards)));
   if(initialPath)open();else content(controls,blank('填写日志目录后可查看多类型指标'));
@@ -839,7 +905,172 @@ function metricsTable(d,full){
   redraw();return stack(candidates.length?row(select(candidates.map(x=>[x.key,x.tag]),selected,v=>{selected=v;redraw()},'对照指标'),order):note('超参数记录'),holder);
 }
 
+// A Text Summary is untrusted input, never markup, navigation or instructions.
+const missingText=Symbol(), textModes=new Map();
+function formatValue(x){
+  return x===missingText?'-':typeof x==='string'?(x||'""'):JSON.stringify(x);
+}
+function parseText(v){
+  const raw=String(v.text??''),fallback=(warning='',kind='普通文本')=>({raw,kind,warning});
+  if(v.partial===true||v.partial==null&&new TextEncoder().encode(raw).length>=4096)return fallback('仅读取了部分内容，保留原文。','截断预览');
+  const matrix=(rows,kind)=>{
+    const count=rows[0].length;
+    if(count<1||count>32||rows.length>1024||count*rows.length>4096||!rows.every(r=>r.length===count))throw Error();
+    return {raw,kind,headers:Array.from({length:count},(_,i)=>String(i+1)),rows};
+  };
+  if(v.lengths){
+    try{
+      if(!Array.isArray(v.shape)||!Array.isArray(v.lengths)||v.lengths.length>1024||![1,2].includes(v.shape.length)||v.shape.some(n=>!Number.isInteger(n)||n<=0)||v.shape.reduce((a,b)=>a*b,1)!==v.lengths.length)throw Error();
+      const chars=Array.from(raw),cols=v.shape.length===2?v.shape[1]:1,rows=[];let pos=0;
+      for(const [i,n] of v.lengths.entries()){
+        if(!(Number.isInteger(n)&&n>=0&&pos+n<=chars.length))throw Error();
+        if(i%cols===0)rows.push([]);
+        rows.at(-1).push(chars.slice(pos,pos+n).join(''));pos+=n+1;
+      }
+      if(rows.flat().join('\n')!==raw)throw Error();
+      return matrix(rows,'文本张量');
+    }catch(_){return fallback('无法确认文本张量的表格结构。')}
+  }
+  const t=raw.trim();
+  if(/^[\[{]/.test(t)){
+    try{
+      const path=[];
+      // Guard depth, duplicate keys and integers JavaScript cannot represent.
+      for(const m of t.matchAll(/"(?:\\.|[^"\\])*"\s*:?|[{}\[\]]|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g)){
+        const token=m[0];
+        if(token==='{'||token==='['){if(path.length>=25)throw Error();path.push(new Set())}
+        else if(token==='}'||token===']')path.pop();
+        else if(token.endsWith(':')){
+          const k=JSON.parse(token.slice(0,-1)),seen=path.at(-1);
+          if(!k.trim()||k.length>512||seen.has(k))throw Error();seen.add(k);
+        }else if(token[0]!=='"'&&(!Number.isFinite(+token)||Number.isInteger(+token)&&!Number.isSafeInteger(+token)))throw Error()
+      }
+      const obj=JSON.parse(t),isObject=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
+      if(isObject(obj)&&Object.keys(obj).length){
+        const fields=new Map();
+        function add(o,p){
+          for(const [name,x] of Object.entries(o)){
+            const key=p.concat(name);
+            if(isObject(x)&&Object.keys(x).length)add(x,key);
+            else fields.set(JSON.stringify(key),x);
+            if(fields.size>1024)throw Error()
+          }
+        }
+        add(obj,[]);return {raw,kind:'JSON 对象',fields}
+      }
+      if(Array.isArray(obj)&&obj.length&&obj.length<=1024){
+        if(obj.every(isObject)){
+          const headers=[...new Set(obj.flatMap(o=>Object.keys(o)))];
+          if(headers.length&&headers.length<=32&&headers.length*obj.length<=4096)return {raw,kind:'JSON 对象数组',headers,rows:obj.map(o=>headers.map(k=>Object.hasOwn(o,k)?o[k]:missingText))}
+        }else if(obj.every(Array.isArray))return matrix(obj,'JSON 矩阵');
+        else if(obj.every(x=>!isObject(x)&&!Array.isArray(x)))return matrix(obj.map(x=>[x]),'JSON 数组')
+      }
+      return fallback('当前内容适合按原文查看。','JSON')
+    }catch(_){return fallback('无法可靠解析 JSON，保留原文。')}
+  }
+  const lines=t.split(/\r?\n/);
+  if(lines.length>=3&&lines.length<=1026&&lines.every(line=>line.includes('|'))){
+    const [headers,align,...rows]=lines.map(line=>line.trim().replace(/^\||\|$/g,'').replace(/\\\|/g,'\u0000').split('|').map(x=>x.trim().replace(/\u0000/g,'|')));
+    if(!t.includes('\u0000')&&headers.every(Boolean)&&headers.length>=2&&headers.length<=32&&lines.length*headers.length<=4096&&headers.length===align.length&&align.every(k=>/^:?-{3,}:?$/.test(k))&&rows.every(r=>r.length===headers.length))return {raw,kind:'Markdown 表格',headers,rows};
+  }
+  if(lines.length>=2&&lines.length<=1024){
+    const pairs=lines.map(line=>/^([a-zA-Z_][\w.-]{0,127}):[ \t]+([^!#|>&*\[\]{}].*)$/.exec(line));
+    if(pairs.every(Boolean)){
+      const fields=new Map(pairs.map(p=>[JSON.stringify([p[1]]),p[2]]));
+      if(fields.size===pairs.length)return {raw,kind:'键值配置',fields}
+    }
+  }
+  return fallback()
+}
+function textPreview(d,full){
+  const sources=linesOf(d).map(l=>({run:l.run,pt:before(l.values,step())})).filter(r=>r.pt);
+  if(!sources.length)return blank('该 Step 之前暂无样本');
+  let docs=sources.map(r=>parseText(r.pt[1])),pick=0,diff=false,more=full?80:6;
+  const container=box('stack textPanel'),toolbar=box('stack'),body=stack(),folded=new Set();
+  const search=input('搜索字段或值');search.maxLength=128;
+  const choose=select(sources.map((r,i)=>[String(i),(r.run||'默认实验')+' · Step '+r.pt[0]]),'0',v=>{pick=Number(v);redraw()},'实验记录');
+  const holder=box('stack'),qbox=row(search);
+  const raw=()=>{const orig=box('textRaw',docs[pick].raw);orig.tabIndex=0;return orig};
+  function redraw(){
+    const mode=textModes.get(d.key)||'auto',doc=docs[pick];
+    const modes=segment([['auto','自动展示'],['table','表格'],['raw','原文']],mode,v=>{textModes.set(d.key,v);redraw()});
+    const allObj=docs.every(x=>x.fields);
+    const keys=allObj?[...new Set(docs.flatMap(x=>[...x.fields.keys()]))]:[];
+    const multi=mode!=='raw'&&allObj&&docs.length>1&&keys.length<=1024;
+    const table=mode!=='raw'&&(doc.headers||doc.fields);
+    const details=flow(badge(doc.kind),note('Step '+sources[pick].pt[0]));
+    content(toolbar,modes,(!multi&&docs.length>1)?choose:null);
+    // Keep the search control mounted so the soft keyboard and IME keep focus.
+    qbox.hidden=!(full&&table);
+    if(!body.parentNode){if(full)holder.append(qbox);holder.append(body)}
+    if(!table){
+      content(body,details,(doc.warning||mode==='table')?note(doc.warning||'无法可靠识别表格，保留原文。'):null,raw());
+    }else{
+      const query=full?search.value.trim().toLowerCase():'';
+      const headers=doc.fields?['字段',...(multi?sources.map(r=>(r.run||'默认实验')+' · '+r.pt[0]):['值'])]:doc.headers;
+      const grid=node('table'),wrap=box('tableBox textGrid',grid);
+      grid.append(node('thead','',node('tr','',...headers.map(name=>node('th','',name)))));
+      let rows,changes=0;
+      if(doc.fields){
+        const items=multi?docs:[doc];
+        rows=(multi?keys:[...doc.fields.keys()]).map(key=>{
+          const values=items.map(x=>x.fields.has(key)?x.fields.get(key):missingText);
+          const path=JSON.parse(key),changed=values.map(v=>JSON.stringify(v)!==JSON.stringify(values[0]));
+          const vary=changed.some(Boolean);
+          if(vary)changes++;
+          return {path,values:values.map(v=>vary&&typeof v==='string'?JSON.stringify(v):formatValue(v)),changed,vary}
+        });
+        details.append(note(rows.length+' 个字段'));
+        if(multi)details.append(badge(changes+' 处差异'),check('仅看差异',diff,v=>{diff=v;redraw()}))
+      }else{
+        rows=doc.rows.map(row=>({path:[],values:row.map(formatValue),changed:[]}));
+        details.append(note(rows.length+' 行'));
+      }
+      const groups=new Set(),shown=rows.filter(r=>(!multi||!diff||r.vary)&&(!query||r.path.concat(r.values).some(x=>x.toLowerCase().includes(query))));
+      let left=more;
+      for(const r of shown){
+        if(left<=0)break;
+        let hidden=false;
+        for(let i=0;i<r.path.length-1;i++){
+          const key=JSON.stringify(r.path.slice(0,i+1)),closed=!query&&folded.has(key);
+          if(!groups.has(key)){
+            groups.add(key);
+            const fold=btn((closed?'▸ ':'▾ ')+r.path[i],()=>{if(folded.has(key))folded.delete(key);else folded.add(key);redraw()},'flat');
+            fold.style.paddingLeft=Math.min(5,i)*9+'px';fold.setAttribute('aria-expanded',String(!closed));
+            const cell=node('td','textBranch',fold);cell.colSpan=headers.length;grid.append(node('tr','',cell))
+          }
+          if(closed){hidden=true;break}
+        }
+        if(hidden)continue;
+        const cells=r.values.map((v,i)=>{
+          const cell=node('td',r.changed[i]?'textDiff':'',v.length>160?v.slice(0,160)+'…':v);
+          if(v.length>160)cell.append(btn('展开',()=>modal('字段内容',[box('textRaw',v)]),'flat'));
+          return cell;
+        });
+        if(r.path.length)cells.unshift(node('td','',r.path.at(-1)));
+        grid.append(node('tr','',...cells));left--;
+      }
+      content(body,details,shown.length?wrap:note(query?'没有匹配的字段':'所选实验的字段一致'),
+        left<=0&&shown.length>more?(full?btn('加载更多',()=>{more+=80;redraw()},'flat'):btn('展开全部',()=>inspectMetric(d),'flat')):null);
+    }
+    const locators=sources.filter((s,i)=>s.pt[1]?.format==='utf8'&&s.pt[1].partial&&docs[i].kind==='截断预览');
+    if(locators.length)body.append(btn('读取完整记录',async()=>{
+      for(const s of locators){
+        const {file,offset,index,crc,slot,format,bytes}=s.pt[1];
+        if(bytes>262144)throw Error('文本超过大小限制');
+        const data=await download({file,offset,index,crc,slot,format,bytes},()=>live&&container.isConnected);
+        if(!container.isConnected)return;
+        docs[sources.indexOf(s)]=parseText({text:new TextDecoder().decode(data),partial:false})
+      }
+      redraw()
+    },'on'));
+  }
+  search.oninput=throttle(()=>{more=80;redraw()},150);
+  container.append(toolbar,holder);redraw();return container
+}
+
 function preview(d,full=false){
+  if(d.type==='text')return textPreview(d,full);
   const lines=linesOf(d);
   if(d.type==='hparams')return metricsTable(d,full);
   if(d.type==='scalar')return stack(box('series',lines.map(l=>runLabel(l.run,val(before(l.values,step())?.[1])))),seriesPlot(lines,step(),full?null:chooseStep));
@@ -851,7 +1082,7 @@ function preview(d,full=false){
     const hit=before(l.values,step());
     if(!hit)return stack(runLabel(l.run),note('暂无样本'));
     const [s,v]=hit;
-    return stack(runLabel(l.run,'Step '+s),d.type==='text'?box(full?'wrap':'quote',v.text):mountMedia(v,full));
+    return stack(runLabel(l.run,'Step '+s),mountMedia(v,full));
   }));
 }
 function replay(d){
@@ -946,11 +1177,11 @@ const control=(()=>{
  const signs={'>':(a,b)=>a>b,'≥':(a,b)=>a>=b,'<':(a,b)=>a<b,'≤':(a,b)=>a<=b,'=':(a,b)=>a===b};
  const scopes={job:'单个任务',pid:'单个进程',member:'成员汇总'};
  const seed=(name,m,limit,secs)=>({name,conds:[[m,'>',limit]],hold:secs,cool:600,who:'job',all:true,enabled:false,ai:false,only:'',exclude:''});
- const fresh=()=>({version:1,diskLimit:5,diskMinimum:0,diskSamples:3,collect:false,interval:10,popup:true,members:[],cases:[],audit:[],records:[],rules:[
+ const fresh=()=>({version:1,diskEnabled:true,diskMounts:null,keepDays:30,diskLimit:5,diskMinimum:0,diskSamples:3,collect:false,interval:10,popup:true,members:[],cases:[],audit:[],records:[],rules:[
    seed('任务内存上限','rss',32,120),seed('单任务 GPU 配额','cards',2,90),
    {...seed('占卡空闲提醒','util',5,600),conds:[['util','<',5],['vram','>',1]]}
  ]});
- let cfg=fresh(),llm={on:false,key:'',url:'https://api.deepseek.com',model:'deepseek-flash',auto:false,popup:true},tested=0,
+ let cfg=fresh(),llm={on:false,key:'',url:'https://api.deepseek.com',model:'',auto:true,popup:false},tested=0,
      apiGeneration=0,analysing=false,attempts=[],hintTimer=0,sampleTimer=0,inFlight=false,last=null,boot='',stamp=0,sampledAt=0,
      streak=new Map(),cooldown=new Map(),list=[],members=[],tasks=[],selected='',selectedRule=0,scope='all',filterName='',days=1;
  const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
@@ -978,6 +1209,10 @@ const control=(()=>{
  }
  function open(text){
    try{const data=JSON.parse(text);if(data?.version===1)cfg={...fresh(),...data}}catch(_){}
+   if(cfg.api){llm.url=cfg.api.url||llm.url;llm.model=cfg.api.model||'';llm.popup=cfg.api.popup===true;llm.auto=cfg.api.auto!==false}
+   if(![1,7,30,90].includes(cfg.keepDays))cfg.keepDays=30;
+   if(!Array.isArray(cfg.diskMounts)||!cfg.diskMounts.length)cfg.diskMounts=null;
+   cfg.records=cfg.records.filter(x=>Date.now()/1000-x.t<=cfg.keepDays*86400);
    for(const j of cfg.launches||[]){
      if(!j.receipt||!j.boot)continue;
      const live=jobs.find(x=>x.pid===j.pid&&x.start===j.start&&x.boot===j.boot&&x.uid===j.uid);
@@ -995,21 +1230,77 @@ const control=(()=>{
      ({pid,uid,start,boot,receipt,script:script?.length<=600?script:'',name,mode,cwd,interpreter,alive,watched,since,has_args}));
    persist();
  }
- let diskStreak=0,diskSent=false;
+ let diskStreak=0,diskSent=false,lastStorage=null,renderStorage=null;
+ function assess(storage){
+   const [rows,complete]=storage||[[],false];
+   const valid=new Map(rows.filter(d=>Array.isArray(d)&&typeof d[0]==='string'&&Number.isFinite(d[1])&&d[1]>=0&&d[2]>0&&d[2]>=d[1]).map(d=>[d[0],d]));
+   const monitored=cfg.diskMounts||rows.map(d=>d[0]),total=monitored.length;
+   const selected=monitored.map(m=>valid.get(m)).filter(Boolean);
+   const low=selected.filter(v=>cfg.diskLimit?v[1]<cfg.diskLimit*2**30:v[1]===0);
+   const full=total>0&&(cfg.diskMounts||complete)&&total===selected.length;
+   const need=cfg.diskMinimum||total;
+   const hit=!cfg.diskEnabled?false:!total||need>total?null:cfg.diskMinimum?(low.length>=need?true:full?false:null):
+     low.length<selected.length?false:full?true:null;
+   return {hit,low,valid,monitored,total,need};
+ }
  function storageAlert(storage){
-   if(!storage){diskStreak=0;return}
-   const [volumes,complete]=storage;
-   const low=volumes.filter(v=>cfg.diskLimit?v[1]<cfg.diskLimit*2**30:v[1]===0);
-   const hit=cfg.diskMinimum?low.length>=cfg.diskMinimum:complete&&volumes.length>0&&low.length===volumes.length;
-   if(!hit){
-     diskStreak=0;
-     if(complete||(!cfg.diskMinimum&&low.length<volumes.length))diskSent=false;
-     return;
+   lastStorage=storage||null;
+   const {hit,low,total}=assess(lastStorage);
+   if(!hit){diskStreak=0;if(hit===false)diskSent=false}
+   else if(!diskSent&&++diskStreak>=cfg.diskSamples){
+     diskSent=true;
+     const msg=low.length+' / '+total+' 块磁盘空间不足';
+     audit(msg);emit(msg,low.slice(0,4).map(([p,v])=>p+' · '+(v/2**30).toFixed(2)+' GiB').join('　'),null);
    }
-   if(diskSent||++diskStreak<cfg.diskSamples)return;
-   diskSent=true;
-   const msg=low.length+' / '+volumes.length+' 块磁盘空间不足';
-   audit(msg);emit(msg,low.slice(0,4).map(([p,v])=>p+' · '+(v/2**30).toFixed(2)+' GiB').join('　'),null);
+   renderStorage?.()
+ }
+ function diskPanel(){
+   const holder=stack(),status=box('opsStatus'),count=stack();
+   function change(){diskStreak=0;diskSent=false;persist();redraw()}
+   const limit=input('可用空间低于',cfg.diskLimit);
+   const amount=input('至少几块磁盘',cfg.diskMinimum||1);
+   function number(e,max,key,min,decimal=false){
+     e.type='number';e.min=min;e.max=max;e.step=decimal?'0.1':'1';e.inputMode=decimal?'decimal':'numeric';
+     e.onchange=()=>{
+       if(e.value.trim()===''||!Number.isFinite(e.valueAsNumber)){e.value=cfg[key];return}
+       cfg[key]=Math.min(max,Math.max(min,decimal?Math.round(e.valueAsNumber*10)/10:Math.floor(e.valueAsNumber)));
+       e.value=cfg[key];change()
+     }
+   }
+   number(limit,100000,'diskLimit',0,true);number(amount,128,'diskMinimum',1);
+   const segmented=box(''),needed=select([['all','全部选中盘'],['count','至少指定数量']],cfg.diskMinimum?'count':'all',v=>{
+     cfg.diskMinimum=v==='count'?Math.max(1,Number(amount.value)||1):0;change()
+   },'满足条件的磁盘数');
+   function redraw(){
+     const {hit,valid,monitored,total,low,need}=assess(lastStorage);
+     const paths=[...new Set([...valid.keys(),...monitored])];
+     const caption=!cfg.diskEnabled?'预警已关闭':!total?'等待服务器采样':need>total?'已选磁盘数量不足':hit===null?'等待完整采样':hit?(diskSent?'已提醒，恢复前不重复通知':'连续满足 '+diskStreak+' / '+cfg.diskSamples+' 次'):'未触发预警';
+     content(status,spread(txt(caption),badge(low.length+' / '+total+' 块不足',hit?'bad':'')));
+     content(segmented,segment([['all','全部可写盘'],['manual','手动选择']],cfg.diskMounts?'manual':'all',v=>{
+       if(v==='manual'&&!paths.length)return feedback('请等待一次服务器采样');
+       cfg.diskMounts=v==='all'?null:monitored.slice(0,128);change();
+     }));
+     count.hidden=!cfg.diskMinimum;
+     content(holder,...paths.map(path=>{
+       const disk=valid.get(path),selected=monitored.includes(path),warn=low.includes(disk);
+       const bar=box('driveTrack',box(''));
+       bar.firstChild.style.width=(disk?Math.min(100,100*(disk[3]??(disk[2]-disk[1]))/disk[2]):0)+'%';
+       if(warn)bar.firstChild.style.background='var(--bad)';
+       const toggle=check(path,selected,on=>{
+         const next=on?[...monitored,path]:monitored.filter(k=>k!==path);
+         if(!next.length||next.length>128){feedback('请选择 1 至 128 块磁盘');redraw();return}
+         cfg.diskMounts=next;change()
+       });
+       return box('driveRow',spread(toggle,badge(!selected?'已排除':!disk?'-':warn?'低于阈值':'正常',warn?'bad':'')),bar,
+         spread(note(disk?.[4]||'-'),note(disk?'可用 '+(disk[1]===0?'0 B':(disk[1]/2**30).toFixed(2)+' GiB')+' / '+(disk[2]/2**30).toFixed(1)+' GiB':'-')));
+     }));
+   }
+   renderStorage=redraw;redraw();
+   count.append(field('至少几块磁盘',amount));
+   const samples=select([...new Set([1,2,3,4,5,10,20,cfg.diskSamples])].sort((a,b)=>a-b).map(n=>[n,n+' 次采样']),cfg.diskSamples,v=>{cfg.diskSamples=Number(v);change()},'连续满足');
+   return card(spread(h('服务器硬盘'),check('硬盘空间预警',cfg.diskEnabled,v=>{cfg.diskEnabled=v;change()})),
+      segmented,holder,note('全部可写盘自动纳入新挂载点。仅勾选的盘参与手动预警，缺失值不按 0 B 计算。'),
+      field('单盘可用空间低于 (GiB)，0 表示用尽',limit),field('满足条件的磁盘数',needed),count,field('连续满足',samples),status)
  }
  function emit(title,info,entry,ai=false){
    if(!live||ai&&procPage==='cases'&&entry.id===selected)return;
@@ -1026,22 +1317,23 @@ const control=(()=>{
    const raw=base.trim().replace(/\/+$/,'');
    if(!/^https:\/\/[A-Za-z0-9.-]+(?::\d{1,5})?(?:\/[A-Za-z0-9._~-]+)*$/.test(raw)||raw.length>400)throw new Error('请填写 HTTPS 服务地址，不要附加密钥、参数或用户名');
    const url=new URL(raw);
-   if(url.pathname.split('/').includes('..')||url.username||url.password)throw new Error('请检查 URL');
+   if(raw.split('/').some(p=>p==='.'||p==='..')||url.username||url.password||url.port==='0')throw new Error('请检查 URL');
    return raw.endsWith('/chat/completions')?raw:raw+'/chat/completions';
  }
- async function complete(config,prompt,probe){
+ async function complete(config,prompt,probe,allowed=()=>live){
    const url=urlOf(config.url);
    if(!/^[!-~]{1,1024}$/.test(config.key)||!config.model.trim()||config.model.length>128)throw new Error('请填写 API Key 和模型名');
+   if(config.key.length>=8&&(url.includes(config.key)||config.model.includes(config.key)))throw Error('请勿将密钥填入地址或模型名');
    const body={model:config.model.trim(),messages:[{role:'user',content:prompt}],stream:false,max_tokens:probe?24:640};
    if(new URL(url).hostname==='api.deepseek.com')body.thinking={type:'disabled'};
-   const result=await request('ai',probe?'test':'analyse',{url,key:config.key,body:JSON.stringify(body)},'');
+   const result=await request('ai',probe?'test':'analyse',{url,key:config.key,body:JSON.stringify(body)},'',false,allowed);
    const reason={400:'请检查模型和接口参数',401:'密钥无效或已过期',402:'可用余额不足',403:'没有模型访问权限',404:'接口或模型不存在',429:'请求过于频繁'};
    if(result?.status!==200)throw new Error(reason[result?.status]||'模型服务未成功响应，请检查网络与地址');
    if(typeof result.text!=='string'||!result.text.trim())throw new Error('服务返回为空');
    if(probe&&result.text.trim()!=='RA_OK')throw new Error('网络已连接，AI 校验未通过');
-   return result.text.trim();
+   return result.text.trim().split(config.key).join('***');
  }
- const probeAI=config=>complete(config,'Reply with only RA_OK.',true);
+ const probeAI=(config,allowed)=>complete(config,'Reply with only RA_OK.',true,allowed);
  async function analyse(e){
    if(!llm.on||!llm.key)throw new Error('请在管理设置中开启 AI 并配置密钥');
    if(!e.ai)throw new Error('此规则未授权分析');
@@ -1052,13 +1344,13 @@ const control=(()=>{
    analysing=true;
    try{
      if(Date.now()-tested>300000){
-       await probeAI(llm);
+       await probeAI(llm,valid);
        if(!valid())return;
        tested=Date.now();
      }
      attempts.push(Date.now());
      const facts={scope:e.scope,observed:e.values,rules:[e,...(e.extra||[])].map(v=>({conditions:v.conds,all:v.all!==false,duration:v.duration}))};
-     const text=await complete(llm,'根据数字证据给出中文观察、证据、不能确定的地方和人工复核建议。rss、vram、disk 为 GiB，cpu 和 util 为百分比，cards 是卡数，duration 为秒。不要输出命令或执行任何操作。仅返回 JSON，四个简短文本字段 summary,evidence,uncertainty,suggestion。'+JSON.stringify(facts),false);
+     const text=await complete(llm,'根据数字证据给出中文观察、证据、不能确定的地方和人工复核建议。rss、vram、disk 为 GiB，cpu 和 util 为百分比，cards 是卡数，duration 为秒。不要输出命令或执行任何操作。仅返回 JSON，四个简短文本字段 summary,evidence,uncertainty,suggestion。'+JSON.stringify(facts),false,valid);
      if(!valid())return;
      let obj;
      try{obj=JSON.parse(text.replace(/^```(json)?/,'').replace(/```$/,'').trim())}catch(_){}
@@ -1072,50 +1364,75 @@ const control=(()=>{
    }finally{analysing=false}
  }
  function aiSheet(){
-   const endpoint=input('API URL',llm.url),model=input('模型名称',llm.model),secret=input('API Key',llm.key);
-   secret.type='password';secret.autocomplete='off';secret.maxLength=1024;model.maxLength=128;
-   let config={...llm},at=tested,busy=false;
+   const endpoint=input('API URL',llm.url),model=input('留空自动识别，或输入模型名',llm.model),secret=input('API Key',llm.key);
+   secret.type='password';secret.autocomplete='off';secret.maxLength=1024;model.maxLength=128;endpoint.maxLength=400;
+   let config={...llm},at=tested,busy=false,closed=false;
    const result=box('opsStatus',at?'已通过测试':'等待测试');
-   const update=()=>{at=0;result.className='opsStatus';content(result,'配置已变更，请重新测试')};
-   let keyOrigin='';
-   function origin(){try{return new URL(urlOf(endpoint.value)).origin}catch(_){return ''}}
-   if(secret.value)keyOrigin=origin();
+   const list=box('rail');
+   const master=check('启用 AI 管理',config.on,v=>config.on=v);
+   const controls=()=>{master.firstChild.disabled=busy||!at;apply.disabled=busy;forget.disabled=busy;for(const e of [model,secret,endpoint])e.disabled=busy};
+   const update=()=>{
+     at=0;config.on=false;master.firstChild.checked=false;controls();
+     result.className='opsStatus';content(result,'配置已变更，请重新测试');
+   };
+   const address=()=>{try{return urlOf(endpoint.value)}catch(_){return ''}};
+   let keyOrigin=secret.value?address():'';
    endpoint.oninput=()=>{
-     update();
-     if(secret.value&&origin()!==keyOrigin){
+     update();content(list);
+     if(secret.value&&address()!==keyOrigin){
        secret.value='';keyOrigin='';
        content(result,'服务地址已变更，请重新填写对应的 API Key');
      }
    };
    model.oninput=update;
-   secret.oninput=()=>{keyOrigin=origin();update()};
+   secret.oninput=()=>{keyOrigin=address();content(list);update()};
    function read(){return {...config,url:endpoint.value.trim(),model:model.value.trim(),key:secret.value.trim()}}
    const test=btn('测试连接',async()=>{
-     const settings=read();busy=true;
+     const settings=read();busy=true;controls();
      result.className='opsStatus';content(result,row(box('spin'),txt('正在测试网络和 AI 访问…')));
      try{
-       const t=Date.now();await probeAI(settings);
-       if(!live||JSON.stringify(settings)!==JSON.stringify(read()))return;
-       at=Date.now();content(result,'服务可用 · '+((at-t)/1000).toFixed(1)+' s');
-     }catch(e){at=0;result.className='opsStatus failure';content(result,e.message)}
-     finally{busy=false}
+       const t=Date.now(),url=urlOf(settings.url);
+       if(!/^[!-~]{1,1024}$/.test(settings.key))throw new Error('请填写有效的 API Key');
+       if(settings.key.length>=8&&url.includes(settings.key))throw Error('请勿将密钥填入地址');
+       if(!settings.model){
+         const reply=await request('ai','models',{url:url.slice(0,-'/chat/completions'.length)+'/models',key:settings.key,body:''},'',false,()=>live&&!closed);
+         if(closed||!live)return;
+         if([401,403].includes(reply.status))throw new Error('密钥无效或没有模型访问权限');
+         const names=(reply.models||[]).filter(s=>typeof s==='string'&&!s.includes(settings.key)&&/^[a-zA-Z0-9._\/:+@-]{1,128}$/.test(s)&&!/embed|audio|speech|moderation|image|tts|whisper|rerank/i.test(s)).slice(0,64);
+         if(!names.length)throw new Error('未获取到可用模型，请手动输入模型名');
+         settings.model=names.find(s=>/deepseek-(flash|chat)/i.test(s))||names[0];
+         model.value=settings.model;
+         content(list,...names.map(s=>btn(s,()=>{if(!busy&&s!==model.value){model.value=s;update()}},'tab')));
+       }
+       content(result,row(box('spin'),txt('正在验证 '+settings.model)));
+       await probeAI(settings,()=>!closed&&live);
+       if(!live||closed)return;
+       at=Date.now();content(result,'连接正常 · 密钥有效 · 模型可用 · '+((at-t)/1000).toFixed(1)+' s');
+     }catch(e){at=0;config.on=false;master.firstChild.checked=false;result.className='opsStatus failure';content(result,e.message)}
+     finally{busy=false;controls()}
    },'on stretch');
    const apply=btn('应用',()=>{
      if(busy)return;
      const next=read();
-     if(next.on&&(!next.key||!next.model))throw new Error('请填写 API Key 和模型');
+     if(next.on&&(!at||!next.key||!next.model))throw new Error('请先测试连接');
      if(next.on)urlOf(next.url);
-     if(!next.on)next.key='';
-     llm=next;tested=next.on?at:0;apiGeneration++;
+     if(!at)next.key='';
+     llm=next;tested=at;apiGeneration++;
+     if(at){cfg.api={url:next.url,model:next.model,auto:next.auto,popup:next.popup};persist()}
      pop.close();render(procPage);settings();feedback(next.on?'AI 已启用，分析前将自动检查连接':'AI 已关闭','ok');
    },'main stretch');
+   const forget=btn('清除密钥',()=>{
+     apiGeneration++;tested=0;llm.on=false;llm.key='';config.key='';secret.value='';update();content(result,'已清除密钥，AI 已关闭');
+   },'flat');
    const pop=modal('AI 管理',[
-     box('opsSetting',check('启用 AI 管理',config.on,v=>config.on=v),
-       field('API URL',endpoint),field('模型',model),field('API Key · 仅本次工作区',secret),
+     box('opsSetting',spread(master,badge('仅提供分析与建议')),
+       field('API URL',endpoint),field('API Key · 仅本次工作区',secret),
+       field('模型',model),list,
        check('持续异常时自动分析',config.auto,v=>config.auto=v),check('弹出 AI 分析结果',config.popup,v=>config.popup=v)),
-     note('兼容 Chat Completions。仅发送阈值、采样数字和持续时间，每小时最多 12 次。网络测试会发出一次简短请求，可能消耗额度。'),
-     result,row(test,apply)
-   ],()=>{secret.value='';config.key=''});
+     note('兼容 Chat Completions。仅发送阈值、采样数字和持续时间，每小时最多 12 次。测试会发出一次简短请求，可能消耗额度。'),
+     result,row(forget,test,apply)
+   ],()=>{closed=true;secret.value='';config.key=''});
+   controls()
  }
  function grouped(items,key){
    const bins=new Map();
@@ -1188,7 +1505,7 @@ const control=(()=>{
          else v.missing=stamp;
        }
      }
-     cfg.records=cfg.records.filter(x=>stamp-x.t<=30*86400).sort((a,b)=>b.t-a.t||b.vram-a.vram||b.rss-a.rss);
+     cfg.records=cfg.records.filter(x=>stamp-x.t<=cfg.keepDays*86400).sort((a,b)=>b.t-a.t||b.vram-a.vram||b.rss-a.rss);
      persist();
    }
    if(f.complete)applyRules({pid:list,job:tasks,member:members});
@@ -1574,11 +1891,6 @@ const control=(()=>{
  function resetRules(){for(const c of cfg.cases)if(c.status==='待复核')c.status='待核实';streak.clear();cooldown.clear();audit('管理规则已更新');timerOn(300)}
  function settings(){
    const go=fn=>()=>{pop.close();fn()};
-   function diskOption(key,title,min,max){
-     const v=input('',cfg[key]);v.type='number';v.min=min;v.max=max;
-     v.onchange=()=>{cfg[key]=Math.min(max,Math.max(min,Math.floor(Number(v.value)||0)));v.value=cfg[key];diskStreak=0;diskSent=false;persist()};
-     return field(title,v);
-   }
    const rules=stack(...cfg.rules.map((r,i)=>{
      const b=btn('',go(()=>ruleEditor(r,i)),'opsCard');
      b.append(spread(txt(r.name,'ink'),badge(r.enabled?'启用':'暂停',r.enabled?'ok':'')),ruleSummary(r));return b;
@@ -1586,21 +1898,21 @@ const control=(()=>{
    const pop=modal('管理设置',[box('opsSetting',h('采样与存储'),
      check('在本机保留采样摘要',cfg.collect,v=>{cfg.collect=v;persist();timerOn(300)}),
      field('采样间隔',select([5,10,15,30,60].map(x=>[x,x+' 秒']),cfg.interval,v=>{cfg.interval=Number(v);persist();timerOn()})),
+     field('本机采样摘要保留时间',select([1,7,30,90].map(x=>[x,x+' 天']),cfg.keepDays,v=>{cfg.keepDays=Number(v);persist()})),
+     note('应用私有目录 · 采样摘要最多保留 340 条，达到容量后保留最近记录。'),
      check('弹出资源异常提醒',cfg.popup,v=>{cfg.popup=v;persist()}),
      note('当前进程工作区可见时采样。切到后台会暂停，恢复后重新计时。')),
-     card(h('磁盘空间预警'),diskOption('diskLimit','单盘可用空间低于 (GiB)，0 表示用尽',0,100000),
-       diskOption('diskMinimum','至少几块磁盘，0 表示所有磁盘',0,128),diskOption('diskSamples','连续采样次数',1,100),
-       note('进程工作区可见时随任务采样。数据缺失不视为用尽。')),
+     diskPanel(),
      btn('AI 管理 · '+(llm.on?'已启用':'已关闭'),go(aiSheet),'on'),
      spread(h('管理规则'),btn('新建规则',go(()=>ruleEditor(seed('新规则','rss',32,120),-1)),'flat',cfg.rules.length>=12)),rules,
      btn('清除本机管理数据',async()=>{
        if(await ask('确认清除？','这会移除此连接的目录登记、管理规则、采样摘要和异常记录，无法恢复。不会修改远程文件。','清除',true)){
-         cfg=fresh();llm.on=false;llm.key='';apiGeneration++;last=null;streak.clear();cooldown.clear();
+         cfg=fresh();diskStreak=0;diskSent=false;tested=0;llm.on=false;llm.key='';apiGeneration++;last=null;streak.clear();cooldown.clear();
          post({id:0,kind:'control',action:'save',payload:'{"version":1}',label:'',elevate:false});
          pop.close();showProcess('jobs');feedback('已清除','ok');
        }
      },'warn')
-   ]);
+   ],()=>{renderStorage=null});
  }
  function render(page){
    if(procContent.contains(document.activeElement)&&document.activeElement.matches('input,textarea,select'))return;

@@ -80,7 +80,19 @@ def checked(entry):
         ):
             return
     elif kind == "text":
-        if not isinstance(v.get("text"), str):
+        if not isinstance(v.get("text"), str) or len(v["text"]) > 8192:
+            return
+        if "slot" in v and not (
+            v.get("partial") is True
+            and v.get("format") == "utf8"
+            and v["slot"] == 0
+            and isinstance(v.get("file"), str)
+            and isinstance(v.get("crc"), str)
+            and all(
+                type(v[k]) is int and v[k] >= 0 for k in ("bytes", "offset", "index")
+            )
+            and v["bytes"] <= 256 * 1024
+        ):
             return
     elif kind == "hparams":
         if not all(isinstance(x, (str, bool, int, float)) for x in v.values()):
@@ -96,7 +108,7 @@ def checked(entry):
         return
     if type(entry["step"]) is not int or not math.isfinite(entry["wall"]):
         return
-    if len(json.dumps(entry, allow_nan=False)) > 45000:
+    if len(json.dumps(entry, allow_nan=False)) > (110000 if kind == "text" else 45000):
         return
     return (run, tag_key(tag, kind)), (
         entry["step"],

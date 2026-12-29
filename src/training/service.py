@@ -557,38 +557,39 @@ class Service:
             background(src.poll, transport, n.generation, self.results)
 
     def check_storage(self, node):
-        from telemetry import disk_condition
-
-        limit = max(0, self.prefs.value("alerts/free", 5, type=int))
-        minimum = max(0, self.prefs.value("alerts/diskCount", 0, type=int))
-        disks = node.host.disks
-        hit, low = disk_condition(disks, node.host.disk_complete, limit, minimum)
+        from disk_settings import load
+        rule = load(self.prefs, self.w.log_key(node))
+        hit, low, total = rule.evaluate(node.host.disks, node.host.disk_complete)
         key = (node, Event.DISK)
         if hit is None:
             # An incomplete snapshot breaks a streak, but cannot clear an active alarm.
-            if self.resource.get(key, 0) < self.prefs.value(
-                "alerts/samples", 3, type=int
-            ):
+            if self.resource.get(key, 0) < rule.samples:
                 self.resource.pop(key, None)
             return
         self.limits(
             node,
             Event.DISK,
             [
-                tr("{0} / {1} 块磁盘空间不足").format(len(low), len(disks)),
+                tr("{0} / {1} 块磁盘空间不足").format(len(low), total),
                 *(f"{mount}  {free / 2**30:.2f} GiB" for mount, free, *_ in low),
             ]
             if hit
             else [],
+            required=rule.samples,
         )
 
-    def limits(self, node, kind, values):
+    def limits(self, node, kind, values, required=None):
         key = node, kind
         if not values:
             self.resource.pop(key, None)
             return
+        required = required or self.prefs.value(
+            "alerts/vramSamples", self.prefs.value("alerts/samples", 3, type=int), type=int
+        )
+        if self.resource.get(key, 0) >= required:
+            return
         count = self.resource[key] = self.resource.get(key, 0) + 1
-        if count == self.prefs.value("alerts/samples", 3, type=int):
+        if count == required:
             notify(
                 self.w, node, kind, tr("资源监视"), ", ".join(map(str, values))[:300]
             )

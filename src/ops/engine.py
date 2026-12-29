@@ -112,7 +112,15 @@ class Engine:
     def __init__(self, w, base):
         self.w = w
         self.base = Path(base)
-        self.config = {**d.DEFAULTS, **self.load("config", {})}
+        saved = self.load("config", {})
+        self.config = {k: saved.get(k, v) for k, v in d.DEFAULTS.items()}
+        self.config["folder"] = saved.get("folder")
+        if not self.config["api_slot"]:
+            self.config["ai"] = False
+        if "api_url" not in saved:
+            self.config["ai_popup"] = False
+        self.session_key = ""
+        self.verified = bool(self.config["api_slot"] and self.config["model"])
         self.config["folder"] = self.config.get("folder") or str(self.base / "samples")
         self.rules = self.load("rules", None)
         if self.rules is None:
@@ -136,9 +144,6 @@ class Engine:
         self.buffered = deque(maxlen=512)
         self.messages = deque(maxlen=1024)
         self.view = None
-        self.cli_state = {}
-        self.scan_cancel = threading.Event()
-        QTimer.singleShot(1200, w, lambda: self.discover() if not self.closed else None)
 
     def load(self, key, otherwise):
         try:
@@ -226,17 +231,25 @@ class Engine:
                 self.reset(n, "采样设置已变更")
         if set(changes) & {
             "ai",
-            "provider",
-            "binary",
-            "probe",
+            "model",
+            "api_url",
+            "api_slot",
             "timeout",
             "hint",
             "auto",
         }:
             self.model_cancel.set()
             self.model_cancel = threading.Event()
-            self.expires = 0
+            if (
+                set(changes) & {"api_url", "api_slot", "model"}
+                or changes.get("ai") is False
+            ):
+                self.expires = 0
             self.ai_state = self.ai_result = ""
+        if changes.get("ai") and not self.verified:
+            raise ValueError("请先测试 API 连接")
+        if "api_key" in changes:
+            raise ValueError("密钥只能保存在系统凭据库")
         self.config.update(changes)
         self.save("config", self.config)
 
@@ -680,130 +693,117 @@ class Engine:
         ):
             unavailable("处置记录繁忙，已取消本轮自动退出")
 
-    def provider(self, key):
-        cfg = self.config
-        profiles = cfg.get("cli", {})
-        return dict(
-            cfg,
-            provider=key,
-            binary=profiles.get(key, {}).get(
-                "binary", cfg["binary"] if cfg["provider"] == key else ""
-            ),
-            probe=profiles.get(key, {}).get(
-                "probe", cfg.get("probe", "") if cfg["provider"] == key else ""
-            ),
-        )
+    def cancel_ai(self):
+        self.model_cancel.set()
+        self.model_cancel = threading.Event()
+        self.ai_result = self.ai_state = ""
+        self.expires = 0
 
-    def discover(self, only=None):
-        # Resolve PATH and --version after first paint. No model call at launch.
-        for key in ai.PROVIDERS:
-            if only and only != key:
-                continue
-            if ("scan", key) in self.busy or ("check", key) in self.busy:
-                continue
-            status = self.cli_state[key] = {"stage": "检测中", "usable": False}
-            cfg = self.provider(key)
-
-            def local(cfg=cfg):
-                try:
-                    exe = ai.executable(cfg)
-                except ValueError:
-                    return None, None
-                try:
-                    result = ai.invoke(
-                        dict(cfg, ai=True), "", self.scan_cancel, version=True
-                    )
-                except ValueError:
-                    return exe, None
-                return exe, " ".join(result.strip().split())[:64]
-
-            def ready(data, k=key, c=cfg, state=status):
-                if self.provider(k)["binary"] != c["binary"]:
-                    self.discover(k)
-                    return
-                path, ver = data
-                if k == self.config["provider"]:
-                    self.expires = 0
-                state.update(
-                    path=path or "",
-                    version=ver or "",
-                    usable=bool(ver),
-                    stage="待测试" if ver else "启动失败" if path else "未安装",
-                )
-
-            if not self.submit(
-                ("scan", key), local, ready, lambda msg, s=status: s.update(stage=msg)
-            ):
-                status.update(stage="队列繁忙")
-
-    def test_provider(self, key):
-        if ("scan", key) in self.busy or ("check", key) in self.busy:
-            return
-        cfg = self.provider(key)
-        cfg["ai"] = True
-        state = self.cli_state.setdefault(key, {})
-        state.update(stage="检测中", ok=False, error=False)
-        started = time.monotonic()
-        token = self.model_cancel
-
-        def run():
-            return ai.preflight(cfg, token, lambda s: state.update(stage=s))
-
-        def valid():
-            current = self.provider(key)
-            if (
-                token.is_set()
-                or current["binary"] != cfg["binary"]
-                or current["probe"] != cfg["probe"]
-            ):
-                self.discover(key)
-                return False
-            return True
-
-        def success(data):
-            if not valid():
-                return
-            path, version, host = data
-            state.update(
-                stage="AI 可用",
-                ok=True,
-                usable=True,
-                path=path,
-                version=version,
-                seconds=time.monotonic() - started,
-                host=host,
+    def forget_api(self):
+        self.cancel_ai()
+        self.session_key = ""
+        self.verified = False
+        slot, url = self.config["api_slot"], self.config["api_url"]
+        self.configure(ai=False, api_slot="")
+        if slot:
+            self.submit(
+                ("forget-api", slot),
+                lambda: self.w.vault.api_key(slot, url, "remove"),
+                failed=lambda _: self.w.log("AI", tr("请检查系统凭据库")),
             )
-            if self.config["provider"] == key:
-                self.expires = time.monotonic() + 300
-                self.ai_state = self.ai_result = f"{version} · {host} · AI 可用"
 
-        def fail(msg):
-            if valid():
-                state.update(stage=msg, ok=False, error=True)
-                if self.config["provider"] == key:
-                    self.expires = 0
-                    self.ai_state = msg
+    def key_for(self, opt, supplied=""):
+        if supplied:
+            return supplied
+        if self.config["api_url"] == opt["api_url"]:
+            if self.session_key:
+                return self.session_key
+            if opt["api_slot"]:
+                try:
+                    return self.w.vault.api_key(opt["api_slot"], opt["api_url"], "read")
+                except Exception:
+                    raise ValueError("请检查系统凭据库") from None
+        raise ValueError("请填写 API Key")
 
-        if not self.submit(("check", key), run, success, fail, pool=self.models):
-            state.update(stage="队列繁忙")
+    def test_api(self, url, model, key, remember, on_ok, on_fail):
+        if "analysis" in self.busy:
+            return on_fail("AI 正在处理另一项请求，请稍后重试")
+        try:
+            url = ai.endpoint(url)
+        except ValueError as err:
+            return on_fail(str(err))
+        opt = dict(self.config, api_url=url, model=model.strip())
+        self.cancel_ai()
+        token = self.model_cancel
+        old_slot = self.config["api_slot"]
+        old_url = self.config["api_url"]
 
-    def run_ai(self, prompt, on_ok, on_fail, owner=None, check=False):
-        opt = self.provider(self.config["provider"])
-        if not opt["ai"]:
+        def progress(msg):
+            if not token.is_set():
+                self.ai_state = msg
+
+        def perform():
+            opt["api_key"] = self.key_for(opt, key.strip())
+            model_name, models = ai.preflight(opt, token, progress)
+            ai.guard(token)
+            slot = ""
+            if remember:
+                slot = uuid.uuid4().hex
+                try:
+                    self.w.vault.api_key(slot, url, "save", opt["api_key"])
+                except Exception:
+                    slot = ""
+            if token.is_set() and slot:
+                self.w.vault.api_key(slot, url, "remove")
+                ai.guard(token)
+            return model_name, models, slot
+
+        def finish(data):
+            name, models, slot = data
+            if token.is_set():
+                if slot:
+                    self.submit(
+                        ("stale-api", slot),
+                        lambda: self.w.vault.api_key(slot, url, "remove"),
+                    )
+                return
+            self.session_key = "" if slot else opt["api_key"]
+            self.verified = True
+            self.configure(api_url=url, model=name, api_slot=slot)
+            self.expires = time.monotonic() + 300
+            self.ai_result = self.ai_state = (
+                "连接测试通过" if slot else "测试通过，密钥仅本次会话有效"
+            )
+            if old_slot:
+                self.submit(
+                    ("forget-api", old_slot),
+                    lambda: self.w.vault.api_key(old_slot, old_url, "remove"),
+                    failed=lambda _: self.w.log("AI", tr("请检查系统凭据库")),
+                )
+            on_ok(name, models, self.ai_result)
+
+        def failed(msg):
+            if not token.is_set():
+                self.verified = False
+                self.configure(ai=False)
+                self.ai_state = msg
+                on_fail(msg)
+
+        if not self.submit("analysis", perform, finish, failed, pool=self.models):
+            on_fail("分析队列繁忙")
+
+    def run_ai(self, prompt, on_ok, on_fail, owner=None):
+        opt = self.config.copy()
+        if not opt["ai"] or not self.verified:
             on_fail("请先在设置中开启 AI 管理")
             return
         now = time.monotonic()
         while self.calls and now - self.calls[0] > 3600:
             self.calls.popleft()
-        if len(self.calls) >= opt["budget"] and not check:
-            on_fail("已达到每小时分析上限")
-            return
-        if ("check", opt["provider"]) in self.busy:
-            on_fail("正在验证 AI 连接，请稍后重试")
-            return
+        if len(self.calls) >= opt["budget"]:
+            return on_fail("已达到每小时分析上限")
         if "analysis" in self.busy:
-            on_fail("AI 正在处理另一项请求，请稍后重试")
-            return
+            return on_fail("AI 正在处理另一项请求，请稍后重试")
         cancel = self.model_cancel
 
         def progress(txt):
@@ -811,21 +811,18 @@ class Engine:
                 self.ai_state = txt
 
         def perform():
-            if check or time.monotonic() > self.expires:
-                _path, version, domain = ai.preflight(opt, cancel, progress)
-                if cancel.is_set():
-                    return
+            opt["api_key"] = self.key_for(opt)
+            if time.monotonic() > self.expires:
+                ai.preflight(opt, cancel, progress)
+                ai.guard(cancel)
                 self.expires = time.monotonic() + 300
-                self.ai_result = f"{version} · {domain} · AI 可用"
-            if check:
-                return self.ai_result
             progress("正在分析")
             return ai.invoke(opt, prompt, cancel)
 
         def finish(result):
             if cancel.is_set():
                 return
-            self.ai_state = self.ai_result
+            self.ai_state = self.ai_result = "AI 可用"
             if owner is None or isValid(owner):
                 on_ok(result)
 
@@ -838,8 +835,7 @@ class Engine:
                 on_fail(msg)
 
         if self.submit("analysis", perform, finish, fail, pool=self.models):
-            if not check:
-                self.calls.append(now)
+            self.calls.append(now)
         else:
             on_fail("分析队列繁忙")
 
@@ -868,7 +864,7 @@ class Engine:
         for node, s in list(self.states.items()):
             self.invalidate(node, s, "采样已停止")
         self.closed = True
-        self.scan_cancel.set()
+        self.session_key = ""
         self.timer.stop()
         self.model_cancel.set()
         for st in self.states.values():

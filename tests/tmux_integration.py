@@ -13,11 +13,21 @@ from types import SimpleNamespace
 sys.path.insert(0, "src")
 from remote import start_command
 from boards.worker import inspect_all, stop_owned, tmux
+from boards.related import SOURCE
 
 if __name__ == "__main__":
     if not shutil.which("tmux"):
         raise SystemExit("Requires tmux")
     owner = uuid.uuid4().hex
+
+    def check_related(path, pid, managed):
+        namespace = {}
+        exec(SOURCE, namespace)
+        dispatch = namespace["dispatch"]
+        rows = dispatch(dict(action="scan", folder=path, owner=owner))["rows"]
+        assert len(rows) == 1 and rows[0]["pid"] == pid, rows
+        assert rows[0]["managed"] == managed, rows
+        assert dispatch(dict(action="verify", folder=path, items=rows))
 
     def launch(path, env=os.environ["RA_TB_TEST_ENV"], runtime="tmux"):
         cfg = SimpleNamespace(
@@ -51,6 +61,7 @@ if __name__ == "__main__":
                 print(proc.returncode, result[-500:], flush=True)
                 assert "RA_STARTED" in result
             details = inspect_all(paths, owner)
+            check_related(paths[0], details[paths[0]]["pid"], True)
             assert len(details) == 2
             assert len(set(i["port"] for i in details.values())) == 2
             for info in details.values():
@@ -128,6 +139,7 @@ if __name__ == "__main__":
                     raise AssertionError("Direct TensorBoard did not become ready")
                 assert set(inspect_all(paths, owner)) == {paths[1]}
                 existing = launch(paths[0]).communicate(timeout=20)[0]
+                check_related(paths[0], pid, False)
                 assert (
                     f"RA_EXTERNAL {port}" in existing and "RA_STARTED " not in existing
                 )

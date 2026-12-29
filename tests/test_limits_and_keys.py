@@ -112,6 +112,27 @@ class SessionLogTests(unittest.TestCase):
             self.assertTrue(path.read_text(encoding="utf8").endswith("最新记录\n"))
             self.assertEqual(len(log.snapshot().lines), MAX_RECORDS)
 
+    def test_larger_disk_cap_retains_a_bounded_utf8_tail(self):
+        from session_log import WINDOW_BYTES
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "session.log"
+            log = History(5 * KIB, path)
+            for i in range(420):
+                log.append(str(i) + " 训练" * 2600)
+                if not i % 15:
+                    log.flush()
+                    self.assertLessEqual(len(log._data), WINDOW_BYTES)
+                    self.assertLessEqual(path.stat().st_size, 5*KIB*KIB)
+            log.flush()
+            self.assertGreater(path.stat().st_size, WINDOW_BYTES)
+            resumed = History(1024 * KIB, path)
+            self.assertLessEqual(len(resumed._data), WINDOW_BYTES)
+            self.assertEqual(resumed.snapshot().used, path.stat().st_size)
+            self.assertTrue(path.read_text(encoding="utf-8").splitlines()[-1].startswith("419 "))
+            resumed.resize(128)
+            self.assertLessEqual(path.stat().st_size, 128*KIB)
+            self.assertTrue(path.read_text(encoding="utf-8").splitlines()[-1].startswith("419 "))
+
     def test_limit_setting(self):
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / "log_limits.json"

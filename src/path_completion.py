@@ -32,14 +32,17 @@ def directory_names(entries):
 
 
 def read_names(read, parent, results):
-    from paramiko import SFTPError, SSHException
-
     names = None
     try:
         names = read(parent)
-    except (OSError, ValueError, EOFError, SSHException, SFTPError):
+    except (OSError, ValueError, EOFError):
         # A partial path may not exist yet. Explicit navigation reports errors.
         return
+    except Exception as error:
+        # Do not cold-load the SSH stack on successful cached/custom reads.
+        from paramiko import SFTPError, SSHException
+        if not isinstance(error, (SSHException, SFTPError)):
+            raise
     finally:
         results.put((parent, names))
 

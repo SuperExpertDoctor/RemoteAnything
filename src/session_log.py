@@ -13,7 +13,8 @@ from tempfile import NamedTemporaryFile
 KIB = 1024
 DEFAULT_KIB = 1024
 MIN_KIB = 64
-MAX_KIB = 4096
+MAX_KIB = 1024 * 1024
+WINDOW_BYTES = 4 * 1024 * KIB
 MAX_RECORDS = 1500
 
 
@@ -58,6 +59,45 @@ class Snapshot:
     lines: tuple
 
 
+def _destination(path):
+    if path.is_symlink() or (path.exists() and path.stat().st_nlink > 1):
+        raise OSError("Unsafe log destination")
+
+
+def _compact(path, budget, end, add=b""):
+    """Atomic bounded rollover. The input may be a GiB, never materialise it."""
+    _destination(path)
+    start = max(0, end - budget)
+    temp = None
+    try:
+        with (
+            path.open("rb") as old,
+            NamedTemporaryFile(dir=path.parent, prefix=".ra-log-", delete=False) as out,
+        ):
+            temp = Path(out.name)
+            if start:
+                old.seek(start - 1)
+                if old.read(1) != b"\n":
+                    # Skip a split line even if an external file has no newlines.
+                    while old.tell() < end:
+                        fragment = old.readline(min(65536, end - old.tell()))
+                        if not fragment or fragment.endswith(b"\n"):
+                            break
+            while old.tell() < end:
+                part = old.read(min(256 * KIB, end - old.tell()))
+                if not part:
+                    break
+                out.write(part)
+            out.write(add)
+            size = out.tell()
+        _destination(path)
+        temp.replace(path)
+        return size
+    finally:
+        if temp:
+            temp.unlink(missing_ok=True)
+
+
 class History:
     """One byte budget for one connection. Batch writes between GUI refreshes."""
 
@@ -72,86 +112,108 @@ class History:
         self._data = bytearray()
         self._view_size = 0
         self._generation = self._added = self._dropped = 0
-        self._written = 0
+        self._written = self._persisted = self._evicted = 0
         self.path = path
         if path and path.is_file():
+            _destination(path)
+            window = min(self._limit, WINDOW_BYTES)
             with path.open("rb") as file:
                 size = file.seek(0, 2)
-                file.seek(max(0, size - self._limit - 1))
-                tail = file.read(self._limit + 1)
-            if len(tail) > self._limit:
-                split = tail.find(b"\n")
-                tail = tail[split + 1 :] if split >= 0 else b""
-            # Discard a possible partial final line from an interrupted write.
+                file.seek(max(0, size - window - 1))
+                tail = file.read(window + 1)
+            end = size - len(tail) + tail.rfind(b"\n") + 1
+            if b"\n" not in tail:
+                end = 0
+            if size != end or end > self._limit:
+                size = _compact(path, self._limit, end)
+            if len(tail) > window:
+                tail = tail[tail.find(b"\n") + 1 :] if b"\n" in tail else b""
             tail = tail[: tail.rfind(b"\n") + 1]
             self._data.extend(tail)
             self._view.extend(tail.rsplit(b"\n", MAX_RECORDS + 1)[:-1])
             self._view_size = sum(len(line) + 1 for line in self._view)
-            self._written = size
-            if size != len(self._data):
-                self._write(replace=True)
+            self._written = len(tail)
+            self._persisted = size
 
-    def _write(self, replace=False):
+    def _write(self, replace=True):
         if self.path is None:
             return
+        _destination(self.path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        actual = self.path.stat().st_size if self.path.exists() else 0
-        if replace or actual != self._written:
-            # A rollover first removes the expired prefix. Never grow past the cap.
-            with self.path.open("wb") as f:
-                f.write(self._data)
-        else:
-            with self.path.open("ab") as f:
-                f.write(memoryview(self._data)[self._written :])
-        self._written = len(self._data)
+        with self.path.open("wb") as f:
+            f.write(self._data)
+        self._written = self._persisted = len(self._data)
 
     def flush(self):
-        # Snapshot only dirty bytes. Never hold the producer lock over disk I/O.
         if self.path is None:
             return
         with self._disk:
+            self._flush()
+
+    def _flush(self):
+        # Snapshot only new bytes. Producers can continue during a rollover.
+        with self._lock:
+            start, end = self._written, len(self._data)
+            if start == end:
+                return
+            data = bytes(self._data[start:])
+            evicted = self._evicted
+            size = self._persisted
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        _destination(self.path)
+        actual = self.path.stat().st_size if self.path.exists() else 0
+        if actual != size or (self._limit <= WINDOW_BYTES and size != start):
             with self._lock:
-                start, end = self._written, len(self._data)
-                if start == end:
-                    return
-                data = bytes(self._data[start:])
-                dropped = self._dropped
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            if self.path.is_symlink() or (
-                self.path.exists() and self.path.stat().st_nlink > 1
-            ):
-                raise OSError("Unsafe log destination")
-            if start and (not self.path.exists() or self.path.stat().st_size != start):
-                with self._lock:
-                    data = bytes(self._data)
-                    start, end, dropped = 0, len(data), self._dropped
-            with self.path.open("ab" if start else "wb") as f:
+                data = bytes(self._data)
+                end, evicted = len(data), self._evicted
+            with self.path.open("wb") as f:
                 f.write(data)
-            with self._lock:
-                if dropped == self._dropped:
-                    self._written = end
+            size = end
+        elif size + len(data) > self._limit:
+            budget = max(
+                0, self._limit - len(data) - (self._limit // 8 if self.reserve else 0)
+            )
+            size = _compact(self.path, budget, size, data)
+        else:
+            with self.path.open("ab") as f:
+                f.write(data)
+            size += len(data)
+        with self._lock:
+            self._persisted = size
+            self._written = max(0, end - (self._evicted - evicted))
 
     def resize(self, kib):
         if not valid_limit(kib):
             raise ValueError("会话日志容量超出可选范围。")
-        with self._disk, self._lock:
-            self._limit = kib * KIB
-            self._trim()
-            self._generation += 1
-            self._write(replace=True)
+        with self._disk:
+            if self.path is not None:
+                self._flush()
+            new_limit = kib * KIB
+            if self._persisted > new_limit:
+                size = _compact(self.path, new_limit, self._persisted)
+                with self._lock:
+                    self._persisted = size
+            with self._lock:
+                self._limit = new_limit
+                self._trim()
+                self._generation += 1
+                if new_limit <= WINDOW_BYTES:
+                    self._write()
 
     def _trim(self):
-        excess = len(self._data) - self._limit
+        window = min(self._limit, WINDOW_BYTES)
+        excess = len(self._data) - window
         if excess <= 0:
             return
         # Amortize rollovers, keeping at least the newest complete record.
-        if self.reserve:
+        if self.reserve or self._limit > window:
             last = self._data.rfind(b"\n", 0, -1) + 1
-            excess = min(last, excess + self._limit // 8)
+            excess = min(last, excess + window // 8)
         cut = self._data.index(b"\n", max(0, excess - 1)) + 1
         self._dropped += self._data.count(b"\n", 0, cut)
         del self._data[:cut]
-        self._written = 0
+        self._evicted += cut
+        self._written = max(0, self._written - cut)
         # Most evictions affect older records outside the viewer.
         if self._view_size > len(self._data):
             while self._view and self._view_size > len(self._data):
@@ -196,6 +258,8 @@ class History:
             if not replace:
                 raw = raw[-delta:]
             used, limit, dropped = len(self._data), self._limit, self._dropped
+            if self.path and limit > WINDOW_BYTES:
+                used = min(limit, self._persisted + used - self._written)
         lines = tuple(r.decode("utf-8", "replace") for r in raw)
         return Snapshot(cursor, count, used, limit, dropped, replace, lines)
 

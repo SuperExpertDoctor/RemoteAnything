@@ -14,6 +14,7 @@ a = Analysis(
         (str(src / "gitgraph" / "worktree.py"), "gitgraph"),
         (str(src / "training" / "events.py"), "training"),
         (str(src / "boards" / "worker.py"), "boards"),
+        (str(src / "boards" / "related_agent.py"), "boards"),
         (str(src / "research" / "reader.py"), "research"),
     ],
     excludes=["tkinter", "PIL"],

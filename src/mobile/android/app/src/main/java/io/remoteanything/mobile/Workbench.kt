@@ -158,7 +158,7 @@ class Workbench(val host: MainActivity, val server: Server, val page: String) {
             if(!active){reply(id,error="cancel");return@runOnUiThread}
             val data=runCatching{JSONObject(payload)}.getOrNull()
             if(data==null||!action.matches(Regex("[a-z-]{1,24}"))){reply(id,error="请求无效");return@runOnUiThread}
-            if(page=="process" && kind=="ai" && !elevated && action in listOf("test","analyse") && payload.length<=20000) {
+            if(page=="process" && kind=="ai" && !elevated && action in listOf("models","test","analyse") && payload.length<=20000) {
                 host.pool.execute {
                     val value = runCatching { analysis.query(data) }.getOrNull()
                     host.runOnUiThread {
@@ -188,7 +188,7 @@ class Workbench(val host: MainActivity, val server: Server, val page: String) {
                 return@runOnUiThread
             }
             val allowed=when(page){
-                "training"->kind=="events"
+                "training"->kind=="events" || (kind=="related" && action in listOf("scan","stop"))
                 "process"->kind=="agent"
                 "git"->kind=="reader"||kind=="worktree"
                 else->false
@@ -202,6 +202,7 @@ class Workbench(val host: MainActivity, val server: Server, val page: String) {
                 host.pool.execute {
                     val output=runCatching {
                         val program=if(kind=="events")script("events.py")
+                            else if(kind=="related") "__name__='ra'\n"+listOf("worker","agent","related_agent","mobile_rpc").joinToString("\n"){script(it+".py")}
                             else "__name__='ra'\n"+script(kind+".py")+"\n"+script("mobile_rpc.py")
                         val args=if(kind=="events")"" else " "+quote(action)+" "+quote(scope)+if(elevated)" "+quote(payload)else ""
                         val interpreter=if(elevated)"sudo -k -S -p '' -- /usr/bin/python3" else "python3"
