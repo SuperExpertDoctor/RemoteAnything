@@ -187,6 +187,7 @@ class Library(QWidget):
             footer, "", lambda: self.turn(1), "icon", "right", tr("下一页")
         )
         self.uncheck = button(footer, tr("清除选择"), self.clear_selected, "link")
+        self.statistics = button(footer,tr("指标统计"),self.open_statistics,"","all",tr("指标统计"))
         self.analyse = button(footer, tr("开始分析"), self.analyze, "primary", "chart")
         self.details_btn = button(
             footer, tr("详情"), lambda: self.show_details(t.currentRow()), "", "log"
@@ -271,7 +272,8 @@ class Library(QWidget):
         self.total_labels[3].parentWidget().setVisible(w > 570)
         self.total_labels[1].parentWidget().setVisible(w > 460)
         self.details_btn.setVisible(w > 615)
-        self.monitor_btn.setVisible(w > 730)
+        self.monitor_btn.setVisible(w > (915 if en else 805))
+        self.statistics.setText(tr("指标统计") if w > (940 if en else 760) else "")
 
     def sort_column(self, col):
         field = self.fields[col]
@@ -508,6 +510,7 @@ class Library(QWidget):
             + ("  · " + str(self.offset // 50 + 1) if self.prev.isVisible() else "")
         )
         self.analyse.setEnabled(bool(keys or self.keys))
+        self.statistics.setEnabled(bool(keys or self.keys))
         self.monitor_btn.setEnabled(bool(self.keys))
         self.details_btn.setEnabled(bool(self.keys))
         self.archive_btn.setVisible(self.lab.focus in self.lab.live and bool(self.keys))
@@ -535,6 +538,17 @@ class Library(QWidget):
             lab.navigate("monitor", [live])
         else:
             lab.navigate("monitor")
+
+    def open_statistics(self):
+        keys = self.lab.selected or [self.lab.focus]
+        live = [k for k in keys if k in self.lab.live]
+        if live:
+            if self.lab.w.ask(
+                tr("统计表读取本机归档。所选实验中包含实时目录，是否先归档这些目录？")
+            ):
+                self.lab.archive_jobs(live)
+            return
+        self.lab.start_statistics(keys)
 
     def analyze(self):
         keys = [k for k in self.lab.selected if k in self.lab.entries()]

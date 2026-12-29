@@ -109,6 +109,18 @@ def library(root):
             for key, item in value.items()
         ):
             raise ValueError("归档索引无效")
+    if "tables" in data:
+        from .pivot.model import Plan
+
+        tables = data["tables"]
+        if not isinstance(tables, list) or len(tables) > MAX_VIEWS:
+            raise ValueError("归档索引无效")
+        seen = set()
+        for item in tables:
+            p = Plan.parse(item)
+            if not p.name or not p.id or p.id in seen:
+                raise ValueError("归档索引无效")
+            seen.add(p.id)
     for view in data["views"]:
         _validate_view(view)
     _validate_view(data["draft"], draft=True)

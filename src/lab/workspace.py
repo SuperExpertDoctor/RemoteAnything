@@ -31,6 +31,7 @@ PAGES = {
     "monitor": ("训练监控", "network"),
     "incidents": ("异常事件", "bell"),
     "analysis": ("数据分析", "chart"),
+    "statistics": ("指标统计", "all"),
     "archives": ("实验归档", "archive"),
 }
 
@@ -51,6 +52,7 @@ class Workspace(QWidget):
             self.book = {"records": {}, "views": [], "draft": {}}
         self.section = "library"
         self.project = ""
+        self.pivot_state = None
         self.view = copy.deepcopy(self.book["draft"])
         self.selected = list(self.view.get("sources", []))
         self.focus = self.selected[0] if self.selected else None
@@ -350,12 +352,19 @@ class Workspace(QWidget):
     def evict(self):
         if not self.isVisible() and time.monotonic() - self.last_visit >= 29:
             self.loaded.clear()
+            if hasattr(self.page, "retire"):
+                self.page.retire()
+            if self.pivot_state:
+                self.pivot_state.evict()
             clear(self.main)
             self.page = None
             self.layout_key = None
 
     def shutdown(self):
         self.stopped = True
+        if hasattr(self.page, "retire"):
+            self.page.retire()
+        self.pivot_state = None
         self.sampling.close()
         self.cancel.set()
         self.timer.stop()
@@ -502,6 +511,26 @@ class Workspace(QWidget):
                 btn.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
             if not self.book["views"]:
                 button(rows, tr("创建分析视图"), self.create_view, "link", "add")
+            if self.book.get("tables"):
+                line(rows)
+                label(rows, tr("已保存的统计表"), 12, GRAY, 600)
+                current = (
+                    self.pivot_state.plan
+                    if self.pivot_state and self.section == "statistics"
+                    else None
+                )
+                for item in self.book["tables"]:
+                    active = current and current.id == item["id"]
+                    btn = button(
+                        rows,
+                        "  " + item["name"].replace("&", "&&"),
+                        lambda v=item: self.open_table(v),
+                        "picked" if active else "server",
+                        "all",
+                        item["name"],
+                        BLUE if active else GRAY,
+                    )
+                    btn.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         quota = (
             max(1, self.w.preferences.value("lab/quota", 100, type=int)) * archive.GiB
         )
@@ -540,12 +569,15 @@ class Workspace(QWidget):
 
     def set_project(self, value):
         self.project = value
+        self.pivot_state = None
         self.selected = []
         self.navigate("library")
 
     def render(self):
         from preferences import manual
 
+        if hasattr(self.page, "retire"):
+            self.page.retire()
         clear(self.main)
         self.main.setContentsMargins(
             *(
@@ -566,7 +598,11 @@ class Workspace(QWidget):
         )
         if self.error:
             label(self.main, self.error, 12, RED, wrap=True)
-        if self.section == "analysis":
+        if self.section == "statistics":
+            from .pivot.page import Page
+
+            page = Page(self)
+        elif self.section == "analysis":
             from .comparison import Comparison
 
             page = Comparison(self)
@@ -586,6 +622,20 @@ class Workspace(QWidget):
         self.main.addWidget(page, 1)
         page.buttons(header)
         page.refresh()
+
+    def start_statistics(self, keys=None):
+        from .pivot.page import State
+
+        self.pivot_state = State([k for k in (keys or []) if k in self.stored])
+        self.navigate("statistics")
+
+    def open_table(self, table):
+        from .pivot.model import Plan
+
+        plan = Plan.parse(table)
+        if self.section != "statistics":
+            self.navigate("statistics")
+        self.page.open_plan(plan)
 
     def create_view(self, keys=None):
         if not keys:

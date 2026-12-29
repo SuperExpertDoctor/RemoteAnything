@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-pfDpJM4wbw2g6OAhz1l7JbeaHSXfAU9q3wILpaXoL2I='; img-src blob: data:; media-src blob: data:; base-uri 'none'; form-action 'none'; frame-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-Ag8Ysoe7BEXvpY7AVdfcZJhQeCP8IrQUTQp7a2ftTjo='; img-src blob: data:; media-src blob: data:; base-uri 'none'; form-action 'none'; frame-src 'none'">
 <title>RemoteAnything</title>
 <style>
 :root{color-scheme:light dark;--bg:#f3f6fc;--paper:#fff;--ink:#162949;--muted:#566987;--rule:#dce4f2;--brand:#3058e3;--tint:#ebf0ff;--ok:#037768;--bad:#ba2740;--soft:#e3f7f1;--danger:#ffedf1;--dark:#121e35;--f:15px}
@@ -370,6 +370,82 @@ button.opsIcon{padding:8px;min-width:43px}
 @media(min-width:760px){.watchHead{display:grid;grid-template-columns:minmax(0,.93fr) minmax(0,1.07fr);align-items:center;gap:0 20px}.watchHead>.minus,.watchHead>.row:nth-child(n+5){grid-column:1/-1}.watchGrid{grid-template-columns:repeat(2,minmax(0,1fr))}.watchCell{display:flex}.watchBar{display:none}.watchGrid .chart{height:clamp(148px,24vh,245px)}}
 @media(max-width:430px){.expTabs button{padding:6px 2px;font-size:13px}.watchBar button{padding:6px 3px}}
 @media(max-width:325px){.expTabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}}
+/* BEGIN TABLE STYLES */
+/* Statistics uses native touch controls and a two-axis scrolling data region. */
+.pvFold,.pvOrigin,.pvMain .pvBrief{display:none}
+@media(max-width:769px){.pivotMatrix th.pivotSpan{text-align:left}}
+.pivotSpan span{display:inline-block;position:sticky;left:min(125px,34vw);margin-left:5px;max-width:35vw;overflow-wrap:anywhere}.pvStudio{display:grid;gap:10px;grid-template-columns:minmax(0,1fr);align-items:start}
+.pvMain,.pvLayout{gap:7px;padding:10px 12px}
+.pvLayout>.spread>h2{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+.pvLayout .rail,.pvMain .rail{scrollbar-width:thin;flex:1;gap:5px;padding:0}
+.pvLayout button,.pvMain button{font-size:13px;min-height:38px;padding:5px 9px}
+.pvLayout>.spread>button{padding:3px 0;min-height:31px}
+.pvTools{display:flex;gap:4px;align-items:center;border-top:1px solid var(--rule);padding-top:7px}
+.pvTools button{flex:1;white-space:nowrap;padding:4px 2px}
+.pvTools button:nth-child(n+3){flex:1.5}
+.pivotRoles{display:grid;gap:4px 10px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.pivotRoles>.row{gap:6px}
+.pivotRoles>.row:nth-child(-n+2){grid-column:1/-1}
+.pivotRoles>.row:nth-child(-n+2) .rail{flex-wrap:wrap}
+.pvOrigin>.spread{gap:5px}.pvOrigin>.spread>small{flex:none}
+.expTabs:has(button:nth-child(3):last-child){display:flex}
+.expTabs:has(button:nth-child(3):last-child)>button{min-width:0;flex:1}
+@media(min-width:770px) and (min-height:560px){.pvOrigin{display:flex;flex-direction:column;gap:9px;padding:12px 0 0;border-top:1px solid var(--rule);font-size:13px;max-height:220px;overflow:auto}}
+@media(max-height:460px) and (max-width:769px){
+.pvFold{display:flex;align-items:center;gap:4px;font-size:13px}
+.pvFold button{min-height:32px;font-size:13px;padding:5px 8px}
+.pvStudio:not(.pvExpanded) .pvLayout{display:none}
+.pvMain>.spread:first-child h2{display:none}
+.pvMain .pvBrief{display:block;flex:1;min-width:40px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}
+.pvStudio.pvExpanded .pvFold .on{display:none}
+.pvStudio .pvMain>.rail{display:none}
+.pvStudio .pvMain>.note{font-size:11px}
+.pvStudio .pvMain>.spread button{min-height:30px;font-size:12px;padding:4px 6px}
+.pvStudio .pivotMatrix th{padding:5px 4px}
+.pvMain{padding:6px 8px}
+.pvStudio .pvMain .pivotGrid{max-height:81vh}
+.pvLayout>.spread>h2{font-size:14px}.pvTools button{min-height:32px}.pvLayout button{min-height:31px}}
+.pivotRoles .caption{flex:none}
+.pivotRoles .rail button{min-height:35px;font-size:13px;padding:4px 8px;max-width:192px;white-space:normal}
+.pivotRoles .pv-rows{color:var(--brand);background:var(--tint)}
+.pivotRoles .pv-layers{color:var(--ok);background:var(--soft)}
+.pivotRoles .pv-cols{color:light-dark(#623fca,#cfb8ff);background:light-dark(#f3efff,#382e5b)}
+.pivotRoles .pv-filters{color:light-dark(#925112,#fbd39a);background:light-dark(#fff3e0,#412d1b)}
+.pvMain .pvMetric{background:var(--bg);padding:8px 10px;border-radius:10px;max-width:95%;text-align:left;justify-content:start}
+.pvMain .pvMetric>.stack{gap:3px}
+.pivotMatrix th.pivotGroup{word-break:normal;text-wrap:balance}
+@media(max-width:769px){.pivotRoles>.row:nth-child(3) .rail,.pivotRoles>.row:nth-child(4) .rail{flex-wrap:wrap}}
+.pvMain .pvMetric:only-child{flex:1;max-width:100%}
+.pvMain .pvMetric small{font-weight:500;font-size:12px}
+.pvMain label{font-size:12px;gap:5px}
+.pivotGrid{border:1px solid var(--rule);border-radius:11px;background:var(--paper);overflow:auto;max-height:69vh;overscroll-behavior:contain;scrollbar-width:thin}
+.pivotGrid .pivotMatrix{width:100%;border-collapse:separate;border-spacing:0;font-size:13px;line-height:1.28}
+.pivotMatrix th,.pivotMatrix td{padding:3px 2px;min-width:108px;background:var(--paper);border:0;border-bottom:1px solid var(--rule);border-right:1px solid var(--rule);white-space:normal;text-align:center;vertical-align:middle;color:var(--ink);position:static;font-variant-numeric:tabular-nums}
+.pivotMatrix thead{position:sticky;top:0;z-index:3}
+.pivotMatrix th{font-weight:600;padding:8px 5px;background:var(--bg);max-width:210px}
+.pivotMatrix thead tr:first-child th{background:var(--tint);color:var(--ink)}
+.pivotMatrix .pivotSide{position:sticky;left:0;z-index:2;width:116px;min-width:99px;max-width:147px;text-align:left;padding:7px 9px}
+.pivotSide .note,.pivotSide span{display:block}
+.pivotSide .note{font-size:11px;line-height:1.35;margin-bottom:3px;font-weight:500}
+.pivotMatrix button.pivotCell{width:100%;flex-direction:column;align-items:center;padding:6px 4px;gap:2px;border:0;background:transparent;font-size:12px;font-weight:500;min-height:46px;border-radius:8px;position:relative;font-variant-numeric:tabular-nums;color:var(--muted)}
+.pivotMatrix .pivotCell span:first-child{font-weight:600;font-size:14px;color:var(--ink)}
+.pivotMatrix .pivotCell.pivotBest{background:var(--soft)}
+.pivotMatrix .pivotCell .pivotWin{font-weight:700;color:var(--ok)!important}
+.pivotMatrix .pivotCell.conflict{background:var(--tint)}
+.pivotMatrix .pivotCell.conflict span:first-child{color:var(--brand);font-size:13px}
+.pivotMatrix .pivotCell.pinned:after{position:absolute;content:'';width:6px;height:6px;top:5px;right:4px;border-radius:100%;background:#9764e6}
+.pivotSummary{display:grid;gap:9px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.pivotSummary label{min-height:31px}
+.pivotChoices{max-height:42vh;overflow:auto}
+.pivotChoices label{min-height:35px}
+.pivotZone{display:flex;flex-flow:column;gap:3px;background:var(--bg);border-radius:12px;padding:8px 10px}
+.pivotZone button.flat{max-width:55%;text-align:left;justify-content:flex-start}
+.pivotZone>.row{gap:4px}
+@media(min-width:770px){.pvStudio{grid-template-columns:minmax(246px,26%) minmax(0,1fr);align-items:stretch}.pivotRoles{grid-template-columns:minmax(0,1fr)}.pvLayout{gap:12px;display:flex;flex-direction:column;justify-content:flex-start}.pvLayout .pivotRoles .rail{flex-wrap:wrap}.pvTools{margin-top:auto}.pvMain{gap:9px}.pvMain .pivotGrid{max-height:72vh}.pvMain .pivotMatrix th,.pvMain .pivotMatrix td{min-width:96px}.pvLayout>.spread{flex-wrap:wrap}}
+@media(max-width:640px){.expTabs:has(button:nth-child(5)){display:grid;grid-template-columns:repeat(5,minmax(0,1fr))}.expTabs:has(button:nth-child(5)) button{font-size:12px;padding:5px 1px;white-space:normal}.pvMain,.pvLayout{gap:5px;padding:8px 10px}.pvLayout>.note{font-size:12px}}
+@media(max-width:360px){.pvLayout .caption{font-size:11px}.pvMain>.spread{flex-wrap:wrap}.pvLayout .rail button{font-size:12px}.pivotMatrix .pivotSide{min-width:85px}}
+@media(max-height:450px){.pvLayout{gap:3px}.pivotGrid{max-height:85vh}.pvStudio{gap:5px}}
+/* END TABLE STYLES */
 </style>
 </head>
 <body>
@@ -1949,7 +2025,7 @@ const experiments=(()=>{
   const onlineBoard=()=>showingBoard()&&!isLocal()&&!archived;
   const present=(...children)=>content(panel,nav(),...children);
   function nav(){
-    const options=[['library','实验库'],['analysis','数据分析']];
+    const options=[['library','实验库'],['analysis','数据分析'],['statistics','指标统计']];
     if(!isLocal()||archived)options.unshift(['board',archived?'复查看板':'综合看板'],['monitor',archived?'运行回放':'训练监控']);
     const bar=segment(options,tab,go);
     bar.classList.add('expTabs');
@@ -2036,6 +2112,8 @@ const experiments=(()=>{
     const token=++dataToken;
     clearTimeout(timer);
     if(tab==='board'&&page!=='board'){++readId;clearMedia()}
+    if(tab==='statistics')statistics.releaseData();
+    if(tab==='analysis'&&page!=='analysis'){collected=[];groups=[]}
     tab=page;window.scrollTo(0,0);feedback('');
     if(page==='board'){openTraining();return}
     if(page==='monitor'){observer.enter();return}
@@ -2043,7 +2121,8 @@ const experiments=(()=>{
     try{
       await catalog();
       if(token!==dataToken)return;
-      if(page==='analysis'){
+      if(page==='statistics')await statistics.enter(token);
+      else if(page==='analysis'){
         if(!selected.length&&rows().length)selected=[rows()[0].id];
         await compare(token)
       }else listPage();
@@ -2400,15 +2479,544 @@ const experiments=(()=>{
     section('runs');
   }
 
+  /* BEGIN PIVOT */
+  // Tables store only a recipe. Resolve each cell to exactly one run before
+  // applying a Step range. Never pool samples from unrelated runs or seeds.
+  const statistics=(()=>{
+    const zones={rows:'行',cols:'列',layers:'分层',filters:'筛选'};
+    const titles=new Map(Object.entries({benchmark:'Benchmark',env:'Env',task:'Task',experiment:'实验名称',source:'来源',
+      run_id:'运行 ID',model:'模型',lr:'学习率',learning_rate:'学习率',seed:'随机种子',aux_loss:'辅助损失',batch_size:'批大小'}));
+    const stats={avg:'均值',var:'样本方差',pop:'总体方差',sd:'样本标准差',med:'中位数',min:'最小值',max:'最大值',first:'首值',last:'末值',diff:'首尾变化',n:'有效点数'};
+    const short={avg:'μ',var:'s²',pop:'σ²',sd:'SD',med:'Med',min:'Min',max:'Max',first:'首',last:'末',diff:'Δ',n:'N'};
+    const name=k=>titles.get(k)||k;
+    const copy=x=>JSON.parse(JSON.stringify(x));
+    const valueLabel=(k,v)=>v===''?'未标注':k==='aux_loss'&&['0','1'].includes(v)?(v==='0'?'关闭':'开启'):v;
+    const colLabel=(k,v)=>['lr','learning_rate','seed','batch_size'].includes(k)?(k==='learning_rate'?'lr':k)+' '+valueLabel(k,v):valueLabel(k,v);
+    const options=list=>list.map(byString);
+    const label=m=>m.label||m.tag;
+    const range=m=>m.window==='step'?'Step '+m.start+' – '+m.end:m.window==='last'?'末尾 '+m.last+' 点':'全部有效点';
+    const statLabel=(m,s)=>stats[s]+(s==='n'?'':s==='var'||s==='pop'?(m.scale===100?' (百分点²)':' (原单位²)'):
+      m.scale===100?(['sd','diff'].includes(s)?' (百分点)':' (%)'):'');
+    const format=(m,k,x)=>!Number.isFinite(x)?'—':k==='n'?String(x):Math.abs(x)>=1e7||x!==0&&Math.abs(x)<.5*10**(-m.digits)?
+      x.toExponential(Math.max(2,m.digits)):x.toFixed(m.digits);
+    const createMetric=tag=>({id:id('m'),label:'',tag,stats:['avg','var'],window:'all',start:0,end:0,last:5,
+      scale:1,digits:3,goal:/loss/i.test(tag)?'min':'max',links:[]});
+    const tables=()=>Array.isArray(library?.tables)?library.tables:[];
+    const role=(p,k)=>Object.keys(zones).find(z=>p[z].includes(k))||'';
+    const tagFor=(m,key)=>m.links.find(([g])=>key===g)?.[1]??m.tag;
+    let plan=null,runs=[],tags=[],fields=[],sources=[],partial=false,back=[],forward=[],result=null;
+    const dims=(r,k)=>r.fields.get(k)??'';
+    function fieldValues(k){return unique(runs.map(r=>dims(r,k)))}
+    function annotate(){
+      const patches=new Map(plan.edits);
+      for(const r of runs)r.fields=new Map([...r.base,...(patches.get(r.id)||[])]);
+      fields=unique(runs.flatMap(r=>[...r.fields.keys()]));
+    }
+    function defaults(){
+      const rows=['benchmark','env','task'].filter(k=>fields.includes(k));
+      if(!rows.length)rows.push('run_id');
+      const cols=[['model','algorithm','algo'].find(k=>fields.includes(k))||'experiment'];
+      const lr=['lr','learning_rate'].find(k=>fields.includes(k));
+      if(lr)cols.push(lr);
+      const seed=fields.includes('seed');
+      return {id:'',name:'实验指标对比',ids:sources.map(g=>g.id),rows,cols,filters:[],layers:seed?['seed']:[],
+        pick:seed?[['seed',[fieldValues('seed')[0]]]]:[],sort:[],edits:[],pins:[],highlight:true,metrics:[createMetric(tags[0])]};
+    }
+    function releaseData(){
+      runs=[];tags=[];fields=[];sources=[];result=null;
+      if(plan?.ids.includes('live')){plan=null;back=[];forward=[]}
+    }
+    async function enter(token){
+      const ids=selected.filter(k=>lookup(rows(),k));
+      if(!ids.length&&rows().length)ids.push(rows()[0].id);
+      selected=ids;
+      const data=[],origin=[];let sampled=false,points=0;
+      for(const key of ids){
+        if(token!==dataToken)return;
+        const g=await read(lookup(rows(),key));
+        if(token!==dataToken)return;
+        sampled||=g.partial||g.sampled||g.id==='live';
+        origin.push({id:g.id,name:g.name});
+        for(const r of g.runs){
+          const base=new Map([...r.params].filter(([k,v])=>readableParam(k,v)).map(([k,v])=>[k,String(v)]));
+          base.set('experiment',g.name);base.set('source',g.host||'');base.set('run_id',r.name);
+          const lines=new Map();
+          for(const [tag,series] of r.lines){
+            points+=series.length;
+            if(points>320000||data.length>=256)throw Error('所选数据过多，请减少实验数量');
+            const line=series.filter(p=>Number.isSafeInteger(p[0])&&Number.isFinite(p[1])).sort((a,b)=>a[0]-b[0]);
+            if(line.some((pt,i)=>i&&pt[0]===line[i-1][0]))throw Error('同一曲线有重复 Step，请拆分续训段');
+            if(line.length)lines.set(tag,line);
+          }
+          if(lines.size)data.push({id:JSON.stringify([g.id,r.name]),key:g.id,base,lines,fields:base});
+        }
+      }
+      if(token!==dataToken)return;
+      partial=sampled;runs=data;sources=origin;
+      tags=unique(data.flatMap(r=>[...r.lines.keys()]));
+      if(!data.length){
+        present(card(h('指标统计'),note('选择含标量曲线的本机归档，可按任务、模型和超参数制表。'),
+          flow(btn('选择实验',()=>pickSheet(true),'main',!rows().length),btn('返回实验库',()=>go('library')))));
+        return;
+      }
+      fields=unique(runs.flatMap(r=>[...r.base.keys()]));
+      if(!plan||JSON.stringify(plan.ids)!==JSON.stringify(ids)){plan=defaults();back=[];forward=[]}
+      annotate();paint();
+    }
+    function interval(line,m){
+      if(m.window==='step')return line.filter(p=>p[0]>=m.start&&p[0]<=m.end);
+      return m.window==='last'?line.slice(-m.last):line;
+    }
+    function summarizeCurve(line,m){
+      const part=interval(line,m);
+      if(!part.length)return null;
+      let n=0,avg=0,m2=0,lo=Infinity,hi=-Infinity;
+      for(const p of part){
+        const x=p[1]*m.scale,delta=x-avg;
+        avg+=delta/(++n);m2+=delta*(x-avg);lo=Math.min(lo,x);hi=Math.max(hi,x);
+      }
+      if(!Number.isFinite(m2)||!Number.isFinite(avg))throw Error('数值超出统计范围');
+      const first=part[0][1]*m.scale,last=part.at(-1)[1]*m.scale;
+      const s={avg,n,var:n>1?Math.max(0,m2)/(n-1):null,sd:n>1?Math.sqrt(Math.max(0,m2)/(n-1)):null,
+        pop:Math.max(0,m2)/n,min:lo,max:hi,first,last,diff:last-first,lo:part[0][0],hi:part.at(-1)[0]};
+      if(m.stats.includes('med')){
+        const sorted=part.map(p=>p[1]*m.scale).sort((a,b)=>a-b);
+        s.med=(sorted[(n-1)>>1]+sorted[n>>1])/2;
+      }
+      return s;
+    }
+    function order(lines,keys){
+      const sorts=new Map(plan.sort);
+      const lookups=keys.map((k,i)=>new Map(unique(lines.map(line=>line[i])).map((v,j)=>[v,j])));
+      return lines.sort((a,b)=>{
+        for(let i=0;i<keys.length;i++)if(a[i]!==b[i]){
+          const sign=sorts.get(keys[i]);
+          return sign?sign*a[i].localeCompare(b[i],'zh-CN',{numeric:true}):lookups[i].get(a[i])-lookups[i].get(b[i]);
+        }
+        return 0;
+      });
+    }
+    function compute(){
+      const sets=plan.pick.map(([k,list])=>[k,new Set(list)]),pins=new Map(plan.pins);
+      const xs=new Map(),ys=new Map(),owners=new Map(),metrics=plan.metrics;
+      for(const r of runs){
+        if(!sets.every(([k,s])=>s.has(dims(r,k))))continue;
+        const x=plan.cols.map(k=>dims(r,k)),y=plan.rows.map(k=>dims(r,k));
+        xs.set(JSON.stringify(x),x);ys.set(JSON.stringify(y),y);
+        const key=JSON.stringify([y,x]);
+        if(!owners.has(key))owners.set(key,[]);
+        owners.get(key).push(r);
+      }
+      const rows=order([...ys.values()],plan.rows),cols=order([...xs.values()],plan.cols);
+      const width=cols.length*metrics.length,total=rows.length*width;
+      if(width>80||total>3600||total*metrics.reduce((n,m)=>n+m.stats.length,0)>16000*metrics.length)
+        return {message:'表格过大，请将高基数字段放入分层或筛选区。'};
+      if(!total)return {message:'没有匹配的运行，请调整分层或筛选。'};
+      let one=0,conflict=0;
+      const cells=rows.map(y=>cols.flatMap(x=>metrics.map(m=>{
+        const list=owners.get(JSON.stringify([y,x]))||[],found=list.filter(r=>r.lines.has(tagFor(m,r.key)));
+        const key=JSON.stringify([y,x,m.id]);
+        const run=found.length===1?found[0]:found.find(r=>r.id===pins.get(key));
+        const tag=run?tagFor(m,run.key):m.tag,line=run?.lines.get(tag);
+        const s=line?summarizeCurve(line,m):null;
+        const state=s?'one':line?'range':found.length?'conflict':'missing';
+        if(state==='one')one++;
+        if(state==='conflict')conflict++;
+        return {x,y,m,key,found,run,tag,line,s,state,hasRun:list.length>0,best:new Set(),pinned:!!run&&found.length>1};
+      })));
+      if(plan.highlight)for(const row of cells)for(const m of metrics)if(m.goal!=='none')for(const k of m.stats){
+        if(k==='n')continue;
+        const group=row.filter(c=>c.m===m&&Number.isFinite(c.s?.[k]));
+        const v=group.map(c=>c.s[k]);
+        if(v.length<2||Math.min(...v)===Math.max(...v))continue;
+        const target=(m.goal==='min'||['sd','pop','var'].includes(k)?Math.min:Math.max)(...v);
+        for(const cell of group)if(cell.s[k]===target)cell.best.add(k);
+      }
+      return {rows,cols,cells,one,total,conflict};
+    }
+    function setPlan(p,clear=false){
+      if(clear)p.pins=[];
+      if(JSON.stringify(p)===JSON.stringify(plan))return;
+      back.push(plan);if(back.length>12)back.shift();
+      forward=[];plan=p;annotate();paint();
+    }
+    function history(a,b){
+      if(!a.length)return;
+      b.push(plan);plan=a.pop();annotate();paint();
+    }
+    function transpose(){
+      const p=copy(plan);[p.rows,p.cols]=[p.cols,p.rows];setPlan(p,true);
+    }
+    function grid(){
+      const frame=box('pivotGrid');
+      if(result.message){frame.append(blank(result.message));return frame}
+      const metrics=plan.metrics;
+      const levels=Math.max(1,plan.cols.length)+(metrics.length>1?1:0);
+      const table=node('table','pivotMatrix');
+      table.setAttribute('aria-label','多维统计表');
+      const head=node('thead'),body=node('tbody');
+      table.append(head,body);
+      for(let i=0;i<levels;i++){
+        const tr=node('tr');
+        if(!i){
+          const th=node('th','pivotSide',plan.rows.map(name).join(' / ')||'汇总');
+          th.rowSpan=levels;tr.append(th);
+        }
+        if(i&&i===levels-1&&metrics.length>1){
+          for(const _ of result.cols)for(const m of metrics)tr.append(node('th','pivotGroup',label(m)));
+        }else for(let j=0;j<result.cols.length;){
+          const v=result.cols[j],th=node('th','pivotGroup',txt(v.length?colLabel(plan.cols[i],v[i]):'全部'));
+          let end=j+1;
+          while(end<result.cols.length&&v.slice(0,i+1).every((s,l)=>result.cols[end][l]===s))end++;
+          th.colSpan=(end-j)*metrics.length;if(th.colSpan>1)th.classList.add('pivotSpan');tr.append(th);j=end;
+        }
+        head.append(tr);
+      }
+      result.rows.forEach((keys,i)=>{
+        const labels=keys.map((v,j)=>valueLabel(plan.rows[j],v));
+        const x=node('tr','',node('th','pivotSide',labels.length>1?note(labels.slice(0,-1).join(' / ')):null,txt(labels.at(-1)||'全部')));
+        for(const c of result.cells[i]){
+          const {m,s}=c,first=m.stats[0];
+          const b=btn('',()=>inspect(c),'pivotCell '+c.state+(c.pinned?' pinned':'')+(c.best.has(first)?' pivotBest':''));
+          if(s){
+            for(const k of m.stats)b.append(txt((k===first?'':short[k]+'  ')+format(m,k,s[k]),c.best.has(k)?'pivotWin':''));
+          }else b.append(txt(c.state==='conflict'?c.found.length+' 条曲线':c.state==='range'?'区间无点':'—'));
+          b.setAttribute('aria-label',[...c.y,...c.x,label(m),s?m.stats.map(k=>statLabel(m,k)+' '+format(m,k,s[k])).join(' '):b.textContent].join(' '));
+          x.append(node('td','',b));
+        }
+        body.append(x);
+      });
+      frame.append(table);
+      return frame;
+    }
+    function inspect(c){
+      const {m,line,run,s,tag}=c;
+      const title=[...c.y,...c.x].join(' · ');
+      const pop=modal('单元格溯源',[h(title||'全部运行'),note(label(m)+' · '+range(m))]);
+      const body=pop.inner;
+      if(c.state==='conflict'||c.pinned){
+        const candidates=stack();
+        const choose=()=>{
+          const diffs=fields.filter(k=>new Set(c.found.map(r=>dims(r,k))).size>1);
+          if(diffs.length)candidates.append(rail(...diffs.map(k=>btn('按'+name(k)+'展开',()=>{
+            const p=copy(plan);relocate(p,k,'cols');pop.close();setPlan(p,true);
+          },'on'))));
+          const list=stack();candidates.append(note('指定只影响此格。修改行列或筛选后将清除指定。'),list);
+          paging(list,c.found,r=>card(h(dims(r,'experiment')+' · '+runName(dims(r,'run_id'))),
+            note([dims(r,'source'),tagFor(m,r.key),...diffs.filter(k=>!['experiment','source','run_id'].includes(k)).slice(0,6).map(k=>name(k)+' '+dims(r,k))].join(' · ')),
+            btn('使用这条曲线',()=>{
+              const p=copy(plan);p.pins=p.pins.filter(([k])=>k!==c.key);p.pins.push([c.key,r.id]);pop.close();setPlan(p);
+            },'on')));
+        };
+        if(c.pinned){
+          body.append(spread(badge('已指定曲线'),btn('重新选择',b=>{b.remove();choose()},'flat')));
+        }else{body.append(h('匹配到 '+c.found.length+' 条曲线'));choose()}
+        body.append(candidates);
+        if(!c.pinned)return;
+      }
+      if(!run){body.append(blank(c.hasRun?'此运行没有对应的 Tag':'没有匹配的运行'),btn('调整统计口径',()=>{pop.close();metricEditor(m.id)},'on'));return}
+      const points=interval(line,m);
+      const lines=[{col:palette[0],bounded:true,values:line.map(([x,y])=>[x,y*m.scale])}];
+      if(s)lines.push({col:palette[1],values:[[s.lo,s.avg],[s.hi,s.avg]]});
+      const list=stack();
+      body.append(note([dims(run,'source'),dims(run,'experiment'),runName(dims(run,'run_id'))].join(' / ')),txt(tag,'wrap ink'),
+        s?box('pivotSummary',...m.stats.map(k=>stat(statLabel(m,k),format(m,k,s[k])))):blank('区间内没有有效点'),
+        seriesPlot(lines,s?.hi??line.at(-1)[0],null,tag),spread(note('计入 '+points.length+' / '+line.length+' 个点'),note('绿色线段为区间均值')),
+        btn('调整统计口径',()=>{pop.close();metricEditor(m.id)},'on'),spread(h('原始采样点'),note('Step · 原始值 · 显示值')),list);
+      paging(list,line,([step,value])=>spread(note(step),txt(String(value)),txt(String(Number((value*m.scale).toPrecision(12))),s&&step>=s.lo&&step<=s.hi?'ink':'note')),20);
+    }
+    function relocate(p,k,to){
+      for(const key in zones)p[key]=p[key].filter(v=>v!==k);
+      if(to)p[to].push(k);
+      p.pick=p.pick.filter(([v])=>v!==k);
+      p.sort=p.sort.filter(([v])=>v!==k);
+    }
+    function fieldEditor(k,refresh){
+      const draft=new Map(plan.pick),sort=new Map(plan.sort),values=fieldValues(k);
+      const checked=new Set(draft.get(k)||values);
+      const dest=select([['','不使用'],...Object.entries(zones)],role(plan,k)||'rows',update,'字段位置');
+      const order=select([['0','原始顺序'],['1','升序'],['-1','降序']],sort.get(k)||0,()=>{},'排序');
+      const search=input('搜索取值'),list=stack(),hint=note(''),help=txt('','minus');
+      const toggle=flow(btn('全选',()=>mark(true),'flat'),btn('清空',()=>mark(false),'flat'));
+      const pop=modal(name(k),[box('pivotSummary',field('字段位置',dest),field('排序',order)),hint,
+        row(search,toggle),list,help,btn('应用',()=>{
+          const p=copy(plan),z=dest.value,old=role(p,k);
+          if(z&&!checked.size){help.textContent='请选择至少一个取值';return}
+          if(z!==old)relocate(p,k,z);
+          draft.delete(k);sort.delete(k);
+          if(z&&(z==='layers'||checked.size<values.length))draft.set(k,[...checked]);
+          if(z&&order.value!=='0')sort.set(k,Number(order.value));
+          p.pick=[...draft];p.sort=[...sort];
+          pop.close();setPlan(p,true);refresh?.();
+        },'main')]);
+      list.classList.add('pivotChoices');
+      function visible(){return values.filter(v=>valueLabel(k,v).toLowerCase().includes(search.value.trim().toLowerCase()))}
+      function mark(on){
+        for(const v of visible())if(on)checked.add(v);else checked.delete(v);
+        update();
+      }
+      function update(){
+        const single=dest.value==='layers';
+        if(single&&checked.size>1){const first=checked.values().next().value;checked.clear();checked.add(first)}
+        toggle.style.display=single?'none':'';order.disabled=!['rows','cols'].includes(dest.value);
+        hint.textContent=single?'一次显示一个分层值':'可勾选多个值。全选可解除筛选。';
+        content(list);
+        paging(list,visible(),v=>check(valueLabel(k,v),checked.has(v),on=>{
+          if(single)checked.clear();
+          if(on)checked.add(v);else checked.delete(v);
+          if(single)update();
+        }),50);
+      }
+      search.oninput=update;update();
+    }
+    function editsSheet(refresh){
+      const choices=fields.filter(k=>!['experiment','source','run_id'].includes(k));
+      const k=input('字段名称',choices[0]||''),value=input('制表取值'),members=new Set();
+      const list=stack(),error=txt('','minus'),search=input('搜索实验或运行');
+      const prompt=note('选中一次或多次运行并设置同一取值。修改只保存在本表方案中。');
+      const pop=modal('编辑运行维度',[prompt,choices.length?select([['','新增字段'],...options(choices)],k.value,v=>{k.value=v;paintList()},'已有字段'):null,
+        k,value,search,list,error,btn('应用',()=>{
+          const dest=k.value.trim(),v=value.value.trim();
+          if(!dest||['source','experiment','run_id','tag','step','value'].includes(dest)||!readableParam(dest,v||'x')||!members.size){
+            error.textContent='请检查字段、取值并选择运行。请勿录入密钥。';return
+          }
+          const p=copy(plan),edits=new Map(p.edits);
+          for(const uid of members){
+            const item=new Map(edits.get(uid));
+            if(v)item.set(dest,v);else item.delete(dest);
+            if(item.size)edits.set(uid,[...item]);else edits.delete(uid);
+          }
+          p.edits=[...edits];p.pick=p.pick.filter(([key])=>key!==dest);
+          const any=runs.some(r=>r.base.has(dest)||new Map(edits.get(r.id)).has(dest));
+          if(!any||p.layers.includes(dest))relocate(p,dest,any?'rows':'');
+          pop.close();setPlan(p,true);refresh();
+        },'main')]);
+      list.classList.add('pivotChoices');
+      function paintList(){
+        content(list);
+        paging(list,runs.filter(r=>(dims(r,'experiment')+' '+dims(r,'run_id')).includes(search.value.trim())),r=>
+          check(stack(txt(dims(r,'experiment')+' / '+dims(r,'run_id')),note(dims(r,k.value)||'未标注')),members.has(r.id),
+            on=>on?members.add(r.id):members.delete(r.id)),30);
+      }
+      search.oninput=k.oninput=paintList;paintList();
+    }
+    function layoutSheet(){
+      const body=stack(),search=input('搜索维度'),more=box('flow');
+      const pop=modal('字段布局',[note('点击字段可调整位置和取值，箭头调整表头层级。'),body,
+        spread(h('可用字段'),btn('编辑运行维度',()=>editsSheet(update),'flat')),search,more,btn('完成',()=>pop.close(),'main')]);
+      function move(k,z,shift){
+        const p=copy(plan),list=p[z],index=list.indexOf(k);
+        list.splice(index,1);list.splice(index+shift,0,k);setPlan(p,true);update();
+      }
+      function update(){
+        content(body);
+        for(const [z,title] of Object.entries(zones)){
+          const area=box('pivotZone',txt(title,'caption'));
+          for(const [i,k] of plan[z].entries()){
+            const values=new Map(plan.pick).get(k);
+            const label=values?.length===1?valueLabel(k,values[0]):values?values.length+' 项':'';
+            const fieldButton=btn(name(k),()=>fieldEditor(k,update),'flat');
+            area.append(row(fieldButton,txt(label,'clip grow note'),
+              i?btn('↑',()=>move(k,z,-1),'tab'):null,i<plan[z].length-1?btn('↓',()=>move(k,z,1),'tab'):null));
+          }
+          if(!plan[z].length)area.append(note('尚未设置'));
+          body.append(area);
+        }
+        const keys=fields.filter(k=>!role(plan,k)&&(name(k)+' '+k).toLowerCase().includes(search.value.toLowerCase()));
+        content(more);paging(more,keys,k=>btn(name(k),()=>fieldEditor(k,update),'tab'),36);
+        if(!keys.length)more.append(note('暂无其他字段'));
+      }
+      search.oninput=update;update();
+    }
+    function metricEditor(key){
+      const p=copy(plan),entries=p.metrics,container=stack();
+      let at=Math.max(0,entries.findIndex(m=>m.id===key));
+      const pop=modal('曲线统计',[container]);
+      function edit(){
+        const m=entries[at],error=txt('','minus');
+        const tabs=select(entries.map((m,i)=>[String(i),(i+1)+' · '+label(m)]),String(at),v=>{at=Number(v);edit()},'当前指标');
+        const tag=select(options(tags),m.tag,t=>{m.tag=t;m.links=[];edit()},'原始 Tag');
+        const title=input('指标别名',m.label);title.maxLength=80;title.oninput=()=>{m.label=title.value.trim()};
+        const time=select([['all','全部有效点'],['step','Step 区间'],['last','末尾 N 点']],m.window,v=>{m.window=v;scope()},'取值范围');
+        const limits=box('pivotSummary');
+        function step(k,caption){
+          const x=input(caption,String(m[k]));x.inputMode='numeric';
+          x.oninput=()=>{m[k]=x.value.trim()};return field(caption,x);
+        }
+        function scope(){content(limits,...(m.window==='step'?[step('start','起始 Step'),step('end','结束 Step')]:m.window==='last'?[step('last','末尾点数')]:[]))}
+        scope();
+        const measures=box('pivotSummary',...Object.entries(stats).map(([key,title])=>check(title,m.stats.includes(key),on=>{
+          if(on)m.stats.push(key);else m.stats=m.stats.filter(v=>v!==key);
+        })));
+        function append(duplicate){
+          if(entries.length>=8)return;
+          const next=duplicate?{...copy(m),id:id('m'),label:(label(m)+' · '+(entries.length+1)).slice(0,80)}:
+            createMetric(tags.find(t=>!entries.some(x=>x.tag===t))||tags[0]);
+          entries.push(next);at=entries.length-1;edit();
+        }
+        function mapping(){
+          const links=new Map(m.links);
+          const map=modal('各实验的原始 Tag',[
+            note('请核对指标含义和单位。没有对应指标的实验可以不参与。'),
+            ...sources.map(g=>{
+              const available=unique(runs.filter(r=>r.key===g.id).flatMap(r=>[...r.lines.keys()]));
+              return choice(g.name,[['','不参与'],...options(available)],tagFor(m,g.id),v=>links.set(g.id,v));
+            }),btn('应用',()=>{m.links=[...links];map.close();edit()},'main')]);
+        }
+        function apply(){
+          for(const item of entries){
+            const active=item.window==='step'?['start','end']:item.window==='last'?['last']:[];
+            if(!item.stats.length||active.some(k=>item[k]===''||!Number.isSafeInteger(Number(item[k])))||
+              item.window==='step'&&Number(item.start)>Number(item.end)||item.window==='last'&&Number(item.last)<1){
+              error.textContent='请检查第 '+(entries.indexOf(item)+1)+' 项的统计量和区间。';return
+            }
+            for(const k of active)item[k]=Number(item[k]);
+          }
+          const changed=plan.metrics.some(old=>{const next=entries.find(x=>old.id===x.id);
+            return !next||old.tag!==next.tag||JSON.stringify(old.links)!==JSON.stringify(next.links)});
+          pop.close();setPlan(p,changed);
+        }
+        content(container,tabs,flow(btn('新增指标',()=>append(false),'flat',entries.length>=8),btn('复制区间',()=>append(true),'flat',entries.length>=8),
+          btn('移除',()=>{entries.splice(at,1);at=Math.max(0,at-1);edit()},'flat',entries.length===1)),row(tag,btn('映射',mapping,'on')),title,
+          time,limits,measures,box('pivotSummary',
+            choice('显示单位',[['1','原始数值'],['100','比率 → 百分数']],m.scale,v=>m.scale=Number(v)),
+            choice('小数位',Array.from({length:10},(_,i)=>[i,i+' 位']),m.digits,v=>m.digits=Number(v))),
+          choice('优劣方向',[['max','越大越好'],['min','越小越好'],['none','不标优劣']],m.goal,v=>m.goal=v),
+          note('每格一条曲线。样本方差和样本标准差至少需要两个有效点。'),error,btn('应用',apply,'main'));
+      }
+      edit();
+    }
+    function saveSheet(){
+      if(plan.ids.includes('live')){modal('先归档再保存',[note('实时曲线会继续变化。请先将当前日志归档到本机，再从实验库制表。')]);return}
+      const edit=input('表格名称',plan.name),error=txt('','minus');edit.maxLength=80;
+      const pop=modal('保存方案',[edit,note('保存字段、区间、筛选和指定的曲线。原始数据保留在实验库。'),error,
+        btn('保存',()=>commit(false),'main'),plan.id?btn('另存为新方案',()=>commit(true)):null]);
+      async function commit(asNew){
+        const p=copy(plan);p.name=edit.value.trim();
+        if(!p.name){error.textContent='请填写表格名称';return}
+        if(asNew||!p.id)p.id=id('p');
+        const list=[p,...tables().filter(t=>t.id!==p.id)];
+        if(list.length>24){error.textContent='最多保存 24 份统计方案';return}
+        if(sizeOf(JSON.stringify(p))>65536){error.textContent='方案过大，请减少手动标注';return}
+        try{await save({tables:list})}catch(e){error.textContent=e.message;return}
+        plan=p;back=[];forward=[];pop.close();if(tab==='statistics'){paint();feedback('制表方案已保存','ok')}
+      }
+    }
+    function plans(){
+      const list=stack();
+      const pop=modal('表格方案',[list,btn('还原默认布局',()=>{pop.close();setPlan(defaults())},'on')]);
+      function render(){
+        content(list);
+        for(const p of tables()){
+          const ready=p.ids.every(k=>lookup(rows(),k));
+          list.append(card(h(p.name),note(ready?p.ids.length+' 组实验 · '+p.metrics.map(label).join(' / '):'所用归档已移除'),row(
+            btn('移除',async()=>{
+              if(!await ask('移除这份统计方案？','原始实验归档保留。','移除',true))return;
+              await save({tables:tables().filter(t=>t.id!==p.id)});
+              if(plan.id===p.id){plan.id='';back=[];forward=[]}
+              render();
+            },'warn'),btn('打开',()=>{
+              selected=p.ids.slice();plan=copy(p);back=[];forward=[];pop.close();go('statistics');
+            },'main stretch',!ready))));
+        }
+        if(!list.childElementCount)list.append(blank('暂无已保存的统计方案'));
+      }
+      render();
+    }
+    function exportSheet(){
+      const pane=stack(),pop=modal('导出统计结果',[pane]);
+      function show(kind){
+        const rows=[],header=[];
+        let bytes=0;
+        function add(line){
+          rows.push(line);bytes+=sizeOf(JSON.stringify(line));
+          if(bytes>block)throw Error('超过 1 MiB，请收窄筛选范围。');
+        }
+        const bar=segment([['matrix','数值矩阵'],['audit','统计明细'],['raw','原始曲线']],kind,show);
+        try{
+          if(kind==='matrix'){
+            header.push(...plan.rows);
+            for(const cell of result.cells[0]){
+              const {x,m}=cell;
+              for(const k of m.stats)header.push([...x.map((v,i)=>plan.cols[i]+'='+v),label(m),range(m),statLabel(m,k)].join(' / '));
+            }
+            for(const group of result.cells)add([...group[0].y,...group.flatMap(c=>c.m.stats.map(k=>c.s?.[k]))]);
+          }else if(kind==='audit'){
+            const stats=unique(plan.metrics.flatMap(m=>m.stats));
+            header.push(...plan.rows,...plan.cols,'metric','tag','scope','scale','state','archive','run','pinned','n','from','to','limited',...stats.map(k=>'stat_'+k));
+            for(const c of result.cells.flat())add([...c.y,...c.x,label(c.m),c.tag,range(c.m),c.m.scale,c.state,c.run?.key,c.run?.fields.get('run_id'),
+              Number(c.pinned),c.s?.n,c.s?.lo,c.s?.hi,Number(partial),...stats.map(k=>c.m.stats.includes(k)?c.s?.[k]:null)]);
+          }else{
+            const seen=new Set(),other=fields.filter(k=>!['tag','value','step','archive_id'].includes(k));
+            header.push('archive_id',...other,'tag','step','value');
+            for(const c of result.cells.flat())if(c.run){
+              const key=JSON.stringify([c.run.id,c.tag]);if(seen.has(key))continue;seen.add(key);
+              const meta=other.map(k=>dims(c.run,k));
+              for(const point of c.line)add([c.run.key,...meta,c.tag,point[0],point[1]]);
+            }
+          }
+          const resultText=exportTable(header,rows,'csv');
+          if(sizeOf(resultText)>block)throw Error('超过 1 MiB，请收窄筛选范围。');
+          const preview=input('导出预览',resultText,true);preview.readOnly=true;preview.className='expOutput';
+          content(pane,bar,preview,note(sizeText(sizeOf(resultText))+' · CSV · 未指定或缺失的数值留空'),
+            btn('保存文件',async()=>{
+              await local('export',{name:'RemoteAnything-statistics-'+kind+'-'+Date.now()+'.csv',value:resultText});pop.close();
+            },'main',!rows.length));
+        }catch(e){content(pane,bar,note(e.message))}
+      }
+      show('matrix');
+    }
+    function paint(){
+      if(tab!=='statistics')return;
+      const prev=panel.querySelector('.pivotGrid'),sx=prev?.scrollLeft||0,sy=prev?.scrollTop||0;
+      try{result=compute()}catch(e){result={message:e.message}}
+      const v=new Map(plan.pick);
+      const dimsRow=z=>row(txt(zones[z],'caption'),rail(...plan[z].map(k=>btn(name(k)+(v.get(k)?' · '+(v.get(k).length===1?valueLabel(k,v.get(k)[0]):v.get(k).length+' 项'):''),
+        ()=>fieldEditor(k),'tab pv-'+z)),!plan[z].length?btn('添加字段',layoutSheet,'flat'):null));
+      const sourceList=box('pvOrigin',spread(h('数据来源'),badge(sources.length+' 组')));
+      for(const g of sources){
+        const items=runs.filter(r=>r.key===g.id);
+        const total=items.filter(r=>plan.metrics.some(m=>r.lines.has(tagFor(m,r.key)))).length;
+        sourceList.append(spread(txt(g.name,'clip grow'),note(total+' / '+items.length+' 次运行')));
+      }
+      sourceList.append(note('分子为包含已选指标的运行数。'));
+      const layout=card(spread(h(plan.name),btn('选择实验',()=>pickSheet(true),'flat')),
+        note(sources.length+' 组实验 · '+runs.length+' 次运行'),box('pivotRoles',...Object.keys(zones).map(dimsRow)),
+        row(btn('字段布局',layoutSheet,'on stretch'),btn('交换行列',transpose,'flat')),sourceList,
+        box('pvTools',btn('撤销',()=>history(back,forward),'flat',!back.length),btn('重做',()=>history(forward,back),'flat',!forward.length),
+          btn('表格方案',plans,'flat'),btn('保存方案',saveSheet,'on')));
+      const chart=grid();
+      const compactLabel=btn(plan.metrics.map(label).join(' / '),()=>metricEditor(),'pvBrief flat');
+      const area=card(spread(h('指标统计'),compactLabel,flow(btn('曲线统计',()=>metricEditor(),'on'),btn('导出',exportSheet,'main',!!result.message))),
+        rail(...plan.metrics.map(m=>btn(stack(txt(label(m),'ink'),note(range(m)+' · '+m.stats.map(k=>statLabel(m,k)).join(' / '))),()=>metricEditor(m.id),'pvMetric'))),
+        partial?note('仅使用本机保留的采样点，部分历史可能未加载。'):null,
+        chart,result.message?null:spread(note('单曲线 '+result.one+' / '+result.total+' · 待选 '+result.conflict+' · 缺失 '+(result.total-result.one-result.conflict)),
+          check('同行最优',plan.highlight,on=>setPlan({...plan,highlight:on}))));
+      area.classList.add('pvMain');layout.classList.add('pvLayout');
+      const studio=box('pvStudio',layout,area);
+      const fold=btn('展开工具',b=>{
+        const expanded=studio.classList.toggle('pvExpanded');
+        b.setAttribute('aria-expanded',String(expanded));
+        b.textContent=expanded?'收起工具':'展开工具';
+      },'flat');
+      fold.setAttribute('aria-expanded','false');
+      studio.prepend(box('pvFold',txt(plan.name,'ink clip grow'),btn('字段布局',layoutSheet,'on'),fold));
+      present(studio);
+      chart.scrollTo(sx,sy);
+    }
+    return {enter,releaseData};
+  })();
+  /* END PIVOT */
   function startAnalysis(ids,saved=null){
     selected=[...ids].slice(0,maxCompare);
     analysis=saved?JSON.parse(JSON.stringify(saved)):null;
     return go('analysis');
   }
-  function pickSheet(){
+  function pickSheet(forTable=false){
     const draft=new Set(selected),list=stack(),hint=note(''),q=input('按实验名称或来源搜索'),error=txt('','minus');
     const pop=modal('选择实验',[q,list,hint,error,btn('应用选择',()=>{
       if(!draft.size){error.textContent='请至少选择一组实验';return}
+      if(forTable===true){selected=[...draft];pop.close();go('statistics');return}
       pop.close();startAnalysis([...draft],analysis?{...analysis,name:'',id:'',ids:[...draft],split:false}:null);
     },'main')]);
     function count(){hint.textContent='已选 '+draft.size+' / '+maxCompare+' 组'}
@@ -2919,7 +3527,7 @@ const experiments=(()=>{
   }
   return {start,nav,refreshNav,showingBoard,onlineBoard,archivedIntro,
     resume(){if(tab==='monitor')observer.resume();else if(showingBoard()){renderTraining();if(onlineBoard()&&logPath)schedule(()=>sync(),1000)}else if(!library)go(tab)},
-    back(){if(tab==='monitor'){go('board');return true}if(tab==='analysis'){go('library');return true}if(archived&&tab==='board'){go('library');return true}return false}};
+    back(){if(tab==='monitor'){go('board');return true}if(tab==='analysis'||tab==='statistics'){go('library');return true}if(archived&&tab==='board'){go('library');return true}return false}};
 })();
 
 // The local control panel stores bounded summaries and operator choices. The

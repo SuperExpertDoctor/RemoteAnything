@@ -29,6 +29,14 @@ Android 使用 Kotlin 和原生 View。HarmonyOS 使用 ArkTS、ArkUI 和 N-API�
 
 应用在前台时使用应用内提醒。后台系统通知需手动开启并授权，默认隐藏消息详情。系统暂停采样或回收应用后无法持续发送新提醒。
 
+### 指标统计
+
+在实验中心选中本机归档，打开 **指标统计**。将 Benchmark、Env、Task 放在行上，模型和学习率放在列上，按 Seed 分层。选择 Tag 后进入 **曲线统计**，设置统计量和 Step 区间。也可以比较多个指标，或为同一个 Tag 设置多个区间。
+
+点按数值检查运行、采样点和计算范围。若一格匹配多次运行，请添加区分字段或明确选择曲线。手机可左右滑动查看表格。保存的方案只记录配置，重新打开时需要原始归档。导出可选数值矩阵、统计明细或原始曲线 CSV。若归档只保留部分采样，结果只代表本机保存的点。需要完整曲线时请用桌面端读取完整归档。
+
+[查看制表与复算示例](https://superexpertdoctor.github.io/RemoteAnything.github.io/experiments.html#statistics)
+
 ### 训练监控与回放
 
 进入综合看板，打开 **训练监控**，选择运行。在监控配置中选进程、远程文本日志和可选的超参数配置文件。手机按指标、资源、日志和健康切换，横屏平板可并排查看。这些数据独立更新，等待首个标量期间也能检查资源和日志。
@@ -89,9 +97,9 @@ gradle -p src/mobile/android :app:assembleDebug
 
 ## 构建 HarmonyOS
 
-**手机和平板**　RemoteAnything 1.13.0 的鸿蒙包名为 `io.github.superexpertdoctor.remoteanything`。下载[独立工程](https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.13.0/RemoteAnything-HarmonyOS-DevEco26-project.zip)并对照[鸿蒙校验清单](https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.13.0/SHA256SUMS-HarmonyOS-DevEco26.txt)。公开下载的 APP 和 HAP 均未签名。
+**手机和平板**　RemoteAnything 1.14.0 的鸿蒙包名为 `io.github.superexpertdoctor.remoteanything`。下载[独立工程](https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.14.0/RemoteAnything-HarmonyOS-DevEco26-project.zip)并对照[鸿蒙校验清单](https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.14.0/SHA256SUMS-HarmonyOS-DevEco26.txt)。公开下载的 APP 和 HAP 均未签名。
 
-1. 解压到短英文路径，用 DevEco Studio 打开 `Harmony-RemoteAything/DevEcoProject`。独立工程已用 DevEco Studio 26.0.1 验证，该工程使用 SDK 26.0.0，最低兼容 HarmonyOS 6.1.0（API 23），目标架构为 ARM64。另提供 [API 18 版工程与未签名包](https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.13.0/Harmony-RemoteAything.zip)。
+1. 解压到短英文路径，用 DevEco Studio 打开 `Harmony-RemoteAything/DevEcoProject`。独立工程已用 DevEco Studio 26.0.1 验证，该工程使用 SDK 26.0.0，最低兼容 HarmonyOS 6.1.0（API 23），目标架构为 ARM64。另提供 [API 18 版工程与未签名包](https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.14.0/Harmony-RemoteAything.zip)。
 2. 用 Previewer 打开 `entry/src/main/ets/pages/Index.ets`，可查看密码、密钥文件和粘贴密钥三种 SSH 登录方式。预览器使用模拟存储和原生接口，不连接服务器。调试包和发行包均使用真实接口。
 3. 真机调试时，在 **File → Project Structure → Project → Signing Configs** 配置[调试签名](https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/ide-signing-auto/)，选择匹配的设备并运行 `entry`。自行分发时，先将 `AppScope/app.json5` 改为自己注册的包名并重新构建。
 4. 发布时，DevEco Studio 26.0.0 及以上正式版可通过 **Build → Upload Product** 选择 Release APP 和云管理签名。该操作会上传软件包，提交审核需另行操作。详见[华为发布应用指南](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-Guides/ide-publish-app/)。

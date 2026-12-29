@@ -25,7 +25,7 @@
 
 ## 下载与安装
 
-**v1.13.0**　[全局实验库](#全局实验中心) · [多组指标对比](#一组指标一个视图) · [文本表格](#文本指标与配置对比) · [异常复核与成员管理](#共享服务器与异常复核) · [内置综合看板](#训练看板与实验对比) · [进程管理](#进程管理) · [Git 工作区](#git-graph) · [生成示例日志](src/examples/training_log.py)
+**v1.14.0**　[指标统计](#自定义多维统计表) · [全局实验库](#全局实验中心) · [多组指标对比](#一组指标一个视图) · [文本表格](#文本指标与配置对比) · [异常复核与成员管理](#共享服务器与异常复核) · [内置综合看板](#训练看板与实验对比) · [进程管理](#进程管理) · [Git 工作区](#git-graph) · [生成示例日志](src/examples/training_log.py)
 
 | 平台 | 下载与使用 |
 | --- | --- |
@@ -117,6 +117,18 @@ Windows 安装包检测当前用户的正式安装记录。旧版本可更新，
 | ![按实验为每张图挑选原始 Tag](src/screenshots/experiment-mapping.png) | ![同一组内的成功率、策略损失、评估回报和覆盖率](src/screenshots/experiment-analysis.png) |
 
 **保存视图** 后可以新建或另存其他指标组。每组独立选择实验、运行、参照组、横轴和对齐步数。先按运行取值，再计算有效运行的均值与样本标准差。可导出 CSV 和 LaTeX。[查看完整示例与统计口径](https://superexpertdoctor.github.io/RemoteAnything.github.io/experiments.html#analysis)。
+
+### 自定义多维统计表
+
+从 **实验中心 → 指标统计** 选择本机的 TensorBoard 归档，或导入含 `run_id`、`tag`、`step`、`value` 的 CSV / TSV 长表。拖动或点选字段，自由安排多级行列、分层和筛选。可以编辑运行维度，补齐缺少的任务名、模型或超参数。
+
+![以 Benchmark、Env 和 Task 为行，模型与学习率为列，按 Seed 分层。示例均为模拟数据。](src/screenshots/statistics.png)
+
+1. **选曲线**　勾选一个或多个 Tag。各指标可以分别设置统计区间、单位、精度和最优方向。需要比较前后区间时，复制同一个指标再修改 Step 范围。
+2. **核对数值**　每格对应某次运行的一条标量曲线。点击单元格可追溯到原始采样点。多条曲线同时匹配时，选择其中一条或将 Seed 加入分层。缺失值显示为 `—`，只有一个有效点时样本方差留空。
+3. **交付结果**　保存可复用的制表方案，复制到 Excel，或导出包含数值表、统计明细和采样点的 XLSX。还可以单独导出 CSV 或论文表格 PDF。手机和平板在本机归档上制表，支持 CSV 导出。
+
+[图解与统计口径](https://superexpertdoctor.github.io/RemoteAnything.github.io/experiments.html#statistics) · [下载可复算示例（模拟 CSV、JSON 方案、XLSX、PDF）](https://superexpertdoctor.github.io/RemoteAnything.github.io/assets/statistics-example.zip)
 
 ## 第一次使用
 
@@ -631,10 +643,10 @@ python src/build.py --installers
 [linux-bin]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-linux-x86_64
 [ios-ipa]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-iOS-arm64-unsigned.ipa
 [ios-sim]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-iOS-Simulator-universal.zip
-[harmony-app]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.13.0/RemoteAnything-HarmonyOS-DevEco26-arm64-unsigned-APP.zip
-[harmony-project]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.13.0/RemoteAnything-HarmonyOS-DevEco26-project.zip
-[harmony-hap]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.13.0/RemoteAnything-HarmonyOS-DevEco26-arm64-unsigned.hap
-[harmony-check]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.13.0/SHA256SUMS-HarmonyOS-DevEco26.txt
+[harmony-app]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.14.0/RemoteAnything-HarmonyOS-DevEco26-arm64-unsigned-APP.zip
+[harmony-project]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.14.0/RemoteAnything-HarmonyOS-DevEco26-project.zip
+[harmony-hap]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.14.0/RemoteAnything-HarmonyOS-DevEco26-arm64-unsigned.hap
+[harmony-check]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.14.0/SHA256SUMS-HarmonyOS-DevEco26.txt
 [mobile-check]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/SHA256SUMS-mobile.txt
 [android-apk]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-Android-debug.apk
 [android-sha]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-Android-debug.apk.sha256
