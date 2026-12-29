@@ -119,6 +119,8 @@ class Sections(QStackedWidget):
 
     def __init__(self, box):
         super().__init__()
+        self.scope = None
+        self.separators = []
         self.nav = frame(box, "card", pad=5, gap=4)
         self.buttons = []
         self.titles = []
@@ -129,6 +131,7 @@ class Sections(QStackedWidget):
         i = len(self.buttons)
         if i in (2, 4):
             separator = QFrame()
+            self.separators.append(separator)
             separator.setObjectName("line")
             separator.setFixedSize(1, 21)
             self.nav.addWidget(separator, 0, Qt.AlignVCenter)
@@ -151,6 +154,19 @@ class Sections(QStackedWidget):
         self.addWidget(page)
         return body
 
+    def show_group(self, scope):
+        if self.scope == scope:
+            return
+        self.scope = scope
+        indices = (0, 2, 3) if scope == "tasks" else (1, 4, 5)
+        for separator in self.separators:
+            separator.hide()
+        for i, (btn, _) in enumerate(self.buttons):
+            btn.setVisible(i in indices)
+        if self.currentIndex() not in indices:
+            self.setCurrentIndex(indices[0])
+        self.fit()
+
     def mark(self, current):
         for i, (btn, _) in enumerate(self.buttons):
             btn.setChecked(i == current)
@@ -159,7 +175,7 @@ class Sections(QStackedWidget):
     def fit(self):
         if not self.buttons:
             return
-        available = (self.width() - 40) // 6
+        available = (self.width() - 40) // (3 if self.scope else 6)
         fm = self.buttons[0][0].fontMetrics()
         names = [tr(title) for title in self.titles]
         if language() == "en" and len(names) > 1:

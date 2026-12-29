@@ -163,23 +163,22 @@ class Library(QWidget):
             "recent",
             "",
         ]
-        self.blank = frame(outer, vertical=True, pad=20, gap=12, stretch=1)
-        self.blank.addStretch()
-        icon_label = label(self.blank, "")
-        icon_label.setPixmap(
-            icon("archive" if self.archive else "research", BLUE, 42).pixmap(42, 42)
+        self.blank = frame(outer, vertical=True, pad=8, gap=8, stretch=1)
+        from .controls import scroller
+
+        _, body = scroller(self.blank)
+        body.setAlignment(Qt.AlignmentFlag(0))
+        self.empty = label(body, "", 16, INK, 650, wrap=True)
+        self.actions = frame(body, vertical=True, gap=7, stretch=1)
+        from .sources import sources
+
+        sources(self.actions, lab)
+        self.reset_button = button(
+            body, tr("清除筛选"), self.reset_filters, "link", "filter"
         )
-        icon_label.setAlignment(Qt.AlignCenter)
-        self.empty = label(self.blank, "", 16, INK, 650, wrap=True)
-        self.empty.setAlignment(Qt.AlignCenter)
-        foot = frame(self.blank)
-        foot.addStretch()
-        button(foot, tr("导入目录"), lab.import_local, "", "folder")
-        button(foot, tr("从服务器归档"), lab.archive_jobs, "primary", "archive")
-        foot.addStretch()
-        self.blank.addStretch()
         line(outer)
         footer = frame(outer, pad=(12, 10, 12, 10), gap=4)
+        self.actions_footer = footer.parentWidget()
         self.note = label(footer, "", 12, GRAY, stretch=1)
         self.prev = button(
             footer, "", lambda: self.turn(-1), "icon", "left", tr("上一页")
@@ -193,7 +192,7 @@ class Library(QWidget):
             footer, tr("详情"), lambda: self.show_details(t.currentRow()), "", "log"
         )
         self.monitor_btn = button(
-            footer, tr("训练监控"), lambda: lab.navigate("monitor"), "", "chart"
+            footer, tr("训练监控"), self.open_monitor, "", "chart"
         )
         footer.insertWidget(2, self.details_btn)
         footer.insertWidget(3, self.monitor_btn)
@@ -209,8 +208,26 @@ class Library(QWidget):
     def buttons(self, head):
         self.summary = label(head, "", 13, GRAY, stretch=1)
         button(head, "", self.reload, "icon", "refresh", tr("刷新"))
+        if self.lab.section == "library":
+            from .notebook import records
+
+            compact = self.lab.width() < 1000 or (
+                language() == "en" and self.lab.width() < 1100
+            )
+            button(
+                head,
+                "" if compact else tr("实验记录"),
+                lambda: records(self.lab),
+                "icon" if compact else "",
+                "log",
+                tr("实验记录"),
+            )
         button(head, tr("导入目录"), self.lab.import_local, "", "folder")
         button(head, tr("从服务器归档"), self.lab.archive_jobs, "primary", "archive")
+
+    def reset_filters(self):
+        self.lab.project = ""
+        self.lab.sync(True)
 
     def reload(self):
         self.lab.failed.clear()
@@ -460,9 +477,22 @@ class Library(QWidget):
         t.blockSignals(False)
         t.verticalScrollBar().setValue(pos)
         t.setVisible(bool(items))
+        self.actions_footer.setVisible(bool(items))
         self.blank.parentWidget().setVisible(not items)
+        has = bool(lab.filtered())
+        self.reset_button.setVisible(
+            (has or bool(lab.project)) and lab.ready and not items
+        )
         self.empty.setText(
-            tr("没有匹配的实验") if lab.ready else tr("正在读取实验数据…")
+            tr(
+                "正在读取实验数据…"
+                if not lab.ready
+                else "没有匹配的实验"
+                if has
+                else "暂无本地归档"
+                if self.archive
+                else "尚未添加实验"
+            )
         )
         self.prev.setVisible(len(rows) > 50)
         self.next.setVisible(len(rows) > 50)
@@ -485,9 +515,26 @@ class Library(QWidget):
             bool(self.keys) and self.online(self.lab.focus or "")
         )
         self.monitor_btn.setText(
-            tr("离线看板" if self.lab.focus in self.lab.stored else "训练监控")
+            tr(
+                "离线看板"
+                if self.lab.focus in self.lab.stored
+                and not (
+                    self.lab.section == "library"
+                    and "live:" + str(self.lab.focus) in self.lab.live
+                    and self.lab.live["live:" + str(self.lab.focus)][0].active
+                )
+                else "训练监控"
+            )
         )
         self.uncheck.setEnabled(bool(keys))
+
+    def open_monitor(self):
+        lab = self.lab
+        live = "live:" + str(lab.focus)
+        if lab.section == "library" and live in lab.live and lab.live[live][0].active:
+            lab.navigate("monitor", [live])
+        else:
+            lab.navigate("monitor")
 
     def analyze(self):
         keys = [k for k in self.lab.selected if k in self.lab.entries()]

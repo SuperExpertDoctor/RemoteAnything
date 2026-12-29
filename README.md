@@ -25,7 +25,7 @@
 
 ## 下载与安装
 
-**v1.12.0**　[全局实验库](#全局实验中心) · [多组指标对比](#一组指标一个视图) · [文本表格](#文本指标与配置对比) · [异常复核与成员管理](#共享服务器与异常复核) · [内置综合看板](#训练看板与实验对比) · [进程管理](#进程管理) · [Git 工作区](#git-graph) · [生成示例日志](src/examples/training_log.py)
+**v1.13.0**　[全局实验库](#全局实验中心) · [多组指标对比](#一组指标一个视图) · [文本表格](#文本指标与配置对比) · [异常复核与成员管理](#共享服务器与异常复核) · [内置综合看板](#训练看板与实验对比) · [进程管理](#进程管理) · [Git 工作区](#git-graph) · [生成示例日志](src/examples/training_log.py)
 
 | 平台 | 下载与使用 |
 | --- | --- |
@@ -70,8 +70,8 @@ Windows 安装包检测当前用户的正式安装记录。旧版本可更新，
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <a href="#科研工具"><strong>科研工具</strong></a> · 实验快照<br>
-      <a href="src/screenshots/research.png"><img src="src/screenshots/research.png" width="100%" alt="科研工具中的实验参数、训练指标和快照"></a>
+      <a href="#训练监控与异常事件"><strong>训练监控</strong></a> · 运行、资源与日志<br>
+      <a href="src/screenshots/run-monitor.png"><img src="src/screenshots/run-monitor.png" width="100%" alt="训练监控中的指标、进程资源、训练日志和健康检查"></a>
     </td>
     <td width="50%" valign="top">
       <a href="#git-graph"><strong>Git Graph</strong></a> · 提交图与工作区<br>
@@ -92,8 +92,21 @@ Windows 安装包检测当前用户的正式安装记录。旧版本可更新，
 | --- | --- |
 | 查找实验 | 按名称、目录、标签或 SSH 地址搜索，按项目、来源、归档状态筛选。核对运行数、标量数、事件文件、权重、本地占用和归档时间。 |
 | 保存数据 | 点击 **从服务器归档** 或 **导入目录**。可选增量更新和独立快照。权重默认只保存清单，复制模型时请核对分片。 |
-| 回放训练 | 在 **训练监控** 选择实验和运行，拖动 Step 查看同期训练指标与已有资源采样。缺失的历史留空。 |
+| 回放训练 | 在 **训练监控** 选择已归档的运行，沿时间轴核对当时的指标、资源样本和已保存的日志。缺失的历史留空。 |
 | 复查结果 | 多选行，点击 **开始分析**。使用 **原始 Tag** 和 **逐运行明细** CSV 检查每次运行的来源及实际采样步数。 |
+
+### 训练监控与异常事件
+
+在 **实验中心 → 训练监控** 先选实验，再选一次运行（Run）。即使训练还没有写入 TensorBoard 标量，也可以单独查看进程资源和训练日志。
+
+1. 在 **监控配置** 中选择本次运行的进程。程序仅在能确认唯一写入者时自动关联。分布式任务可手动勾选多个 PID。显示的是所选进程的 RSS、CPU 和逐卡显存，CPU 以单核 100% 计算。
+2. 选取可读的远端文本日志和可选参数文件。滚动到旧行会暂停跟随，回到最新可继续。没有指定参数文件时使用已有的 TensorBoard HParams。变更时保留版本。
+3. 在 **异常事件** 查看逐卡超限、进程退出、非有限数值或停止更新的证据。复核不会结束训练。一次 SSH 中断也不会被当作进程退出。整台机器的配额和处置规则仍由服务器工作区管理。
+4. 需要离线复盘时点击 **保存归档**。默认不保存日志原文。若要保留，先开启 **归档时保存已读日志片段**，再在归档时确认范围并检查是否含敏感信息。旧归档没有的采样不能补录。
+
+![一次运行的 GPU 4 显存事件、当时的参数版本和日志片段，图中为演示数据](src/screenshots/run-incidents.png)
+
+[训练监控与数据来源](https://superexpertdoctor.github.io/RemoteAnything.github.io/experiments.html#monitor) · [复核一次异常](https://superexpertdoctor.github.io/RemoteAnything.github.io/experiments.html#incidents)
 
 ### 一组指标一个视图
 
@@ -164,9 +177,9 @@ SSH 意外断线时自动重连。SSH 会话每 15 秒保活，程序每 0.25 �
 | --- | --- |
 | [资源监视](#网络状态与网速) | 查看 SSH 连接状态、收发速率、CPU、内存、GPU 和各挂载盘空间 |
 | [TensorBoard](#训练看板与实验对比) | 用内置看板比较实验，或通过 SSH 转发在浏览器中打开原版 TensorBoard |
-| [科研工具](#科研工具) | 对比实验快照、导出 Conda 环境、管理权重和训练队列 |
+| [科研工具](#科研工具) | 核对 Conda 环境、管理模型权重、预览数据和图像 |
 | [用户与异常](#共享服务器与异常复核) | 按目录查看成员用量，试算规则，查看异常证据与处置记录 |
-| [进程管理](#进程管理) | 监视进程和显存，启动或停止脚本，核对并释放端口 |
+| [进程管理](#进程管理) | 管理训练队列、检查分布式训练、监视进程和显存、启停脚本、核对并释放端口 |
 | [终端](#远端文件与开发工具) | 在交互式 Bash 旁浏览当前目录，选择 VS Code 或 PyCharm 访问远端项目 |
 | [文件传输助手](#远端文件与开发工具) | 双向传输文件和目录，支持进度、暂停与继续 |
 | [Git Graph](#git-graph) | 默认只读。授权后暂存、提交、管理分支和标签、同步远端或打开仓库终端 |
@@ -297,10 +310,11 @@ python src/examples/training_log.py ./demo/tf-logs
 
 ### 科研工具
 
-连接服务器后，从左侧 **科研工具** 进入当前服务器的实验工作区。没有 TensorBoard 日志目录也可以选择 **独立实验**。
+连接服务器后，从左侧 **科研工具** 检查当前服务器的环境、权重和数据。实验记录与任务调度有各自的入口。
 
-- **实验记录** 和 **Conda 环境** 用于保存实验快照、对比依赖和导出环境。不同服务器分别保留草稿。断开 SSH 前请保存需要保留的记录。
-- **训练队列** 和 **分布式训练** 用于按 GPU 条件依次启动任务、核对各个 Rank。确认启用队列后，切换页面或服务器标签不影响调度。断开 SSH 或退出客户端会停止后续调度，已经启动的远端进程继续运行。重连不会自动重放队列。
+- **实验中心 → 实验库 → 实验记录** 汇总本机已有的实验快照。选择在线服务器后可继续编辑记录。
+- **科研工具 → Conda 环境** 用于对比依赖和导出环境。
+- **进程管理** 中的 **训练队列** 和 **分布式训练** 用于按 GPU 条件依次启动任务、核对各个 Rank。确认启用队列后，切换页面或服务器标签不影响调度。断开 SSH 或退出客户端会停止后续调度，已经启动的远端进程继续运行。重连不会自动重放队列。
 - **权重管理** 和 **数据与图像** 用于下载检查点、预览文件和对比图片。也可在终端或文件传输助手中右键点击远端文件，选择 **科研文件预览**。
 
 详见[科研工具指南](https://superexpertdoctor.github.io/RemoteAnything.github.io/research.html)。
@@ -617,10 +631,10 @@ python src/build.py --installers
 [linux-bin]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-linux-x86_64
 [ios-ipa]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-iOS-arm64-unsigned.ipa
 [ios-sim]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-iOS-Simulator-universal.zip
-[harmony-app]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.12.0/RemoteAnything-HarmonyOS-DevEco26-arm64-unsigned-APP.zip
-[harmony-project]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.12.0/RemoteAnything-HarmonyOS-DevEco26-project.zip
-[harmony-hap]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.12.0/RemoteAnything-HarmonyOS-DevEco26-arm64-unsigned.hap
-[harmony-check]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.12.0/SHA256SUMS-HarmonyOS-DevEco26.txt
+[harmony-app]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.13.0/RemoteAnything-HarmonyOS-DevEco26-arm64-unsigned-APP.zip
+[harmony-project]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.13.0/RemoteAnything-HarmonyOS-DevEco26-project.zip
+[harmony-hap]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.13.0/RemoteAnything-HarmonyOS-DevEco26-arm64-unsigned.hap
+[harmony-check]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.13.0/SHA256SUMS-HarmonyOS-DevEco26.txt
 [mobile-check]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/SHA256SUMS-mobile.txt
 [android-apk]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-Android-debug.apk
 [android-sha]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-Android-debug.apk.sha256

@@ -102,11 +102,33 @@ def build(folder, cancel, limit, configs):
     return sorted(warnings), hparams, scalar_count
 
 
-def read(folder, identity, cancel=None, budget=60000, tags=None, steps=()):
+def read(
+    folder,
+    identity,
+    cancel=None,
+    budget=60000,
+    tags=None,
+    steps=(),
+    *,
+    observations=False,
+):
     """Load a fixed-size preview, retaining full tails at requested comparison steps."""
     meta = manifest(folder)
     params_map = read_json(folder / "parameters.json")
     resources = read_json(folder / "resources.json", 24 * MiB)
+    if observations:
+        path = safe_path(folder, "observations.json")
+        if path.is_file():
+            from .runstate import validate
+
+            records = read_json(path, 24 * MiB)
+            if not isinstance(records, dict):
+                raise ValueError("运行记录无效")
+            for name, record in records.items():
+                validate(record)
+                if name != record["name"]:
+                    raise ValueError("运行记录无效")
+            meta["observations"] = records
     index = safe_path(folder, "index.sqlite3")
     points = {}
     with closing(

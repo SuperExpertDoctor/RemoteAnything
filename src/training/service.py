@@ -294,6 +294,7 @@ class Service:
         self.comparing = set()
         self.resource = {}
         self.lab_keys = set()
+        self.watch_keys = set()
         self.viewing = False
 
     def config(self, node, job):
@@ -355,13 +356,13 @@ class Service:
             self._remove(k)
             src = None
         if not src:
-            if len(self.pool) >= max(10, min(12,len(self.lab_keys))):
+            if len(self.pool) >= max(10, min(20,len(self.lab_keys | self.watch_keys))):
                 pinned = {self.current, *self.comparing}
                 candidate = next(
                     (
                         i
                         for i, s in self.pool.items()
-                        if s not in pinned and not s.monitored and i not in self.lab_keys
+                        if s not in pinned and not s.monitored and i not in self.lab_keys and i not in self.watch_keys
                     ),
                     None,
                 )
@@ -460,6 +461,8 @@ class Service:
                 budget,
                 src.saving,
             )
+        if src.key in self.watch_keys and getattr(self.w, "lab", None):
+            self.w.lab.sampling.observe(src, result.delta)
         for status, message in src.check(result.delta, extra):
             notify(self.w, src.node, status, src.job.board.name, message)
 
@@ -565,7 +568,7 @@ class Service:
                 break
             if src.busy or src.blocked or now < src.next:
                 continue
-            if not self._displayed(src) and not src.monitored and src.key not in self.lab_keys:
+            if not self._displayed(src) and not src.monitored and src.key not in self.lab_keys and src.key not in self.watch_keys:
                 continue
             n = src.node
             restore = not src.loaded and self.prefs.value("train/disk", True, type=bool)

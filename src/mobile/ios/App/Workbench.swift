@@ -253,7 +253,7 @@ private struct LocalPanel: UIViewRepresentable {
             guard (owner.page == .git && ["reader","worktree"].contains(req.kind)) ||
                     (owner.page == .process && req.kind == "agent") ||
                     (owner.page == .training && (req.kind == "events" || (req.kind == "related" && ["scan","stop"].contains(req.action)) ||
-                     (req.kind == "artifacts" && ["scan","part"].contains(req.action)))) else {
+                     (req.kind == "artifacts" && ["scan","part","processes","browse","observe"].contains(req.action)))) else {
                 reply(req.id, "null", "请求无效"); return
             }
             if req.elevate {

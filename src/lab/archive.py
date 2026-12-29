@@ -322,6 +322,7 @@ def _known_only(target, data):
     known = {
         "manifest.json",
         "resources.json",
+        "observations.json",
         "parameters.json",
         "index.sqlite3",
         "summaries.json",
@@ -544,7 +545,9 @@ def discover(source, cancel=None, assets_only=False):
     return sorted(files, key=lambda f: f.name)
 
 
-def choose(files, runs=None, weights="index", config=True, log=False):
+def choose(
+    files, runs=None, weights="index", config=True, log=False, *, observed=False
+):
     event_runs = {i.run for i in files if i.kind == "events" and i.run != "."}
     newest = {}
     if weights == "latest":
@@ -583,7 +586,7 @@ def choose(files, runs=None, weights="index", config=True, log=False):
                 if newest[f.root, f.run] != f:
                     continue
         picked.append(f)
-    if not any(f.kind == "events" for f in picked):
+    if not observed and not any(f.kind == "events" for f in picked):
         raise ValueError("未找到 TensorBoard 事件文件")
     if sum(f.kind == "events" for f in picked) > 512:
         raise ValueError("每次最多归档 512 个事件文件，请缩小选择范围")
@@ -696,6 +699,7 @@ def _stage(
     stage,
     server,
     address,
+    observations,
 ):
     from .index import build
 
@@ -795,9 +799,31 @@ def _stage(
         progress(total, total, transferred)
     if len(files) > 4096 or sum(f["kind"] == "events" for f in files) > 512:
         raise ValueError("每次最多归档 512 个事件文件，请缩小选择范围")
+    (stage / "events").mkdir(exist_ok=True)
     warnings, parameters, scalar_count = build(
         stage, cancel, available - occupied(stage), configs
     )
+    records = {}
+    prior_path = target / "observations.json"
+    if previous and prior_path.is_file():
+        records = read_json(prior_path, 24 * MiB)
+    for run, snapshot_record in observations.items():
+        old_record = records.get(run)
+        if old_record and old_record.get("id") == snapshot_record.get("id"):
+            # An incremental refresh must not erase an already archived tail.
+            if "lines" not in snapshot_record and old_record.get("lines"):
+                snapshot_record = dict(
+                    snapshot_record,
+                    lines=old_record["lines"],
+                    clipped=old_record.get("clipped", False),
+                )
+        records[run] = snapshot_record
+    if records:
+        write_json(stage / "observations.json", records, 24 * MiB)
+        for run, record in records.items():
+            effective = parameters.setdefault(run, {})
+            if record.get("versions"):
+                effective.update(params(record["versions"][-1]["values"]))
     write_json(stage / "parameters.json", parameters)
     history = read_json(target / "resources.json", 24 * MiB) if previous else {}
     for k, points in resources.items():
@@ -846,13 +872,14 @@ def save(
     weights="index",
     snapshot=False,
     resources=None,
+    observations=None,
     quota=100 * GiB,
     cancel=None,
     progress=None,
     server="",
     address=None,
 ):
-    if not any(i.kind == "events" for i in items):
+    if not observations and not any(i.kind == "events" for i in items):
         raise ValueError("未找到 TensorBoard 事件文件")
     identity = key + (
         "@" + time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:8]
@@ -895,6 +922,7 @@ def save(
             stage,
             server,
             address or previous.get("endpoint") or {},
+            observations or {},
         )
         check(cancel)
         if previous:

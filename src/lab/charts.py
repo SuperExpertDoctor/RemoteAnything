@@ -1,6 +1,7 @@
 """Lightweight native plots. The plot owns only the visible, bounded samples."""
 
 import math
+import time
 from bisect import bisect_left
 
 from PySide6.QtCore import Qt, QPointF, QRectF, Signal
@@ -134,7 +135,7 @@ class Plot(QWidget):
         if right == left:
             left -= 0.5
             right += 0.5
-        pad = 0 if self.axis == "step" else (right - left) * 0.07
+        pad = 0 if self.axis in ("step", "time") else (right - left) * 0.07
         left -= pad
         right += pad
         if (
@@ -190,6 +191,11 @@ class Plot(QWidget):
                 x = rect.left() + i * rect.width() / count
                 value = left + i * (right - left) / count
                 caption = tick(10**value if log else value)
+                if self.axis == "time" and 0 <= value < 32503680000:
+                    caption = time.strftime(
+                        "%H:%M:%S" if right - left < 120 else "%H:%M",
+                        time.localtime(value),
+                    )
                 offset = min(max(0, x - 35), w - 70)
                 text(
                     p,
@@ -210,7 +216,7 @@ class Plot(QWidget):
             for part in parts:
                 if not part:
                     continue
-                if self.axis == "step":
+                if self.axis in ("step", "time"):
                     if len(part) > 1 and (self.spread or spark):
                         area = QPainterPath()
                         first = True
@@ -251,9 +257,8 @@ class Plot(QWidget):
                         p.drawEllipse(QPointF(x, y), 4.5, 4.5)
         cursor = self.marker if self.marker is not None else self.cursor
         if (
-            not spark
-            and cursor is not None
-            and self.axis == "step"
+            cursor is not None
+            and self.axis in ("step", "time")
             and left <= cursor <= right
         ):
             x = px(cursor)
@@ -264,7 +269,11 @@ class Plot(QWidget):
                     i = min(
                         len(rows) - 1, bisect_left(rows, cursor, key=lambda p: p[0])
                     )
-                    if finite(rows[i][1]):
+                    if i and abs(rows[i - 1][0] - cursor) < abs(rows[i][0] - cursor):
+                        i -= 1
+                    if finite(rows[i][1]) and (
+                        self.axis != "time" or abs(rows[i][0] - cursor) <= 30
+                    ):
                         p.setPen(Qt.NoPen)
                         p.setBrush(shade(color))
                         p.drawEllipse(QPointF(px(rows[i][0]), py(rows[i][1])), 3.7, 3.7)

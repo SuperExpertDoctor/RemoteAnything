@@ -22,15 +22,16 @@ from visual import BLUE, GRAY, INK, RED, button, frame, label, layout, line, cle
 from training import cache
 from . import archive, views, index
 from .analysis import Group
+from .sampling import Sampling
 from .controls import combo, scroller
 from .settings import size
 
 PAGES = {
     "library": ("实验库", "layers"),
     "monitor": ("训练监控", "network"),
+    "incidents": ("异常事件", "bell"),
     "analysis": ("数据分析", "chart"),
     "archives": ("实验归档", "archive"),
-    "incidents": ("异常事件", "bell"),
 }
 
 
@@ -67,6 +68,10 @@ class Workspace(QWidget):
         self.reload_key = 0
         self.signature = None
         self.stopped = False
+        self.sampling = Sampling(self)
+        self.monitor_run = self.selected_incident = None
+        self.run_choices = {}
+        self.run_focus = None
         self.last_visit = 0
         self.timer = QTimer(self)
         self.timer.setInterval(1200)
@@ -221,7 +226,7 @@ class Workspace(QWidget):
     def want(self):
         if self.section == "analysis":
             return list(self.view.get("sources", self.selected))
-        if self.section == "monitor":
+        if self.section in ("monitor", "incidents"):
             return [self.focus] if self.focus else []
         # Browsing the catalog is metadata-only, even for hundreds of experiments.
         # Read one local index on demand for an inspector, never all selected curves.
@@ -265,8 +270,14 @@ class Workspace(QWidget):
                 continue
             obj = self.loaded.get(k)
             if obj and (
-                not obj.metadata.get("sampled")
-                or all(s in obj.metadata.get("exact", ()) for s in steps)
+                (
+                    self.section not in ("monitor", "incidents")
+                    or obj.metadata.get("run_loaded")
+                )
+                and (
+                    not obj.metadata.get("sampled")
+                    or all(s in obj.metadata.get("exact", ()) for s in steps)
+                )
             ):
                 continue
             if len(self.busy) >= 2:
@@ -277,11 +288,17 @@ class Workspace(QWidget):
         token = self.reload_key
         root = self.root
         cancel = self.cancel
+        with_runs = self.section in ("monitor", "incidents")
         budget = 30000 if self.section == "analysis" else 20000
 
         def work():
             return index.read(
-                archive.version(root, key), key, cancel, budget, steps=steps
+                archive.version(root, key),
+                key,
+                cancel,
+                budget,
+                steps=steps,
+                observations=with_runs,
             )
 
         def complete(g, msg=""):
@@ -295,6 +312,7 @@ class Workspace(QWidget):
                 if key in self.want():
                     self.loaded[key] = g
                     g.metadata["exact"] = steps
+                    g.metadata["run_loaded"] = with_runs
             else:
                 self.failed[key] = tr(msg)
             self.preload()
@@ -338,6 +356,7 @@ class Workspace(QWidget):
 
     def shutdown(self):
         self.stopped = True
+        self.sampling.close()
         self.cancel.set()
         self.timer.stop()
         self.resize_timer.stop()
@@ -359,7 +378,7 @@ class Workspace(QWidget):
             for k, s in self.w.training.pool.items()
             if k in self.w.training.lab_keys
         )
-        if stamp != self.signature or self.section == "monitor":
+        if stamp != self.signature or self.section in ("monitor", "incidents"):
             self.signature = stamp
             self.update_content()
 
@@ -382,10 +401,14 @@ class Workspace(QWidget):
         if self.stopped:
             return
         self.scan_live()
-        if self.section in ("library", "archives", "monitor"):
+        if self.section in ("library", "archives", "monitor", "incidents"):
             available = self.filtered()
             if self.focus not in available:
                 self.focus = next(iter(available), None)
+        if self.run_focus != self.focus:
+            self.run_focus = self.focus
+            self.monitor_run = self.run_choices.get(self.focus)
+            self.selected_incident = None
         stamp = (
             self.section,
             self.project,
@@ -405,12 +428,6 @@ class Workspace(QWidget):
             self.layout_key = stamp
             self.sidebar()
             self.render()
-        if (
-            self.section == "incidents"
-            and self.page
-            and getattr(self.page, "review", None)
-        ):
-            self.w.ops.view = self.page.review
         self.preload()
 
     def toggle(self):

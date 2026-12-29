@@ -9,6 +9,7 @@ a = Analysis(
     datas=[(str(src / file), ".") for file in ("app.ico", "arrow.svg")]
     + [
         (str(src / "tasks" / "agent.py"), "tasks"),
+        (str(src / "mobile" / "shared" / "artifacts.py"), "mobile/shared"),
         (str(src / "assets"), "assets"),
         (str(src / "gitgraph" / "reader.py"), "gitgraph"),
         (str(src / "gitgraph" / "worktree.py"), "gitgraph"),

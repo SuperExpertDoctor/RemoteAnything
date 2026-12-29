@@ -511,6 +511,26 @@ class Window(QMainWindow):
         except (RuntimeError, ImportError):
             pass
 
+    def research_pane(self, n, scope):
+        from research.dialog import ResearchPanel
+
+        if 10 not in n.tools:
+            job = self.training.selected.get(n)
+            panel = n.tools[10] = ResearchPanel(
+                self, n, job if job in n.jobs else None, embedded=True
+            )
+            self.workspaces.addWidget(panel)
+        panel = n.tools[10]
+        panel.refresh_jobs()
+        panel.tabs.show_group(scope)
+        return panel
+
+    def show_training_task(self, n, index):
+        if n in self.nodes and n.active:
+            n.task_page = 5
+            self.activate(n, 2)
+            n.tools[10].tabs.setCurrentIndex(index)
+
     def show_tool(self, nodes):
         if self.filter is None and len(nodes) > 1:
             active = [n for n in nodes if n.active]
@@ -541,6 +561,8 @@ class Window(QMainWindow):
         if n.active:
             self.scroll.hide()
             self.workspaces.show()
+            if self.page == 10:
+                self.research_pane(n,"tools")
             if self.page not in n.tools:
                 if self.page == 3:
                     self.preferences.setValue("terminal/used", True)
@@ -550,13 +572,6 @@ class Window(QMainWindow):
                     from integration import Launcher
 
                     tool.launcher = Launcher(tool.pane, self, n)
-                elif self.page == 10:
-                    from research.dialog import ResearchPanel
-
-                    job = self.training.selected.get(n)
-                    tool = ResearchPanel(
-                        self, n, job if job in n.jobs else None, embedded=True
-                    )
                 elif self.page == 9:
                     from gitgraph.panel import GitGraph
 
@@ -915,6 +930,27 @@ class Window(QMainWindow):
                 button(self.top, tr("服务器管理"), self.manage, "", "server")
                 label(self.stack, tr("请先选择服务器"), 14, GRAY, wrap=True)
             return
+        if (
+            self.page == 2
+            and self.filter
+            and self.filter.active
+            and self.filter.task_page == 5
+        ):
+            n = self.filter
+            panel = self.research_pane(n, "tasks")
+            self.scroll.hide()
+            self.workspaces.setCurrentWidget(panel)
+            self.workspaces.show()
+            self.footer.parentWidget().hide()
+            button(self.top, tr("返回进程管理"), lambda: self.view(2), "", "left")
+            button(
+                self.top,
+                tr("实验库"),
+                lambda: self.experiments("library"),
+                "link",
+                "layers",
+            )
+            return
         if self.page == 8 and nodes:
             from prompts import Templates
 
@@ -1194,6 +1230,8 @@ class Window(QMainWindow):
             return
         self.ops.tick()
         self.watches.tick()
+        if self.lab is not None:
+            self.lab.sampling.tick()
         self.training.tick()
         self.training.manager.tick()
         ProcessHistory.balance(n.history for n in self.nodes)

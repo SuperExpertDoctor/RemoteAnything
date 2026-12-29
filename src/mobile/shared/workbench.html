@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-JbxBW0udZ5VYrCDxwQp0evdL+YqsTV4rtvaFp3zV/oM='; img-src blob: data:; media-src blob: data:; base-uri 'none'; form-action 'none'; frame-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-pfDpJM4wbw2g6OAhz1l7JbeaHSXfAU9q3wILpaXoL2I='; img-src blob: data:; media-src blob: data:; base-uri 'none'; form-action 'none'; frame-src 'none'">
 <title>RemoteAnything</title>
 <style>
 :root{color-scheme:light dark;--bg:#f3f6fc;--paper:#fff;--ink:#162949;--muted:#566987;--rule:#dce4f2;--brand:#3058e3;--tint:#ebf0ff;--ok:#037768;--bad:#ba2740;--soft:#e3f7f1;--danger:#ffedf1;--dark:#121e35;--f:15px}
@@ -355,6 +355,21 @@ button.opsIcon{padding:8px;min-width:43px}
 @media(max-width:330px){.expTabs button{padding:6px;min-height:40px}.expFields{gap:7px}.expActions{padding:7px}.dialog{padding:12px}.dialog>.spread:first-child{top:-12px}}
 @media(max-height:430px){.expRuns{max-height:105px}.expTabs button{min-height:35px}.expActions{position:static}.dialog .chart{height:148px}}
 
+.watchGrid{display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
+.watchCell{display:none}.watchCell.open{display:flex}.watchCell>.card{width:100%}
+.watchInputs,.watchPair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.watchPair{padding:6px 0;border-bottom:1px solid var(--rule)}.watchPair small{grid-column:1/-1}
+@media(min-height:800px) and (max-width:759px){.watchGrid .chart{height:clamp(216px,34vh,380px)}}
+.watchVal{color:var(--brand);font-weight:720;font-size:1.35rem;font-variant-numeric:tabular-nums}
+.watchVal.teal{color:var(--ok)}.runPicker{max-height:32vh;overflow:auto;overscroll-behavior:contain}
+.runPicker label{padding:10px 4px;border-bottom:1px solid var(--rule)}
+.filePick{display:flex;align-items:center;text-align:left;justify-content:flex-start;width:100%;word-break:break-word}
+.filePick>div{width:100%}.runPicker .filePick+.filePick{margin-top:6px}
+.watchText{white-space:pre-wrap;overflow-wrap:anywhere;overflow:auto;line-height:1.6;font:13px/1.65 ui-monospace,monospace;margin:0;padding:12px;color:#dce8fc;background:#132039;border-radius:10px;max-height:39vh;user-select:text;-webkit-user-select:text;overscroll-behavior:contain}
+.dialog .watchText{max-height:60vh}
+@media(min-width:760px){.watchHead{display:grid;grid-template-columns:minmax(0,.93fr) minmax(0,1.07fr);align-items:center;gap:0 20px}.watchHead>.minus,.watchHead>.row:nth-child(n+5){grid-column:1/-1}.watchGrid{grid-template-columns:repeat(2,minmax(0,1fr))}.watchCell{display:flex}.watchBar{display:none}.watchGrid .chart{height:clamp(148px,24vh,245px)}}
+@media(max-width:430px){.expTabs button{padding:6px 2px;font-size:13px}.watchBar button{padding:6px 3px}}
+@media(max-width:325px){.expTabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}}
 </style>
 </head>
 <body>
@@ -1424,6 +1439,507 @@ const experiments=(()=>{
   const blankIndex=()=>({version:1,revision:0,items:[],views:[]});
   let source='',tab='board',library=null,savedPath='',archived=null,selected=[],groups=[],dataToken=0;
   let query='',origin='',planBusy=false,editing=false,analysis=null;
+  // Each panel follows one server / directory / run; offline data never goes to the bridge.
+  const observer=(()=>{
+    const store=new Map(), menus=[['metrics','指标'],['resources','资源'],['text','日志'],['health','健康']];
+    const stamp=t=>t?new Date(t*1000).toLocaleTimeString('zh-CN',{hour12:false}):'—';
+    const seconds=()=>Date.now()/1000;
+    const key=name=>JSON.stringify([archived?.file||source,logPath,name]);
+    const entry=name=>store.get(key(name));
+    const identity=r=>[r.pid,r.start,r.uid,r.boot].join('/');
+    const fromProc=({pid,start,uid,boot,name})=>({pid,start,uid,boot,name});
+    const pathOf=(dir,item)=>dir.replace(/\/+$/,'')+'/'+item;
+    const finite=Number.isFinite;
+    const add=(xs,v,n=360)=>{xs.push(v);if(xs.length>n)xs.splice(0,xs.length-n)};
+    const pair=(a,b)=>spread(note(a),txt(b,'digit'));
+    const write=(label)=>post({id:0,kind:'report',action:'review',payload:'{}',label:label.slice(0,72),elevate:false});
+    let focus='',section='metrics',anchor=null,current=null,ticket=0,folder='';
+    function create(name){
+      const data=archived?.observations?.find(s=>s.name===name);
+      const s={name,items:data?.items||[],seen:0,params:data?.params||[],events:data?.events||[],
+        rows:data?.rows||[],tail:data?.tail||[],log:data?.log||'',config:'',cursor:null,auto:true,
+        draft:false,follow:true,needle:'',last:null,raw:null,clock:0,lastData:0,
+        lastStep:0,tag:'',stat:'rss',notice:'',warn:{},pending:new Map(),active:new Map(),
+        cfg:{on:true,every:5,max:90,hold:120,rss:0,silence:300,stall:600,notify:true,invalid:true,exit:true}};
+      if(data?.every)s.cfg.every=data.every;
+      if(!archived){
+        for(const [id,other] of store)if(id===key(name)||other.discard)store.delete(id);
+      }else s.discard=true;
+      if(store.size>=6)store.delete(store.keys().next().value);
+      store.set(key(name),s);return s;
+    }
+    function names(){
+      const ns=new Set(allRuns.keys());
+      if(!ns.size)ns.add('.');
+      if(focus&&entry(focus))ns.add(focus);
+      return [...ns];
+    }
+    function choose(name){
+      focus=name;current=entry(name)||create(name);
+      current.pending.clear();current.last=null;current.clock=0;
+      anchor=null;
+      ++ticket;show();
+      if(!archived&&logPath&&current.cfg.on)poll();
+    }
+    function enter(){
+      const here=JSON.stringify([logPath,archived?.file,archived?.saved]);
+      if(here!==folder){focus='';folder=here;section='metrics'}
+      const first=names();
+      choose(first.includes(focus)?focus:first.find(n=>chosen.has(n))||first[0]);
+    }
+    function evidence(s,type,title,trigger,now,detail,hold=0){
+      const alarm=s.active.get(type);
+      if(trigger!==true){
+        s.pending.delete(type);
+        if(trigger===false&&alarm){alarm.until=now;s.active.delete(type)}
+        return;
+      }
+      if(alarm)return;
+      if(!s.pending.has(type))s.pending.set(type,now);
+      const began=s.pending.get(type);
+      if(now-began<hold)return;
+      const e={title,type,when:now,began,detail,v:s.params.at(-1)?.version,step:s.step,
+        ids:s.items.map(i=>i.pid),sample:s.rows.at(-1)?.time,seen:false};
+      s.active.set(type,e);add(s.events,e,64);
+      if(s.cfg.notify&&!archived){
+        if(insideAlerts)feedback('训练提醒 · '+title+' · '+runName(s.name));
+        write(title+' · '+runName(s.name));
+      }
+    }
+    function addText(s,r,t){
+      if(r.rotated){s.tail=[];s.breakAt=t;s.follow=true;s.frozen=null;s.phase=0}
+      s.cursor=r.cursor;
+      if(!r.text)return;
+      const lines=r.text.split('\n');
+      const clipped=lines.length>2001||r.text.length>262144;
+      add(s.tail,[t,clipped?lines.slice(-2000).join('\n').slice(-262144):r.text],160);
+      if(clipped)s.trimmed=true;
+      let n=0,bytes=0;
+      for(let i=s.tail.length-1;i>=0;i--){
+        const part=s.tail[i][1];
+        n+=part.split('\n').length-1;bytes+=part.length;
+        if(n>2000||bytes>262144){
+          s.tail=s.tail.slice(i+1);s.trimmed=true;break;
+        }
+      }
+      s.trimmed ||= r.clipped;
+    }
+    function updateParams(s,now,cfg){
+      const fields=s.config?cfg?.fields:Object.fromEntries(capture([s.name])[0].params);
+      if(!fields||!Object.keys(fields).length)return;
+      const src=s.config||'TensorBoard',last=s.params.at(-1);
+      const pairs=Object.entries(fields).filter(([k,v])=>readableParam(k,v)).slice(0,64).sort(([a],[b])=>a.localeCompare(b));
+      if(!pairs.length||last?.src===src&&JSON.stringify(last.pairs)===JSON.stringify(pairs))return;
+      add(s.params,{when:now,src,pairs,version:(last?.version||0)+1},12);
+    }
+    function updateSample(s,value,t){
+      const prev=s.raw,rows=value?.rows||[],alive=rows.filter(p=>p.state==='alive');
+      s.raw=value;
+      const valid=alive.length===s.items.length&&!!alive.length;
+      const row={time:t,cpu:null,rss:null,gpu:null};
+      if(!valid)for(const k of s.pending.keys())if(!k.startsWith('exit/')||!rows.length)s.pending.delete(k);
+      if(valid){
+        row.rss=alive.reduce((n,p)=>n+p.rss,0)/1024;
+        const delta=value.monotonic-prev?.monotonic;
+        if(delta>0&&delta<s.cfg.every*3&&prev.rows.length===alive.length&&prev.rows.every((p,i)=>p.state==='alive'&&identity(p)===identity(alive[i]))){
+          row.cpu=100*alive.reduce((n,p,i)=>n+Math.max(0,p.ticks-prev.rows[i].ticks),0)/delta/value.hz;
+        }
+        if(alive.every(p=>p.gpu)){
+          row.gpu={};
+          for(const p of alive)for(const [id,[used,total]] of Object.entries(p.gpu)){
+            if(!/^\d+$/.test(id)||!finite(used)||!finite(total)||total<=0)continue;
+            row.gpu[id]=[(row.gpu[id]?.[0]||0)+used,total];
+          }
+        }
+      }
+      if(s.items.length)add(s.rows,row);
+      if(s.cfg.exit)for(const p of rows){
+        const gone=['gone','replaced'].includes(p.state);
+        evidence(s,'exit/'+p.pid,'关联进程已退出',gone?true:p.state==='alive'?false:null,t,
+          'PID '+p.pid+' · '+(p.state==='replaced'?'身份已变化，停止跟踪新进程':'退出原因未知'),s.cfg.every*.65);
+      }
+      if(s.cfg.rss)evidence(s,'rss','运行内存超限',valid?row.rss>s.cfg.rss:null,t,
+        val(row.rss)+' GiB > '+s.cfg.rss+' GiB',s.cfg.hold);
+      if(s.cfg.max){
+        const ids=new Set([...Object.keys(row.gpu||{}),...[...s.pending.keys(),...s.active.keys()].filter(k=>k.startsWith('gpu/')).map(k=>k.slice(4))]);
+        for(const id of ids){
+          const [used,total]=row.gpu?.[id]||[0,1];
+          evidence(s,'gpu/'+id,'GPU '+id+' 显存超限',row.gpu?used*100/total>s.cfg.max:null,t,
+            val(used/1024)+' / '+val(total/1024)+' GiB · 阈值 '+s.cfg.max+'%',s.cfg.hold);
+        }
+      }
+      return valid;
+    }
+    function metrics(s,t,data,valid,phase){
+      const raw=data&&Object.hasOwn(data.points,s.name)?data.points[s.name]:{};
+      if(!s.clock&&data) {
+        const steps=[...capture([s.name])[0].lines.values()].map(xs=>xs.at(-1)?.[0]).filter(finite);
+        s.step=steps.length?Math.max(...steps):undefined;
+      }
+      const fresh=Object.values(raw).flat(1).filter(p=>finite(p[1])&&Number.isSafeInteger(p[0]));
+      const reset=!s.clock||!data||backlog||data.resets.includes(s.name)||Object.hasOwn(data.purges,s.name);
+      const high=fresh.reduce((n,p)=>Math.max(n,p[0]),reset?-1:s.step??-1);
+      if(reset||!valid||phase||s.step===undefined||high<s.step)s.lastData=s.lastStep=t;
+      if(high>=0){
+        if(s.step!==high)s.lastStep=t;
+        if(fresh.length)s.lastData=t;
+        s.step=high;
+      }
+      const check=!reset&&valid&&!phase&&s.lastData&&s.step!==undefined;
+      for(const [field,name,at] of [['stall','Step 停止推进',s.lastStep],['silence','指标停止更新',s.lastData]]){
+        const wait=s.cfg[field];
+        if(wait)evidence(s,field,name,check?(t-at>=wait&&(field!=='stall'||!s.cfg.silence||t-s.lastData<s.cfg.silence)):null,t,
+          Math.round(t-at)+' 秒 · 阈值 '+wait+' 秒');
+      }
+      if(!reset&&s.cfg.invalid&&fresh.length){
+        const bad=Object.entries(raw).find(([,xs])=>xs.some(x=>!finite(x[2])));
+        if(bad||s.badTag&&raw[s.badTag]){
+          s.badTag=bad?.[0];evidence(s,'invalid','指标出现 NaN / Inf',!!bad,t,s.badTag||'');
+        }
+      }
+      s.clock=!!data&&!backlog;
+    }
+    async function poll(){
+      const nt=++ticket,epoch=generation,s=current;
+      clearTimeout(timer);
+      const valid=()=>nt===ticket&&epoch===generation&&s===current&&live&&tab==='monitor'&&!archived&&!!logPath&&s.cfg.on;
+      if(!valid())return;
+      let data=null;
+      try{
+        try{
+          data=await request('events','scan',{path:logPath,state,rich:true,recursive:true},'',false,valid);
+          if(!valid())return;
+          if(data.resets.includes(s.name)&&s.clock&&!s.reset){
+            s.cfg.on=false;s.clock=0;s.pending.clear();s.raw=null;
+            s.error='事件文件已重置。请先归档旧记录，再重新关联进程。';
+            s.reset=true;
+            positioned(show);
+            return;
+          }
+          merge(data);backlog=!!data.backlog;
+          summary=data.files+' 个文件 · '+(backlog?'读取历史…':'同步于 '+stamp(seconds()));
+          s.notice='';
+        }catch(e){if(!valid())return;data=null;s.notice=e.message}
+        if(s.auto&&!s.items.length&&allRuns.has(s.name)){
+          s.auto=false;
+          try{
+            const answer=await request('artifacts','processes',{path:logPath,run:s.name},'',false,valid);
+            if(!valid())return;
+            const writers=answer.rows.filter(p=>p.writer);
+            if(writers.length===1&&!answer.limited){s.items=writers.map(fromProc);s.bound=true}
+          }catch(e){if(!valid())return}
+        }
+        const firstRead=!s.cursor;
+        const result=await request('artifacts','observe',{items:s.items,log:s.log,config:s.config,cursor:s.cursor},'',false,valid);
+        if(!valid())return;
+        const t=result.time;
+        if(!finite(t))throw Error('没有收到采样时间');
+        if(t-s.seen>s.cfg.every*3||s.seen>t){s.pending.clear();s.clock=0;s.raw=null}
+        s.seen=t;s.error='';
+        if(result.log)addText(s,result.log,t);
+        s.warn={log:result.logError,config:result.configError,proc:result.sampleError};
+        updateParams(s,t,result.config);
+        const alive=updateSample(s,result.sample,t);
+        if(result.log?.text&&!firstRead&&!result.log.rotated){
+          for(const line of result.log.text.slice(-8192).split('\n')){
+            if(/\b(evaluation|validating|saving checkpoint)\b|正在(评估|保存检查点)/i.test(line))s.phase=t;
+            if(/\b(training step|resuming training)\b|恢复训练/i.test(line))s.phase=0;
+          }
+        }
+        metrics(s,t,data,alive,s.phase>0&&t-s.phase<Math.max(s.cfg.silence,120));
+      }catch(e){
+        if(!valid())return;
+        s.pending.clear();s.clock=0;s.raw=null;s.error=e.message;
+      }finally{
+        if(valid()){
+          if(!modals.length&&!panel.contains(document.activeElement?.closest('input,select,textarea'))&&
+             !window.getSelection()?.toString()&&s.follow)positioned(show);
+          else if(!s.follow&&s.tail.at(-1)?.[0]>s.frozen?.at(-1)?.[0]){
+            const tip=$('.watchCell .watchPaused');if(tip)tip.textContent='有新增内容 · 恢复跟随可查看';
+          }
+          schedule(poll,backlog?2200:s.cfg.every*1000);
+        }
+      }
+    }
+    function browse(s,target){
+      const location=input('远程目录',target.value.replace(/\/[^/]+$/,'')||logPath||'~');
+      const files=stack(),state=note('');
+      let version=0;
+      const sheet=modal('选择远程文件',[row(location,btn('打开',()=>open(location.value),'on')),
+        flow(btn('主目录',()=>open('~')),btn('上一级',()=>open(location.value.replace(/\/?[^/]+\/?$/,'')||'/'))),state,files],()=>{version++});
+      async function open(path){
+        const here=++version;
+        state.textContent='正在读取目录…';content(files);
+        try{
+          const list=await request('artifacts','browse',{path},'',false,()=>here===version);
+          if(here!==version)return;
+          location.value=list.path;
+          state.textContent=list.rows.length+' 项'+(list.limited?' · 部分目录项未列出，请直接填写路径':'');
+          paging(files,list.rows,([file,dir,size])=>btn(spread(txt(file,'grow wrap'),dir?icon('right'):note(sizeText(size))),()=>{
+            if(dir)return open(pathOf(list.path,file));
+            target.value=pathOf(list.path,file);sheet.close();
+          },'filePick',!dir&&file.includes('tfevents.')),32);
+        }catch(e){if(here===version)state.textContent=e.message}
+      }
+      open(location.value);
+    }
+    function configure(s){
+      const selected=new Map(s.items.map(v=>[identity(v),v]));
+      const cfg={...s.cfg},log=input('远程文本日志（可选）',s.log),conf=input('远程配置文件（可选）',s.config);
+      const picker=stack(),status=note(''),filters=input('搜索 PID、进程名或目录','');
+      let ps=s.items,limited=false;
+      const render=()=>{
+        const text=filters.value.trim().toLowerCase();
+        const matching=ps.filter(p=>[p.pid,p.name,p.cwd].join(' ').toLowerCase().includes(text));
+        content(picker);
+        status.textContent='已选 '+selected.size+' 个进程 · '+matching.length+' 个候选'+(limited?' · 部分结果':'');
+        paging(picker,matching,p=>{
+          const ident=identity(p);
+          const box=check(stack(txt(p.name+' · '+p.pid),note([p.writer?'写入事件文件':'',p.cwd].filter(Boolean).join(' · '))),selected.has(ident),on=>{
+            if(on&&selected.size>=32){box.firstChild.checked=false;status.textContent='最多 32 个进程';return}
+            if(on)selected.set(ident,fromProc(p));else selected.delete(ident);
+            status.textContent='已选 '+selected.size+' 个进程';
+          });
+          return box;
+        },20);
+      };
+      async function detect(){
+        status.textContent='检查同一 SSH 用户的进程…';
+        try{
+          const result=await request('artifacts','processes',{path:logPath,run:s.name});
+          ps=result.rows;limited=result.limited;render();
+        }catch(e){status.textContent=e.message}
+      }
+      filters.oninput=render;render();
+      const numbers=[],problem=txt('','minus');
+      function value(title,k,min,max){
+        const f=input(title,String(cfg[k]));f.type='number';f.min=min;f.max=max;f.step=1;
+        numbers.push(()=>{if(!f.value||!f.checkValidity())throw Error(title+' 应在 '+min+' 至 '+max+' 之间');cfg[k]=Number(f.value)});
+        return field(title,f);
+      }
+      const toggle=(label,k)=>check(label,cfg[k],v=>{cfg[k]=v});
+      const setup=modal('监控配置',[
+        spread(h(runName(s.name)),toggle('开启监控','on')),
+        field('训练日志 · 仅预览',row(log,btn('选择日志',()=>browse(s,log),'on'))),
+        field('超参数 · 留空时读取 TensorBoard',row(conf,btn('选择配置',()=>browse(s,conf),'on'))),
+        note('仅限当前用户可读文件。日志留在内存，归档可单独勾选。'),
+        spread(h('关联进程'),flow(btn('清空',()=>{selected.clear();render()},'flat'),btn('检查进程',detect,'on'))),
+        filters,status,box('runPicker',picker),
+        h('阈值与健康检查'),note('除采样间隔和持续时间外，填 0 即关闭该项。'),
+        box('watchInputs',value('采样间隔（秒）','every',3,60),value('持续超限（秒）','hold',0,3600),
+          value('单卡显存（%）','max',0,100),value('RSS 合计（GiB）','rss',0,65536),
+          value('Step 停滞（秒）','stall',0,86400),value('指标静默（秒）','silence',0,86400)),
+        toggle('关联进程连续两次消失','exit'),toggle('指标出现 NaN / Inf','invalid'),toggle('通知新的异常','notify'),problem,
+        btn('应用监控配置',async()=>{
+          try{for(const checkValue of numbers)checkValue()}catch(e){problem.textContent=e.message;return}
+          const changed=s.reset||s.items.length!==selected.size||s.items.some(r=>!selected.has(identity(r)));
+          if(changed&&s.rows.length&&!await ask('重新关联进程？',note('已有的资源采样和事件将从本次会话清除。如需保留，请先归档当前运行。'),'重新关联',true))return;
+          if(changed){s.items=[...selected.values()];s.rows=[];s.events=[];s.raw=null;s.bound=false;s.frozen=null;s.reset=false;s.params=[];s.tail=[];s.cursor=null;s.follow=true;s.phase=0;s.error=''}
+          if(s.log!==log.value.trim()){
+            s.log=log.value.trim();s.cursor=null;s.tail=[];s.trimmed=false;s.breakAt=null;s.phase=0;s.follow=true;s.needle='';
+          }
+          s.warn={};s.auto=false;s.cfg=cfg;s.config=conf.value.trim();s.active.clear();s.pending.clear();
+          setup.close();choose(s.name);
+        },'main')]);
+    }
+    function nearby(series,t,slack){
+      if(!t)return series.at(-1);
+      let best;
+      for(const p of series)if(Math.abs(p[0]-t)<=slack&&(!best||Math.abs(best[0]-t)>Math.abs(p[0]-t)))best=p;
+      return best;
+    }
+    function at(t){anchor=t;positioned(show)}
+    function graph(items,labelText,col,split=Infinity){
+      const pts=items.filter(p=>finite(p[0])&&finite(p[1]));
+      if(!pts.length)return note('暂无有效样本');
+      const x=pts[0][0],end=pts.at(-1)[0],min=Math.min(...pts.map(p=>p[1])),max=Math.max(...pts.map(p=>p[1]));
+      const canvas=plot(labelText,(p,w,height)=>{
+        const X=t=>53+Math.max(1,w-66)*(t-x)/(end-x||1);
+        const Y=v=>12+(height-40)*(max===min?.5:(max-v)/(max-min));
+        p.setLineDash([3,3]);
+        for(const n of [0,.5,1]){
+          const y=12+(height-40)*n;path(p,[[53,y],[w-12,y]],color('rule'),1);
+          if(n===.5||min!==max)label(p,val(max-(max-min)*n),46,y+4,'right',43);
+        }
+        if(anchor&&anchor>=x&&anchor<=end)path(p,[[X(anchor),10],[X(anchor),height-26]],color('muted'),1);
+        p.setLineDash([]);
+        let previous;
+        for(const [t,v] of items){
+          if(!finite(t)||!finite(v)){previous=null;continue}
+          const pos=[X(t),Y(v)];
+          if(previous&&t-previous[0]<=split)path(p,[previous[1],pos],col,2);
+          if(items.length<60||t===end||anchor===t){
+            p.fillStyle=col;p.beginPath();p.arc(...pos,anchor===t?4:2.5,0,Math.PI*2);p.fill();
+          }
+          previous=[t,pos];
+        }
+        label(p,stamp(x),52,height-5);
+        if(end>x)label(p,stamp(end),w-12,height-5,'right');
+      });
+      canvas.onclick=e=>{
+        const n=(e.clientX-canvas.getBoundingClientRect().left-53)/Math.max(1,canvas.clientWidth-66);
+        at(nearby(pts,x+n*(end-x),Infinity)[0]);
+      };
+      return canvas;
+    }
+    function metricsCard(s){
+      const data=capture([s.name])[0].lines;
+      const tags=[...data.keys()].filter(t=>data.get(t).length);
+      if(!tags.includes(s.tag))s.tag=tags.find(t=>t.toLowerCase().includes('loss'))||tags[0];
+      const raw=data.get(s.tag)||[],series=raw.filter(p=>finite(p[2])).map(p=>[p[2],p[1],p[0]]).sort((a,b)=>a[0]-b[0]);
+      const p=nearby(series,anchor,Math.max(30,s.cfg.every*2));
+      return card(spread(h('训练指标'),badge(tags.length+' 个 Tag')),
+        !tags.length?stack(note(s.notice||'等待第一个标量。进程和文本日志可以独立查看。'),
+          !archived?btn('选择日志目录',()=>go('board'),'on'):null):stack(
+          select(tags.map(byString),s.tag,v=>{s.tag=v;positioned(show)},'训练指标'),
+          spread(txt(val(p?.[1]??(!anchor?raw.at(-1)?.[1]:null)),'watchVal'),note(p?'Step '+p[2]+' · '+stamp(p[0]):anchor?'该时刻无相邻样本':'缺少时间信息')),
+          graph(series,s.tag,colors[0]),note(s.notice||'点击采样点定位同一时刻的资源与日志')));
+    }
+    function resources(s){
+      const ids=new Set(s.rows.flatMap(p=>Object.keys(p.gpu||{})));
+      const choices=[['rss','内存 RSS 合计 · GiB'],['cpu','CPU 合计 · %'],...[...ids].map(i=>[i,'GPU '+i+' 显存 · GiB'])];
+      if(!choices.some(([k])=>k===s.stat))s.stat='rss';
+      const options=select(choices,s.stat,v=>{s.stat=v;positioned(show)},'资源类型');
+      const series=s.rows.map(r=>[r.time,['rss','cpu'].includes(s.stat)?r[s.stat]:r.gpu?.[s.stat]?.[0]/1024,r.gpu]);
+      const point=nearby(series,anchor,s.cfg.every*1.6),cards=point?.[2]&&Object.entries(point[2]);
+      return card(spread(h('进程资源'),badge(s.items.length+' 个进程')),
+        s.items.length?note((s.bound?'自动关联 · ':'')+'PID '+s.items.map(r=>r.pid).join(' / ')):null,
+        !series.length?stack(note(archived?'本归档未包含进程采样':s.items.length?'等待进程采样':'关联写入事件的进程或手动选择 PID 可查看本次运行的资源。'),
+          !archived?btn('关联训练进程',()=>configure(s),'on'):null):stack(options,
+          spread(txt(val(point?.[1]),'watchVal teal'),note(s.warn.proc||(!point?'该时刻无样本':stamp(point[0])))),
+          graph(series,'关联进程资源',colors[1],s.cfg.every*2.5),
+          cards?.length?flow(cards.map(([i,[use,total]])=>badge('GPU '+i+' · '+val(use/1024)+' / '+val(total/1024)+' GiB','ok'))):note('未取得显存样本'),
+          note('CPU 按单核 100% 计，RSS 合计可能含共享页。')));
+    }
+    function textBox(s,full=false){
+      const pre=node('pre','watchText'),filter=input('在已读片段中搜索',s.needle);
+      const title=note('');title.classList.add('watchPaused');const pause=btn(s.follow?'暂停跟随':'恢复跟随',()=>{
+        s.follow=!s.follow;s.frozen=s.follow?null:[...s.tail];s.position=pre.scrollTop;render();if(s.follow)positioned(show);
+      },'on');
+      const render=()=>{
+        const chunks=(s.follow?s.tail:s.frozen||s.tail).filter(([t])=>!anchor||Math.abs(t-anchor)<=30);
+        const q=s.needle.toLowerCase(),raw=chunks.map(p=>p[1]).join('');
+        const data=q?raw.split('\n').filter(l=>l.toLowerCase().includes(q)).join('\n'):raw;
+        pre.textContent=data||(q?'没有匹配的已读文本':anchor?'该时刻没有已读片段':'等待文件追加');
+        const last=chunks.at(-1)?.[0];
+        title.textContent=[last?'读于 '+stamp(last):'',s.trimmed?'片段已裁剪':'',s.breakAt?'文件已更替':'',
+          !s.follow&&s.tail.at(-1)?.[0]>last?'有新增内容':''].filter(Boolean).join(' · ');
+        pause.textContent=s.follow?'暂停跟随':'恢复跟随';
+        requestAnimationFrame(()=>{pre.scrollTop=s.follow?pre.scrollHeight:s.position||0});
+      };
+      filter.oninput=()=>{s.needle=filter.value;render()};
+      pre.onscroll=()=>{
+        if(!s.follow)s.position=pre.scrollTop;
+        else if(pre.scrollHeight-pre.scrollTop>pre.clientHeight+12){
+          s.follow=false;s.frozen=[...s.tail];s.position=pre.scrollTop;pause.textContent='恢复跟随';
+        }
+      };
+      render();
+      return stack(row(filter,!archived&&!anchor&&!full?pause:null),pre,title);
+    }
+    function logs(s){
+      const active=s.tail.length||s.log;
+      return card(spread(h('训练日志'),active?ib('expand','查看完整片段',()=>modal('已读日志片段',[note(s.log),textBox(s,true)])):null),
+        s.warn.log?txt(s.warn.log,'minus'):null,active?note(s.log||'已归档片段'):null,
+        active?textBox(s):stack(note(archived?'本次归档未保存日志原文':'选定 .log、.out 或纯文本，按文件偏移读取新增内容。'),
+          !archived?btn('选择训练日志',()=>configure(s),'on'):null));
+    }
+    function parameters(s,v){
+      const frame=box('stack');
+      function showVersion(item){
+        if(!item){content(frame,note('本版本未保存在当前记录中'));return}
+        const prev=s.params.find(x=>x.version===item.version-1),before=new Map(prev?.pairs);
+        const pairs=item.pairs.map(([name,value])=>box('watchPair',txt(name),txt(String(value)),
+          prev&&before.get(name)!==value?note('原值 '+(before.get(name)??'—')):null));
+        if(prev)for(const [name] of prev.pairs)if(!item.pairs.some(p=>p[0]===name))pairs.push(pair(name,'已移除'));
+        content(frame,note(item.src+' · 首次观测 '+when(item.when)),...pairs);
+      }
+      const selected=archived?null:s.params.at(-1);
+      modal('超参数版本',[select(s.params.map(x=>[x.version,'v'+x.version+' · '+stamp(x.when)]),v||selected?.version,
+        n=>showVersion(s.params.find(x=>x.version===Number(n))),'超参数版本'),frame]);
+      showVersion(v?s.params.find(x=>x.version===v):s.params.at(-1));
+    }
+    function incident(s,e){
+      const sheet=modal(e.title,[
+        spread(note(when(e.when)),badge(e.seen?'已复核':'待复核',e.seen?'ok':'bad')),txt(e.detail,'wrap'),
+        note('PID '+(e.ids.join(' / ')||'—')+' · Step '+(e.step??'—')),
+        pair('首次超过条件',stamp(e.began)),pair('后续恢复',stamp(e.until)),
+        e.v?btn('查看当时的参数 v'+e.v,()=>parameters(s,e.v),'on'):null,
+        btn('定位资源与指标',()=>{sheet.close();section=e.type==='invalid'?'metrics':'resources';at(e.when)},'on'),
+        s.tail.length?btn('定位日志片段',()=>{sheet.close();section='text';at(e.when)}):null,
+        !archived&&!e.seen?btn('标记已复核',()=>{e.seen=true;sheet.close();positioned(show)},'main'):null]);
+    }
+    function health(s){
+      const v=s.params.filter(p=>!anchor||p.when<=anchor).at(-1);
+      const active=s.events.filter(e=>!e.seen);
+      const params=v?.pairs||[...capture([s.name])[0].params].slice(0,64);
+      return card(spread(h('运行健康'),badge(active.length?active.length+' 条待复核':'无待复核',active.length?'bad':'ok')),
+        s.events.length?box('runPicker',s.events.slice().reverse().map(e=>btn(stack(spread(txt(e.title),badge(e.seen?'已复核':'待复核',e.seen?'ok':'bad')),
+          note(stamp(e.when)+' · '+e.detail)),()=>incident(s,e),'filePick'))):
+          note(archived?'归档中没有异常事件':s.items.length?'未发现已满足持续条件的异常':'未关联进程，暂不判断资源超限、停滞或退出。'),
+        spread(h('超参数'),v?btn('版本 v'+v.version,()=>parameters(s,v.version),'on'):null),
+        s.warn.config?txt(s.warn.config,'minus'):null,
+        params.length?stack(params.slice(0,5).map(p=>pair(p[0],String(p[1])))):note('尚未读取参数。可从 TensorBoard 或指定配置文件载入。'),
+        !archived?note('仅提醒，不自动停止训练进程。'):null);
+    }
+    function show(){
+      if(tab!=='monitor')return;
+      const s=current;
+      if(!archived&&!logPath){
+        const addr=input('远程实验目录',initialPath||'');
+        present(card(h('训练监控'),note('输入本次运行的日志目录。训练暂未写入事件时，也可以单独关联进程或文本文件。'),addr,
+          btn('打开训练监控',()=>{if(!addr.value.trim()){addr.focus();return}resetLog(addr.value.trim());enter()},'main')));
+        return;
+      }
+      const list=names(),selectRun=select(list.map(n=>[n,runName(n)]),s.name,choose,'选择运行');
+      const eventCount=s.events.filter(e=>!e.seen).length;
+      const head=card(spread(txt(archived?archived.name:server,'clip'),badge(archived?'离线回放':!s.cfg.on?'监控暂停':s.error?'采样中断':s.seen?'监控中':'正在采样',s.error?'bad':s.seen?'ok':'')),
+        row(selectRun,!archived?ib('gear','监控配置',()=>configure(s)):null,!archived?ib('reload','刷新监控',poll):null),
+        note(archived?archived.path:logPath),
+        spread(note(anchor?'历史定位 · '+stamp(anchor):archived?'已保存 '+s.rows.length+' 个资源样本':'上次采样 '+stamp(s.seen)+' · 间隔 '+s.cfg.every+' 秒'),
+          anchor?btn('回到最新',()=>at(null),'on'):!archived?btn('归档本次运行',()=>archiveSheet({runs:[s.name],name:logPath.split('/').filter(Boolean).at(-1)||server,note:'',weights:[]},false,s.name),'on'):null),
+        s.error?txt(s.error,'minus'):null);
+      head.classList.add('watchHead');
+      const bar=segment(menus.map(([k,t])=>[k,k==='health'&&eventCount?t+' '+eventCount:t]),section,k=>{section=k;positioned(show)});
+      bar.classList.add('watchBar');
+      const panels={metrics:metricsCard,resources,text:logs,health};
+      const wrap=box('watchGrid',menus.map(([id])=>box('watchCell '+(id===section?'open':''),panels[id](s))));
+      const times=unique([...s.rows.map(r=>r.time),...s.tail.map(p=>p[0]),...s.events.map(e=>e.when),
+        ...(capture([s.name])[0].lines.get(s.tag)||[]).map(p=>p[2])].filter(finite)).sort((a,b)=>a-b);
+      if(archived&&times.length){
+        const control=node('input');control.type='range';control.max=times.length-1;control.min=0;control.value=anchor?Math.max(0,times.indexOf(anchor)):control.max;
+        control.setAttribute('aria-label','回放时间');control.onchange=()=>at(times[Number(control.value)]);
+        head.append(row(note('回放'),control,note(stamp(times[Number(control.value)]))));
+      }
+      present(head,bar,wrap);
+      const pre=$('.watchText');
+      if(pre)requestAnimationFrame(()=>{pre.scrollTop=s.follow?pre.scrollHeight:s.position||0});
+    }
+    function captureRuns(names,include,logs,resources){
+      const list=[];
+      for(const name of names){
+        const s=entry(name);
+        if(!s)continue;
+        const data={name,items:s.items,events:s.events.map(e=>include?e:{...e,v:null}),every:s.cfg.every,
+          params:include?s.params.slice(-6):[],rows:resources?s.rows.slice(-240):[],tail:[],log:''};
+        if(logs&&s.tail.length){
+          data.log=s.log;let left=65536;
+          for(const [at,chunk] of s.tail.slice().reverse()){
+            const part=chunk.slice(-left);data.tail.unshift([at,part]);left-=part.length;
+            if(left<=0)break;
+          }
+        }
+        list.push(data);
+      }
+      return list;
+    }
+    function resume(){
+      if(!current)return enter();
+      current.clock=0;current.raw=null;current.pending.clear();show();
+      if(!archived&&current.cfg.on&&logPath)schedule(poll,600);
+    }
+    return {enter,resume,captureRuns,entry};
+  })();
   const selectedRecord=()=>logPath&&!archived&&sources.size?{
     id:'live',name:logPath.split('/').filter(Boolean).at(-1)||server,
     host:server,ssh:sshEndpoint,path:logPath,runs:[...chosen],source,weights:[],note:''
@@ -1434,7 +1950,7 @@ const experiments=(()=>{
   const present=(...children)=>content(panel,nav(),...children);
   function nav(){
     const options=[['library','实验库'],['analysis','数据分析']];
-    if(!isLocal()||archived)options.unshift(['board',archived?'复查看板':'综合看板']);
+    if(!isLocal()||archived)options.unshift(['board',archived?'复查看板':'综合看板'],['monitor',archived?'运行回放':'训练监控']);
     const bar=segment(options,tab,go);
     bar.classList.add('expTabs');
     const current=selectedRecord();
@@ -1487,7 +2003,7 @@ const experiments=(()=>{
   function unpack(record,data){
     if(data?.version!==1||!Array.isArray(data.runs)||data.runs.length>32)throw Error('归档格式无效，请保留原文件并重新同步');
     const runs=data.runs.map(r=>({name:r.name,lines:new Map(r.lines),params:new Map(r.params)}));
-    return {...record,runs,resources:data.resources,configs:data.configs,sampled:data.sampled,partial:data.partial};
+    return {...record,runs,observations:Array.isArray(data.observations)?data.observations:[],resources:data.resources,configs:data.configs,sampled:data.sampled,partial:data.partial};
   }
   async function read(record){
     if(record.id==='live')return {...record,runs:capture(record.runs),configs:[],resources:[],sampled:truncated,partial:backlog};
@@ -1522,6 +2038,7 @@ const experiments=(()=>{
     if(tab==='board'&&page!=='board'){++readId;clearMedia()}
     tab=page;window.scrollTo(0,0);feedback('');
     if(page==='board'){openTraining();return}
+    if(page==='monitor'){observer.enter();return}
     present(blank('正在读取本机实验库…'));
     try{
       await catalog();
@@ -1620,12 +2137,12 @@ const experiments=(()=>{
       }
     }
   }
-  function freeze(runs,configs,resources){
+  function freeze(runs,configs,resources,observations){
     const count=runs.reduce((n,r)=>n+r.lines.size,0);
     let budget=Math.min(1800,Math.floor(20500/Math.max(count,1)));
     while(budget>=6){
       let sampled=truncated;
-      const payload={version:1,partial:backlog,configs,resources,runs:runs.map(run=>({
+      const payload={version:1,partial:backlog,configs,resources,observations,runs:runs.map(run=>({
         name:run.name,params:[...run.params],lines:[...run.lines].map(([tag,line])=>{
           if(line.length>budget)sampled=true;
           return [tag,sampleHistory(line,budget)]
@@ -1637,12 +2154,14 @@ const experiments=(()=>{
     }
     throw Error('单份实验超过 1 MiB，请减少运行数量或取消配置归档');
   }
-  async function archiveSheet(record,keepView=false){
+  async function archiveSheet(record,keepView=false,monitorName=null){
     const token=readId,folder=logPath;
     if(!folder||isLocal()||archived||planBusy)return;
     await catalog();
     if(token!==readId||!live)return;
-    const names=new Set(record.runs),all=[...allRuns.keys()];
+    const names=new Set(record.runs),all=unique([...allRuns.keys(),...record.runs]);
+    const text=check('保存已读日志尾部（每次运行最多 64 K 字符，可能含敏感信息）',false,()=>{});
+    const logged=all.some(n=>observer.entry(n)?.tail.length);
     const title=input('实验名称',record.name.slice(0,96)),notes=input('记录实验目的或结果',record.note,true);
     title.maxLength=96;notes.maxLength=1500;
     const dir=input('配置和权重所在目录',folder);
@@ -1655,8 +2174,8 @@ const experiments=(()=>{
     const apply=btn('保存到本机',store,'main');
     const pop=modal('归档实验',[field('实验名称',title),spread(h('合并为一组的运行'),meta),runList,
       note('同一条件的不同种子可合并。条件不同的运行请分别保存。'),
-      card(h('归档内容'),summary,config,resource,
-        note('资源样本来自当前 SSH 会话，最多 120 条。仅保留筛选后的配置字段，不保存原始文本和媒体。'),
+      card(h('归档内容'),summary,config,resource,logged?text:null,
+        note('保留最多 120 条主机样本、每次运行 240 条进程样本及最近事件。原始日志默认不保存。'),
         field('配置和权重目录（可选）',row(dir,scan)),plan),
       field('实验笔记',notes),result,error,progress,apply],()=>{stopped=true;ticket++});
     function resetScan(){scanned=null;ticket++;keys.clear();content(plan)}
@@ -1717,6 +2236,9 @@ const experiments=(()=>{
       const copies=picked.filter(w=>keys.has(w.name));
       const bytes=copies.reduce((n,w)=>n+w.size,0);
       if(bytes>1024*block){error.textContent='所选权重超过本机 1 GiB 存储上限';return}
+      if(logged&&text.firstChild.checked&&!await ask('保存日志片段？',
+        stack(note('请确认日志无敏感信息。所选运行的文本将随实验保存在本机。'),
+          runs.filter(n=>observer.entry(n)?.tail.length).map(n=>note(observer.entry(n).log))),'保存片段'))return;
       if((old||bytes)&&!await ask(old?'更新同名归档？':'复制所选权重？',stack(
         old?txt('保存后将替换原记录及其权重，本次未选中的旧文件会被移除。'):null,
         txt(label+' · '+runs.length+' 次运行'),note('下载 '+copies.length+' 份权重 · '+sizeText(bytes)+'。请保持应用在前台。')),
@@ -1730,9 +2252,10 @@ const experiments=(()=>{
         mergeParams(records,configs);
         const metrics=unique(records.flatMap(r=>[...r.lines.keys()])).length;
         const params=unique(records.flatMap(r=>[...r.params.keys()])).length;
-        if(!metrics&&!params&&!picked.length)throw Error('没有可保存的标量、参数或权重，请更换目录或选择运行');
+        const observations=observer.captureRuns(runs,include,text.firstChild.checked,resources);
+        if(!metrics&&!params&&!picked.length&&!observations.some(o=>o.events.length||o.rows.length||o.tail.length||o.params.length))throw Error('没有可保存的标量、参数或权重，请更换目录或选择运行');
         const history=resources?(await local('resources')).slice(-120).map(r=>r.map(v=>Number.isFinite(v)&&v>=0?+v.toFixed(3):null)):[];
-        const snapshot=freeze(records,configs,history);
+        const snapshot=freeze(records,configs,history,observations);
         const files=await local('files');
         if(files.reduce((n,[,size])=>n+size,0)+snapshot.bytes+bytes>1024*block||files.length+copies.length+1>192)
           throw Error('本机实验库空间不足，请先清理未引用文件或减少权重数量');
@@ -1767,6 +2290,7 @@ const experiments=(()=>{
         if(old)await release(old);
         if(!active())return;
         pop.close();query=origin='';
+        if(monitorName!==null){feedback('本次运行已归档','ok');observer.resume();return}
         if(keepView&&analysis){
           // Replace the transient source in place, preserving this view's
           // chart assignments even when the user renamed a metric.
@@ -2394,8 +2918,8 @@ const experiments=(()=>{
     show('csv')
   }
   return {start,nav,refreshNav,showingBoard,onlineBoard,archivedIntro,
-    resume(){if(showingBoard()){renderTraining();if(onlineBoard()&&logPath)schedule(()=>sync(),1000)}else if(!library)go(tab)},
-    back(){if(tab==='analysis'){go('library');return true}if(archived&&tab==='board'){go('library');return true}return false}};
+    resume(){if(tab==='monitor')observer.resume();else if(showingBoard()){renderTraining();if(onlineBoard()&&logPath)schedule(()=>sync(),1000)}else if(!library)go(tab)},
+    back(){if(tab==='monitor'){go('board');return true}if(tab==='analysis'){go('library');return true}if(archived&&tab==='board'){go('library');return true}return false}};
 })();
 
 // The local control panel stores bounded summaries and operator choices. The

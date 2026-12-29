@@ -29,6 +29,14 @@ Android 使用 Kotlin 和原生 View。HarmonyOS 使用 ArkTS、ArkUI 和 N-API�
 
 应用在前台时使用应用内提醒。后台系统通知需手动开启并授权，默认隐藏消息详情。系统暂停采样或回收应用后无法持续发送新提醒。
 
+### 训练监控与回放
+
+进入综合看板，打开 **训练监控**，选择运行。在监控配置中选进程、远程文本日志和可选的超参数配置文件。手机按指标、资源、日志和健康切换，横屏平板可并排查看。这些数据独立更新，等待首个标量期间也能检查资源和日志。
+
+- 保持监控页在前台以读取新样本。页面隐藏或系统暂停应用时不会补造缺失记录。这里只读分析，不触发停止训练。
+- 实时日志只读文件尾部和新增内容。普通文本不要求 JSON。可以暂停滚动查看旧行。配置变更和异常会保留相应记录，复核与恢复分开显示。
+- 需要离线查看时归档本次运行。保存日志片段需要明确选择，先检查可能存在的敏感数据。归档只包含已采集的有限历史，主机资源与绑定的进程资源分别展示。
+
 ### 移动端进程管理
 
 打开 **更多 → 进程管理**，从概览切换任务、成员、历史、复核和记录。手机可横滑标签，平板可并排查看事件与证据。
@@ -81,9 +89,9 @@ gradle -p src/mobile/android :app:assembleDebug
 
 ## 构建 HarmonyOS
 
-**手机和平板**　RemoteAnything 1.12.0 的鸿蒙包名为 `io.github.superexpertdoctor.remoteanything`。下载[独立工程](https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.12.0/RemoteAnything-HarmonyOS-DevEco26-project.zip)并对照[鸿蒙校验清单](https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.12.0/SHA256SUMS-HarmonyOS-DevEco26.txt)。公开下载的 APP 和 HAP 均未签名。
+**手机和平板**　RemoteAnything 1.13.0 的鸿蒙包名为 `io.github.superexpertdoctor.remoteanything`。下载[独立工程](https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.13.0/RemoteAnything-HarmonyOS-DevEco26-project.zip)并对照[鸿蒙校验清单](https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.13.0/SHA256SUMS-HarmonyOS-DevEco26.txt)。公开下载的 APP 和 HAP 均未签名。
 
-1. 解压到短英文路径，用 DevEco Studio 打开 `Harmony-RemoteAything/DevEcoProject`。独立工程已用 DevEco Studio 26.0.1 验证，该工程使用 SDK 26.0.0，最低兼容 HarmonyOS 6.1.0（API 23），目标架构为 ARM64。另提供 [API 18 版工程与未签名包](https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.12.0/Harmony-RemoteAything.zip)。
+1. 解压到短英文路径，用 DevEco Studio 打开 `Harmony-RemoteAything/DevEcoProject`。独立工程已用 DevEco Studio 26.0.1 验证，该工程使用 SDK 26.0.0，最低兼容 HarmonyOS 6.1.0（API 23），目标架构为 ARM64。另提供 [API 18 版工程与未签名包](https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.13.0/Harmony-RemoteAything.zip)。
 2. 用 Previewer 打开 `entry/src/main/ets/pages/Index.ets`，可查看密码、密钥文件和粘贴密钥三种 SSH 登录方式。预览器使用模拟存储和原生接口，不连接服务器。调试包和发行包均使用真实接口。
 3. 真机调试时，在 **File → Project Structure → Project → Signing Configs** 配置[调试签名](https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/ide-signing-auto/)，选择匹配的设备并运行 `entry`。自行分发时，先将 `AppScope/app.json5` 改为自己注册的包名并重新构建。
 4. 发布时，DevEco Studio 26.0.0 及以上正式版可通过 **Build → Upload Product** 选择 Release APP 和云管理签名。该操作会上传软件包，提交审核需另行操作。详见[华为发布应用指南](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-Guides/ide-publish-app/)。

@@ -90,6 +90,13 @@ class Capture(QDialog):
         self.first = next(iter(self.sources.values()))
         self.scanned = {}
         self.selection = {}
+        self.observed = {}
+        if w.lab:
+            for (key_id, name), state in w.lab.sampling.runs.items():
+                if key_id[5:] in self.sources and (
+                    state.history or state.versions or state.events or state.log.lines
+                ):
+                    self.observed.setdefault(key_id[5:], {})[name] = state
         self.setWindowTitle(tr("归档到本地"))
         screen = w.screen().availableGeometry()
         self.resize(min(screen.width() - 40, 745), min(screen.height() - 60, 700))
@@ -156,6 +163,11 @@ class Capture(QDialog):
             flags.addWidget(cb)
             cb.toggled.connect(self.estimate)
         flags.addStretch()
+        self.snippet = QCheckBox(tr("保存已选文件的已读片段"))
+        self.snippet.setChecked(True)
+        opts.addWidget(self.snippet)
+        self.snippet.setVisible(False)
+        self.snippet.toggled.connect(self.estimate)
         label(
             opts,
             tr(
@@ -276,6 +288,8 @@ class Capture(QDialog):
             for f in files:
                 if f.kind == "events":
                     runs.setdefault(f.run, []).append(f)
+            for run in self.observed.get(identity, {}):
+                runs.setdefault(run, [])
             self.selection[identity] = {}
             group = QTreeWidgetItem(
                 self.tree,
@@ -314,8 +328,24 @@ class Capture(QDialog):
                         self.weights.currentData(),
                         self.config.isChecked(),
                         self.logs.isChecked(),
+                        observed=bool(runs & self.observed.get(identity, {}).keys()),
                     ),
                 )
+
+    def states(self, key):
+        return [
+            self.observed[key][r]
+            for r, t in self.selection.get(key, {}).items()
+            if t.checkState(0) == Qt.Checked and r in self.observed.get(key, {})
+        ]
+
+    def snippets(self):
+        return [
+            st
+            for key in self.sources
+            for st in self.states(key)
+            if st.cfg["archive_log"] and st.log.lines
+        ]
 
     def estimate(self, *args):
         if self.busy or not self.scanned:
@@ -329,8 +359,17 @@ class Capture(QDialog):
         self.count.setText(
             tr("{0} 个权重文件").format(sum(f.kind == "weights" for f in files))
         )
-        self.go.setEnabled(bool(files))
-        if not files:
+        snippets = self.snippets()
+        self.snippet.setVisible(bool(snippets))
+        if snippets:
+            self.snippet.setText(
+                tr("保存已选文件的已读片段")
+                + "  ·  "
+                + size(sum(st.log.size for st in snippets))
+            )
+        any_data = any(self.states(key) for key in self.sources)
+        self.go.setEnabled(bool(files) or any_data)
+        if not files and not any_data:
             self.status.setText(
                 tr("未找到 TensorBoard 事件文件")
                 if not any(self.selection.values())
@@ -380,13 +419,25 @@ class Capture(QDialog):
                         weights=self.weights.currentData(),
                         quota=self.quota,
                         resources=resources(node) if self.telemetry.isChecked() else {},
+                        observations={
+                            st.name: st.export(
+                                self.snippet.isChecked() and st.cfg["archive_log"],
+                                self.telemetry.isChecked(),
+                                self.config.isChecked(),
+                            )
+                            for st in self.states(identity)
+                        },
                     ),
                 )
             )
         if not requests:
             return
-        if self.logs.isChecked() and not self.w.ask(
+        snippets = self.snippets() if self.snippet.isChecked() else []
+        if (self.logs.isChecked() or snippets) and not self.w.ask(
             tr("训练输出可能包含敏感信息，确定复制到本地？")
+            + "".join(
+                "\n" + st.cfg["log"] + " · " + size(st.log.size) for st in snippets
+            )
         ):
             return
         self.status.setText(tr("正在归档…"))

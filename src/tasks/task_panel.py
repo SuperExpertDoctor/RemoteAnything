@@ -815,6 +815,22 @@ def task_panel(w, n, card):
         button(
             row, text, lambda i=i: select(i), "primary" if n.task_page == i else "link"
         )
+    if n.active:
+        from i18n import language
+
+        compact = (language() == "en" and w.width() < 1210) or w.width() < 920
+        for idx, name, glyph in [
+            (2, "训练队列", "clock"),
+            (3, "分布式训练", "network"),
+        ]:
+            button(
+                row,
+                "" if compact else tr(name),
+                lambda idx=idx: w.show_training_task(n, idx),
+                "icon" if compact else "link",
+                glyph if compact else None,
+                tr(name),
+            )
     row.addStretch()
     if not w.filter and n.active:
         from tasks.launch import start_dialog

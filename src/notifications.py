@@ -56,6 +56,7 @@ class Event(Enum):
     VRAM = "显存占用过高"
     OOM = "CUDA 显存不足"
     FINISH = "训练完成"
+    TRAINING = "训练健康提醒"
     POLICY = "资源规范异常"
     ANALYSIS = "AI 分析完成"
 
@@ -366,7 +367,11 @@ class Inbox:
             )
             if node:
                 self.hide()
-                if message.event_id:
+                if message.event_id.startswith("run:"):
+                    lab = getattr(self.w, "lab", None)
+                    if not lab or not lab.sampling.open_event(message.event_id):
+                        self.w.experiments("incidents")
+                elif message.event_id:
                     node.review_selected = message.event_id
                     self.w.activate(node, 13)
                 else:

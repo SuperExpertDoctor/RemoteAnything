@@ -217,7 +217,7 @@ export struct Lab {
       return
     }
     if (!(this.kind==='training' && (msg.kind==='events'||(msg.kind==='related' && ['scan','stop'].includes(msg.action)) ||
-        (msg.kind==='artifacts' && ['scan','part'].includes(msg.action)))) &&
+        (msg.kind==='artifacts' && ['scan','part','processes','browse','observe'].includes(msg.action)))) &&
         !(this.kind==='process' && msg.kind==='agent') &&
         !(this.kind==='git' && (msg.kind==='reader'||msg.kind==='worktree'))) {
       this.reply('null','请求无效')

@@ -87,6 +87,59 @@ class DesktopExperimentTests(unittest.TestCase):
         self.app.processEvents()
         self.tmp.cleanup()
 
+    def test_live_without_scalars_then_late_log_and_separate_run(self):
+        from types import SimpleNamespace
+        from lab.run_dialogs import Config
+        from lab.runstate import Run
+        from PySide6.QtWidgets import QPlainTextEdit
+
+        w, lab = self.w, self.lab
+        w.timer.stop()
+        key, (node, job) = next(iter(lab.live.items()))
+        node.state, node.conn = "在线", SimpleNamespace(transport=None)
+        try:
+            src = w.training.get(node, job)
+            src.loaded = True
+            src.next = time.monotonic() + 10000
+            s = Run(key, "seed1")
+            s.configure(dict(log="/work/train.log"))
+            stamp = int(time.time()) - 100
+            s.log.append(dict(text="last line\n", cursor={}), stamp + 90)
+            s.parameters({"seed": 1}, stamp, "config.json")
+            s.condition("silent", stamp + 60, 360, 300)
+            lab.sampling.runs[key, s.name] = s
+            lab.run_choices[key] = s.name
+            lab.navigate("monitor", [key])
+            self.wait(lambda: lab.page.state is s and lab.page.sequence)
+            self.assertFalse(lab.page.tags)
+            self.assertIn("last line", lab.page.findChild(QPlainTextEdit).toPlainText())
+            dialog = Config(lab.page, 0)
+            dialog.reject()
+            dialog.deleteLater()
+            src.points = {
+                ("seed1", "accuracy"): [(1, stamp, 0.1), (2, stamp + 10, 0.5)],
+                ("seed2", "accuracy"): [(5, stamp, 0.8)],
+            }
+            src.timestamp = stamp + 90
+            lab.page.refresh(True)
+            self.assertEqual(lab.page.sequence[-1][1], stamp + 90)
+            lab.page.move_wall(stamp + 90)
+            self.assertIsNone(lab.page.pos)
+            self.assertEqual(lab.page.tiles[0][0].text(), "—")
+            lab.page.move(2)
+            self.assertEqual(lab.page.wall, stamp + 10)
+            lab.navigate("incidents")
+            self.wait(lambda: getattr(lab.page, "event", None))
+            lab.page.ack()
+            self.assertTrue(s.events[0]["reviewed"])
+            self.assertTrue(s.unresolved)
+            lab.page.change_run("seed2")
+            self.wait(lambda: lab.page.run == "seed2")
+            self.assertFalse(lab.page.state.events)
+            self.assertFalse(lab.page.state.log.lines)
+        finally:
+            node.conn, node.state = None, "未连接"
+
     def test_global_library_has_no_charts_or_connections(self):
         lab = self.lab
         p = lab.page

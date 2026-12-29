@@ -264,6 +264,8 @@ def _inventory(root, runs):
 
 
 def read_artifacts(req):
+    if req["action"] in ("observe", "browse", "processes"):
+        return run_probe(req)
     path = os.path.expanduser(req["path"])
     if not path.strip() or len(path) > 4096:
         raise ValueError("请选择实验目录")
@@ -298,3 +300,275 @@ def read_artifacts(req):
             if len(data) != n or _stamp(os.fstat(fd)) != req["stamp"]:
                 raise ValueError("读取时文件已变化")
             return {"chunk": base64.b64encode(data).decode("ascii")}
+
+
+# These operations are shared with the desktop client. Each invocation is a
+# short-lived, unprivileged SSH request. No resident service or files to install.
+def _run_path(value):
+    path = os.path.expanduser(str(value).strip())
+    if not path or len(path) > 4096 or "\0" in path:
+        raise ValueError("请选择远程路径")
+    return os.path.abspath(path)
+
+
+def browse_run(path):
+    path = _run_path(path)
+    rows = []
+    limited = False
+    with _open_root(path) as root, os.scandir(root) as entries:
+        for i, item in enumerate(entries):
+            if i >= 4096 or len(rows) >= 768:
+                limited = True
+                break
+            try:
+                if not item.name.isprintable() or len(item.name) > 255:
+                    continue
+                st = item.stat(follow_symlinks=False)
+                directory = stat.S_ISDIR(st.st_mode)
+                if directory or stat.S_ISREG(st.st_mode):
+                    rows.append([item.name, directory, st.st_size])
+            except OSError:
+                continue
+    rows.sort(key=lambda r: (not r[1], r[0].casefold()))
+    return dict(path=path, rows=rows, limited=limited)
+
+
+def _anchor(fd, pos):
+    import hashlib
+
+    return hashlib.sha256(os.pread(fd, min(128, pos), max(0, pos - 128))).hexdigest()[
+        :24
+    ]
+
+
+def run_text(path, cursor=None, config=False):
+    import codecs
+
+    path = _run_path(path)
+    directory, name = os.path.split(path)
+    if not name or "tfevents." in name:
+        raise ValueError("请选择文本日志，事件文件由 TensorBoard 读取")
+    with _open_root(directory) as parent, _open_under(parent, [name]) as fd:
+        st = os.fstat(fd)
+        identity = "%s-%s" % (st.st_dev, st.st_ino)
+        size = st.st_size
+        if config:
+            if size > 262144 or not size:
+                raise ValueError("配置文件为空或超过 256 KiB")
+            fields, partial = _fields(
+                os.read(fd, size), name.rsplit(".", 1)[-1].lower()
+            )
+            if not fields:
+                raise ValueError("未识别出可用的超参数")
+            return dict(fields=fields, partial=partial)
+        cursor = cursor or {}
+        start = cursor.get("pos", 0)
+        fresh = (
+            cursor.get("id") != identity
+            or type(start) is not int
+            or not 0 <= start <= size
+            or cursor.get("check") != _anchor(fd, start)
+        )
+        if fresh:
+            start = max(0, size - 262144)
+        raw = os.pread(fd, 262144 if fresh else 65536, start)
+        if b"\0" in raw:
+            raise ValueError("请选择纯文本文件")
+        original = len(raw)
+        if fresh:
+            count = 201 if raw.endswith(b"\n") else 200
+            raw = b"\n".join(raw.rsplit(b"\n", count)[-count:])
+            if start and len(raw) == original and b"\n" in raw:
+                raw = raw.split(b"\n", 1)[1]
+        clipped = fresh and (original != len(raw) or start > 0)
+        # Keep the incomplete UTF-8 suffix on the server until the next poll.
+        decoder = codecs.getincrementaldecoder("utf-8")("replace")
+        text = decoder.decode(raw, final=False)
+        pos = start + original - len(decoder.getstate()[0])
+        return dict(
+            text=text,
+            rotated=bool(fresh and cursor),
+            clipped=clipped,
+            size=size,
+            cursor=dict(pos=pos, id=identity, check=_anchor(fd, pos)),
+            more=start + original < size,
+        )
+
+
+def _run_boot():
+    with open("/proc/sys/kernel/random/boot_id") as fp:
+        return fp.read(64).strip()
+
+
+def _run_pid(pid, boot):
+    base = "/proc/%d" % pid
+    st = os.stat(base)
+    if st.st_uid != os.geteuid() or pid <= 1 or pid == os.getpid():
+        raise PermissionError()
+    with open(base + "/stat", "rb") as fp:
+        text = fp.read(4096).decode("utf-8", "replace")
+    raw, fields = text.rsplit(")", 1)
+    parts = fields.split()
+    if parts[0] in ("Z", "X", "x"):
+        raise ProcessLookupError()
+    try:
+        cwd = os.readlink(base + "/cwd")[:512]
+    except OSError:
+        cwd = "-"
+    return dict(
+        pid=pid,
+        boot=boot,
+        uid=st.st_uid,
+        start=int(parts[19]),
+        name=raw.partition("(")[2][:96],
+        cwd=cwd,
+        ticks=int(parts[11]) + int(parts[12]),
+        rss=max(0, int(parts[21])) * os.sysconf("SC_PAGE_SIZE") / 1048576,
+    )
+
+
+def run_candidates(path, run):
+    boot = _run_boot()
+    folder = _run_path(path) if path else ""
+    if folder and run and run != ".":
+        child = os.path.normpath(os.path.join(folder, run))
+        folder = child if os.path.commonpath([folder, child]) == folder else ""
+    rows = []
+    checked = 0
+    limited = False
+    with os.scandir("/proc") as entries:
+        for item in entries:
+            if not item.name.isdigit():
+                continue
+            if len(rows) >= 1536:
+                limited = True
+                break
+            try:
+                row = _run_pid(int(item.name), boot)
+            except (ValueError, IndexError, OSError):
+                continue
+            row["writer"] = False
+            if folder and checked < 16000:
+                try:
+                    with os.scandir(item.path + "/fd") as fds:
+                        for f in fds:
+                            checked += 1
+                            if checked > 16000:
+                                limited = True
+                                break
+                            try:
+                                target = os.readlink(f.path)
+                                if (
+                                    os.path.dirname(target) == folder
+                                    and "tfevents." in os.path.basename(target)
+                                    and not target.endswith(" (deleted)")
+                                ):
+                                    with open(item.path + "/fdinfo/" + f.name) as inf:
+                                        flags = next(
+                                            l for l in inf if l.startswith("flags:")
+                                        )
+                                    if int(flags.split()[1], 8) & os.O_ACCMODE in (
+                                        os.O_WRONLY,
+                                        os.O_RDWR,
+                                    ):
+                                        row["writer"] = True
+                                        break
+                            except (OSError, ValueError, StopIteration, IndexError):
+                                continue
+                except OSError:
+                    pass
+            rows.append(row)
+    rows.sort(key=lambda r: (not r["writer"], -r["rss"], r["pid"]))
+    return dict(rows=rows, limited=limited)
+
+
+def _cuda_rows():
+    import shutil
+    import subprocess
+
+    cli = shutil.which("nvidia-smi")
+    if not cli:
+        return None
+
+    def query(fields):
+        out = subprocess.check_output(
+            [cli, "--query-" + fields, "--format=csv,noheader,nounits"],
+            timeout=3,
+            stdin=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        if len(out) > 1048576:
+            raise ValueError()
+        return [
+            [s.strip() for s in line.split(",")]
+            for line in out.decode().splitlines()
+            if line.strip()
+        ]
+
+    try:
+        devices = {
+            uuid: (idx, float(total))
+            for idx, uuid, total in query("gpu=index,uuid,memory.total")
+        }
+        gpu = {}
+        for pid, uuid, used in query("compute-apps=pid,gpu_uuid,used_gpu_memory"):
+            if uuid not in devices or not used.isdecimal():
+                gpu[int(pid)] = None
+                continue
+            idx, total = devices[uuid]
+            if gpu.setdefault(int(pid), {}) is not None:
+                values = gpu[int(pid)].setdefault(idx, [0, total])
+                values[0] += int(used)
+        return gpu
+    except (ValueError, OSError, subprocess.SubprocessError):
+        return None
+
+
+def _samples(items):
+    if not isinstance(items, list) or len(items) > 32:
+        raise ValueError("最多关联 32 个训练进程")
+    boot = _run_boot()
+    gpu = _cuda_rows()
+    rows = []
+    for item in items:
+        pid = int(item["pid"])
+        try:
+            row = _run_pid(pid, boot)
+            if not all(row[k] == item[k] for k in ("uid", "start", "boot")):
+                rows.append(dict(pid=pid, state="replaced"))
+                continue
+            row["gpu"] = gpu.get(pid, {}) if gpu is not None else None
+            row["state"] = "alive"
+        except (FileNotFoundError, ProcessLookupError):
+            row = dict(pid=pid, state="gone")
+        except (ValueError, OSError, IndexError):
+            row = dict(pid=pid, state="unknown")
+        rows.append(row)
+    return dict(rows=rows, hz=os.sysconf("SC_CLK_TCK"), monotonic=time.monotonic())
+
+
+def run_probe(req):
+    if req["action"] == "browse":
+        return browse_run(req.get("path", "~"))
+    if req["action"] == "processes":
+        return run_candidates(req.get("path", ""), req.get("run", ""))
+    result = {}
+    items = req.get("items")
+    if items:
+        try:
+            result["sample"] = _samples(items)
+        except (OSError, ValueError):
+            result["sampleError"] = "进程信息暂不可用"
+    for key in ("log", "config"):
+        if not req.get(key):
+            continue
+        try:
+            result[key] = run_text(req[key], req.get("cursor"), key == "config")
+        except FileNotFoundError:
+            result[key + "Error"] = "远端文件不存在"
+        except PermissionError:
+            result[key + "Error"] = "无权限读取此文件"
+        except (OSError, ValueError, RecursionError, OverflowError):
+            result[key + "Error"] = "请检查文件格式、大小与访问权限"
+    result["time"] = time.time()
+    return result

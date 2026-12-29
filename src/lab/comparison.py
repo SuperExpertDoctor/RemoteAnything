@@ -375,8 +375,13 @@ class Comparison(QWidget):
         self.exporter.setEnabled(usable)
         self.saver.setEnabled(usable)
         self.tools.parentWidget().setVisible(usable)
+        self.pages.parentWidget().setVisible(bool(sources or self.lab.book["views"]))
+        self.info.setVisible(bool(sources))
+        for control in (self.mapping, self.saver, self.exporter):
+            control.setVisible(bool(sources))
+        self.body.setAlignment(Qt.AlignTop if usable else Qt.AlignmentFlag(0))
         if not usable:
-            card = frame(self.body, "card", True, 24, 14)
+            card = frame(self.body, "card", True, 24, 14, 1)
             if busy:
                 label(card, tr("正在读取实验数据…"), 16, BLUE, 650)
             elif not sources:
@@ -388,10 +393,9 @@ class Comparison(QWidget):
                     GRAY,
                     wrap=True,
                 )
-                row = frame(card)
-                button(row, tr("选择实验"), self.select_groups, "primary", "add")
-                button(row, tr("导入目录"), self.lab.import_local, "", "folder")
-                row.addStretch()
+                from .sources import sources as starters
+
+                starters(card, self.lab, compare=self.select_groups)
             else:
                 label(card, tr("暂无可比较的标量指标"), 16, GRAY, 650)
                 for key in sources:
@@ -412,7 +416,39 @@ class Comparison(QWidget):
                             GRAY,
                             wrap=True,
                         )
-                button(card, tr("重新选择实验"), self.select_groups, "link", "filter")
+                from .sources import source_row
+                from visual import line
+
+                for k, g in data.items():
+                    if k not in self.lab.live and not g.tags:
+                        label(
+                            card,
+                            g.name + "  ·  " + tr("归档内没有标量指标"),
+                            13,
+                            GRAY,
+                            wrap=True,
+                        )
+                if any(k in self.lab.entries() for k in sources):
+                    live_key = next(k for k in sources if k in self.lab.entries())
+                    line(card)
+                    source_row(
+                        card,
+                        "训练监控",
+                        "network",
+                        "检查数据来源、训练日志和已关联进程。",
+                        "训练监控",
+                        lambda: self.lab.navigate("monitor", [live_key]),
+                    )
+                line(card)
+                source_row(
+                    card,
+                    "实验库",
+                    "layers",
+                    "选中实验后，分别指定每组曲线使用的原始 Tag。",
+                    "重新选择实验",
+                    self.select_groups,
+                    True,
+                )
             return
         if missing:
             label(

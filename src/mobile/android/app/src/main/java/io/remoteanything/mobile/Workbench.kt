@@ -225,7 +225,7 @@ class Workbench(val host: MainActivity, val server: Server, val page: String) {
             }
             val allowed=when(page){
                 "training"->kind=="events" || (kind=="related" && action in listOf("scan","stop")) ||
-                    (kind=="artifacts" && action in listOf("scan","part"))
+                    (kind=="artifacts" && action in listOf("scan","part","processes","browse","observe"))
                 "process"->kind=="agent"
                 "git"->kind=="reader"||kind=="worktree"
                 else->false
