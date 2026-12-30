@@ -171,7 +171,7 @@ class Overview(QScrollArea):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         direction = (
-            QBoxLayout.TopToBottom if self.width() < 680 else QBoxLayout.LeftToRight
+            QBoxLayout.TopToBottom if self.viewport().width() < 760 else QBoxLayout.LeftToRight
         )
         self.banner.setDirection(direction)
         self.cards.setDirection(direction)
@@ -193,7 +193,7 @@ class Overview(QScrollArea):
             r for r in self.engine.rules if not r["server"] or r["server"] == endpoint
         ]
         active = [r for r in rules if r["enabled"]]
-        compact = self.width() < 630
+        compact = self.viewport().width() < 735
         signature = ([(r["id"], r["version"], r["enabled"]) for r in rules], compact)
         if self.rendered != signature:
             self.rendered = signature

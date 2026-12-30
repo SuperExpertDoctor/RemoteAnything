@@ -123,7 +123,12 @@ class Website(QFrame):
             self.failed()
             return
         self.timeout.start()
-        self.view.load(url)
+        # Navigating to an already active #fragment can be a no-op and never
+        # emit loadFinished, leaving the progress page stuck until timeout.
+        if self.view.url() == url:
+            self.view.reload()
+        else:
+            self.view.load(url)
 
     def create_view(self):
         from PySide6.QtWebEngineCore import QWebEngineProfile, QWebEngineSettings

@@ -156,6 +156,11 @@ def theme(mode, prefs=None):
             .replace("#E9EFFF", "#D5F1E9")
             .replace("#304EC4", "#007667")
         )
+    css += (
+        visual.check_style("QCheckBox")
+        + visual.check_style("QTreeWidget")
+        + visual.badge_style()
+    )
     palette = app.style().standardPalette()
     bg = "#101726" if visual.DARK else "#E7F4F1" if mode == "薄荷" else "#F4F6FA"
     for role, col in [
@@ -207,6 +212,7 @@ def switch_theme(w, btn):
 def set_theme(w, mode):
     w.theme = mode
     theme(mode, w.preferences)
+    w.paper.apply_style()
     w.notice.refresh()
     try:
         w.theme_file.write_text(mode, encoding="utf8")

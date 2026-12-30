@@ -190,6 +190,57 @@ class ProviderTests(unittest.TestCase):
             self.assertFalse(received)
             self.assertEqual(eng.expires, 0)
 
+    def test_fragmented_response_can_pause_or_cancel_without_retaining_socket(self):
+        import http.client
+        import io
+
+        cancel = threading.Event()
+        wire = io.BytesIO()
+
+        class Slow:
+            pieces = [
+                b"HTTP/1.1 200 OK\r\n",
+                None,
+                b"Content-Length: 5\r\n\r\n",
+                b"he",
+                None,
+                b"llo",
+            ]
+
+            def makefile(self, *args, **kwargs):
+                return wire
+
+            def settimeout(self, value):
+                self.timeout = value
+
+            def recv_into(self, target):
+                chunk = self.pieces.pop(0)
+                if chunk is None:
+                    raise TimeoutError()
+                target[: len(chunk)] = chunk
+                return len(chunk)
+
+        sock = Slow()
+        with http.client.HTTPResponse(
+            ai.ReplyStream(sock, cancel, time.monotonic() + 4)
+        ) as reply:
+            reply.begin()
+            self.assertEqual(reply.read(), b"hello")
+            self.assertLessEqual(sock.timeout, 0.25)
+        self.assertTrue(wire.closed)
+        wire = io.BytesIO()
+        with ai.ReplyStream(sock, cancel, time.monotonic() + 4) as stream:
+            cancel.set()
+            with self.assertRaisesRegex(ValueError, "取消"):
+                stream.readinto(bytearray(16))
+            cancel.clear()
+        self.assertTrue(wire.closed)
+        wire = io.BytesIO()
+        with ai.ReplyStream(sock, cancel, time.monotonic() - 1) as stream:
+            with self.assertRaises(TimeoutError):
+                stream.readinto(bytearray(16))
+        self.assertTrue(wire.closed)
+
     def test_limits_and_no_redirect(self):
         with patch.object(ai.http.client, "HTTPSConnection") as cls:
             conn = cls.return_value

@@ -1,7 +1,6 @@
 """The live experiment and tag pickers stay mounted while charts change."""
 
 from html import escape
-from pathlib import Path
 
 from PySide6.QtCore import QRect, QSignalBlocker, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter
@@ -16,19 +15,23 @@ from PySide6.QtWidgets import (
 )
 
 from i18n import tr
-from visual import BLUE, GRAY, INK, TEAL, button, frame, icon, label, layout, line, tone
+from visual import (
+    BLUE,
+    GRAY,
+    INK,
+    TEAL,
+    button,
+    check_style as check_style,
+    frame,
+    icon,
+    label,
+    layout,
+    line,
+    tone,
+)
 
 from . import controls
 from .notebook import native
-
-
-def check_style(kind):
-    check = (Path(__file__).resolve().parent.parent / "assets/check.svg").as_posix()
-    return f"""
-        {kind}::indicator {{ width: 14px; height: 14px; border: 1px solid #A3B2CB; border-radius: 4px; }}
-        {kind}::indicator:hover {{ border-color: {tone(BLUE)}; }}
-        {kind}::indicator:checked {{ background: {BLUE}; border-color: {BLUE}; image: url("{check}"); }}
-    """
 
 
 BRANCH = Qt.UserRole + 1

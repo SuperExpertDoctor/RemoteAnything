@@ -429,7 +429,9 @@ def rule_editor(dlg, initial, accept):
     )
     label(
         b,
-        tr("正常退出仅适用于本客户端启动且明确授权的任务。其他任务进入人工复核。"),
+        tr(
+            "仅完全自主运行可自动请求退出。还需启用 AI、授权规则，并在启动任务时明确允许。"
+        ),
         12,
         GRAY,
         wrap=True,
@@ -514,7 +516,7 @@ def toggle_rule(w, rule):
     if (
         not rule["enabled"]
         and rule["action"] == "stop"
-        and not w.ask(tr("允许对已授权的受管任务自动请求退出？"))
+        and not w.ask(tr("完全自主运行时，允许对已授权的受管任务请求正常退出？"))
     ):
         return
     if rule in w.ops.rules:
@@ -558,7 +560,11 @@ def policy(dlg, out):
 
         def submit():
             msg.setText(tr("正在分析"))
-            e.run_ai(ai.draft_request(txt.toPlainText()), show, msg.setText, p)
+            try:
+                query = ai.draft_request(txt.toPlainText())
+            except ValueError as exc:
+                return msg.setText(tr(str(exc)))
+            e.run_ai(query, show, msg.setText, p)
 
         f.addStretch()
         button(f, tr("取消"), p.reject)
@@ -566,7 +572,7 @@ def policy(dlg, out):
         run_dialog(p)
 
     button(row, tr("AI 草案"), draft, "", "bolt")
-    button(row, tr("新建规则"), lambda: edit_rule(d.rule()), "primary", "add")
+    button(row, tr("新建规则"), lambda: edit_rule(d.rule(action="triage")), "primary", "add")
     table = grid(
         out,
         [("名称", 134), ("状态", 70), ("条件", 180), ("持续", 70), ("动作", 88)],
@@ -702,7 +708,7 @@ def ai_panel(dlg, b):
     master = toggle(top, "启用 AI 管理", c["ai"])
     master.setObjectName("apiEnabled")
     top.addStretch()
-    label(top, tr("仅提供分析与建议"), 12, TEAL, 500)
+    power_status = label(top, "", 12, TEAL, 500)
     link = frame(b, "card", True, 14, 10)
     title = frame(link)
     label(title, tr("服务连接"), 15, INK, 650, 1)
@@ -771,6 +777,9 @@ def ai_panel(dlg, b):
         )
 
     def fill():
+        power_status.setText(
+            tr(ai.MODES[c["review_mode"]]) if c["ai"] else tr("已关闭")
+        )
         indicators()
         stored = bool(c["api_slot"] or e.session_key)
         forget.setEnabled(stored and not flag["busy"])
@@ -784,12 +793,13 @@ def ai_panel(dlg, b):
     def power(v):
         if v and not dlg.w.ask(
             tr(
-                "向所选模型服务发送脱敏的规则阈值、持续时间和资源数值？不传账号、目录、命令与凭据。"
+                "启用当前审核模式？模型将收到脱敏数值、规则条件与分析偏好。请勿在偏好中输入敏感信息。"
             )
         ):
             master.setChecked(False)
             return
         e.configure(ai=v)
+        fill()
 
     def invalidate(*_):
         flag.update(dirty=True, passed=False, error=False)
@@ -804,7 +814,15 @@ def ai_panel(dlg, b):
 
     def lock(busy):
         flag["busy"] = busy
-        for widget in (url, model, secret, test, remember, advanced, auto, popup):
+        for widget in (
+            url,
+            model,
+            secret,
+            test,
+            remember,
+            advanced,
+            mode.parentWidget(),
+        ):
             widget.setEnabled(not busy)
         fill()
 
@@ -852,7 +870,7 @@ def ai_panel(dlg, b):
         status.setText(tr("请填写 API Key"))
 
     forget = button(options, tr("移除密钥"), remove, "link")
-    test = button(checks, tr("测试连接"), check, "primary", "refresh")
+    test = button(checks, tr("测试并保存"), check, "primary", "refresh")
     test.setAccessibleName(tr("测试连接"))
     master.toggled.connect(power)
     url.textEdited.connect(url_changed)
@@ -871,18 +889,48 @@ def ai_panel(dlg, b):
     )
     fill()
     mode = frame(b, "settingGroup", True, 12, 8)
-    label(mode, tr("接管方式"), 14, INK, 600)
-    auto = toggle(mode, "持续异常时自动分析", c["auto"], lambda v: e.configure(auto=v))
-    label(
-        mode,
-        tr("仅处理已授权 AI 复核的规则。关闭自动分析后仍可手动复核。"),
-        12,
-        GRAY,
-        wrap=True,
-    )
-    popup = toggle(
-        mode, "弹出 AI 分析结果", c["ai_popup"], lambda v: e.configure(ai_popup=v)
-    )
+    header = frame(mode)
+    label(header, tr("审核模式"), 14, INK, 600, 1)
+    label(header, tr("切换后撤销待执行操作"), 12, GRAY)
+    choices = frame(mode, gap=5)
+    items = {}
+    help_text = {
+        "manual": "人工决定每次处置。仅在你点击「分析事件」时请求模型。",
+        "assisted": "AI 自动复核低风险事件。涉及退出、风险升高、证据不足或规则要求人工确认时交给你。",
+        "autonomous": "AI 可复核低、中风险事件。仅对明确授权且持续高风险的受管任务，在宽限期后请求正常退出。",
+    }
+
+    def select(key):
+        old = c["review_mode"]
+        if (
+            key == "autonomous"
+            and old != key
+            and not dlg.w.ask(
+                tr(
+                    "启用完全自主运行？仅当规则与本次任务均授权、AI 建议退出且通过本地核验时，才在宽限期后请求正常退出。不会强制结束或提权。"
+                )
+            )
+        ):
+            key = old
+        e.configure(review_mode=key)
+        for name, item in items.items():
+            item.setChecked(name == key)
+            item.setObjectName("primary" if name == key else "")
+            item.style().unpolish(item)
+            item.style().polish(item)
+        description.setText(tr(help_text[key]))
+        fill()
+
+    for key, name in ai.MODES.items():
+        control = button(choices, tr(name), lambda value=key: select(value))
+        control.setCheckable(True)
+        control.setProperty("reviewChoice", key)
+        control.setAccessibleName(tr(name))
+        choices.setStretchFactor(control, 1)
+        items[key] = control
+    description = label(mode, "", 12, INK, wrap=True)
+    select(c["review_mode"])
+    toggle(mode, "弹出 AI 分析结果", c["ai_popup"], lambda v: e.configure(ai_popup=v))
     advanced = QFrame()
     options_row = frame(b)
     label(
@@ -903,13 +951,60 @@ def ai_panel(dlg, b):
     limit = spin(details, "每小时分析上限", c["budget"], 1, 120, "次")
     timeout.valueChanged.connect(lambda v: e.configure(timeout=v))
     limit.valueChanged.connect(lambda v: e.configure(budget=v))
+    label(
+        details,
+        tr(
+            "仅处理授权规则。模型离线、证据不完整或输出不合规时保留人工复核，不执行退出。"
+        ),
+        12,
+        GRAY,
+        wrap=True,
+    )
     label(details, tr("分析提示词偏好"), 14, INK, 600)
     hint = QPlainTextEdit()
     hint.setPlainText(c["hint"])
     hint.setFixedHeight(74)
     hint.setPlaceholderText(tr("例如，优先说明资源回落趋势和样本是否充足。"))
     details.addWidget(hint)
-    hint.textChanged.connect(lambda: e.configure(hint=hint.toPlainText()[:360]))
+    hint_state = label(details, "", 12, GRAY, wrap=True)
+    hint_state.hide()
+
+    def apply_hint():
+        try:
+            e.configure(hint=hint.toPlainText())
+            hint_state.hide()
+        except ValueError as exc:
+            hint_state.setText(tr(str(exc)))
+            hint_state.show()
+
+    hint.textChanged.connect(apply_hint)
+
+    def inspect():
+        p, body, footer = dialog(dlg, "审核提示词", 710, 565)
+        selector = combo(body, [("review", "异常审核"), ("draft", "规则草案")])
+        preview = QPlainTextEdit()
+        preview.setReadOnly(True)
+        preview.setPlainText(ai.SYSTEM)
+        selector.currentIndexChanged.connect(
+            lambda i: preview.setPlainText(ai.DRAFT if i else ai.SYSTEM)
+        )
+        body.addWidget(preview, 1)
+        label(
+            body,
+            tr(
+                "只接受预定义动作。风险和置信度需通过本地规则校验，模型文本不会作为命令执行。"
+            ),
+            12,
+            GRAY,
+            wrap=True,
+        )
+        footer.addStretch()
+        button(footer, tr("关闭"), p.accept, "primary")
+        run_dialog(p)
+
+    exp = frame(details)
+    label(exp, tr("偏好会发给模型，请勿填写敏感信息。"), 12, GRAY, 400, 1, True)
+    button(exp, tr("查看提示词"), inspect, "link")
 
     def refresh():
         if flag["busy"] and "analysis" not in e.busy:

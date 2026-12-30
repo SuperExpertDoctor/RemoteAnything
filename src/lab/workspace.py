@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
     QProgressBar,
 )
 from i18n import tr, language
-from visual import BLUE, GRAY, INK, RED, button, frame, label, layout, line, clear
+from visual import BLUE, GRAY, INK, RED, FittedName, button, frame, label, layout, line, clear
 from training import cache
 from . import archive, views, index
 from .analysis import Group
@@ -459,7 +459,7 @@ class Workspace(QWidget):
         box.setContentsMargins(8 if compact else 12, 12, 8 if compact else 12, 9)
         if not compact:
             row = frame(box)
-            label(row, self.caption(), 16, INK, 700, 1)
+            FittedName(label(row, "", 16, INK, 700, 1), self.caption())
             button(row, "", self.rename, "icon", "edit", tr("重命名实验中心"))
             projects = sorted(
                 {
@@ -501,7 +501,7 @@ class Workspace(QWidget):
                 active = self.section == "analysis" and v["id"] == self.view.get("id")
                 btn = button(
                     rows,
-                    "  " + v["name"].replace("&", "&&"),
+                    "",
                     lambda v=v: self.open_view(v),
                     "picked" if active else "server",
                     "chart",
@@ -509,8 +509,9 @@ class Workspace(QWidget):
                     BLUE if active else GRAY,
                 )
                 btn.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+                FittedName(btn, v["name"])
             if not self.book["views"]:
-                button(rows, tr("创建分析视图"), self.create_view, "link", "add")
+                button(rows, tr("新建视图"), self.create_view, "link", "add")
             if self.book.get("tables"):
                 line(rows)
                 label(rows, tr("已保存的统计表"), 12, GRAY, 600)
@@ -523,7 +524,7 @@ class Workspace(QWidget):
                     active = current and current.id == item["id"]
                     btn = button(
                         rows,
-                        "  " + item["name"].replace("&", "&&"),
+                        "",
                         lambda v=item: self.open_table(v),
                         "picked" if active else "server",
                         "all",
@@ -531,6 +532,7 @@ class Workspace(QWidget):
                         BLUE if active else GRAY,
                     )
                     btn.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+                    FittedName(btn, item["name"])
         quota = (
             max(1, self.w.preferences.value("lab/quota", 100, type=int)) * archive.GiB
         )

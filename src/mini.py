@@ -6,7 +6,7 @@ from PySide6.QtCore import Qt, QTimer, QPointF
 from PySide6.QtGui import QPainter, QPen, QColor, QPainterPath
 from PySide6.QtWidgets import QFrame, QWidget, QComboBox, QSizePolicy
 from i18n import tr
-from visual import label, button, layout, frame, BLUE, TEAL, GRAY, INK, tone
+from visual import FittedName, label, button, layout, frame, BLUE, TEAL, GRAY, INK, tone
 
 
 class Trend(QWidget):
@@ -61,6 +61,7 @@ class Mini(QFrame):
         box = layout(self, True, 12, 5)
         head = frame(box)
         self.name = label(head, "", 14, INK, 650, 1)
+        self.title_fit = FittedName(self.name)
         self.state = label(head, "", 12, TEAL, 550)
         button(head, tr("主窗口"), self.restore, "link", "open")
         row = frame(box)
@@ -111,12 +112,8 @@ class Mini(QFrame):
         if n not in self.w.nodes or self.w.closing:
             self.close()
             return
-        self.name.setText(
-            self.name.fontMetrics().elidedText(
-                n.server.name, Qt.ElideMiddle, max(80, self.name.width())
-            )
-        )
-        self.name.setAccessibleName(n.server.name)
+        if self.name.accessibleName() != n.server.name:
+            self.title_fit.set_name(n.server.name)
         self.state.setText(tr(n.state))
         style = "font-size:12px;font-weight:550;color:" + tone(
             TEAL if n.active else GRAY

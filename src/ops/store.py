@@ -676,6 +676,44 @@ def mark_reviewed(path, incident, note):
         return True
 
 
+def accept_analysis(path, event, analysis, mode, outcome, status, token):
+    """Compare the exact evidence before changing state, in the same transaction as the audit."""
+    if token.is_set() or not Path(path).is_file():
+        return False
+    with database(path) as db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute(
+            "SELECT data,status FROM events WHERE id=?", (event["id"],)
+        ).fetchone()
+        if (
+            not row
+            or row["status"] != "待复核"
+            or token.is_set()
+            or json.loads(row["data"]) != event
+        ):
+            return False
+        record(
+            path,
+            event["id"],
+            mode,
+            outcome,
+            status=status,
+            analysis=analysis,
+            _connection=db,
+        )
+        return True
+
+
+def withdraw(path, rid, reason):
+    if not Path(path).is_file():
+        return
+    with database(path) as db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute("SELECT status FROM events WHERE id=?", (rid,)).fetchone()
+        if row and row[0] == "等待退出":
+            record(path, rid, "取消自动退出", reason, status="待复核", _connection=db)
+
+
 def claim(path, rid, automatic, pid):
     """Persist a one-shot intent before requesting an exit. Fail closed on stale events."""
     with database(path) as db:
@@ -748,7 +786,7 @@ def record(
         if event:
             db.execute(
                 """INSERT INTO events(id,t,status,data,analysis,tokens) VALUES(?,?,?,?,NULL,?)
-                ON CONFLICT(id) DO UPDATE SET data=excluded.data, status=excluded.status,tokens=excluded.tokens
+                ON CONFLICT(id) DO UPDATE SET data=excluded.data, status=excluded.status,tokens=excluded.tokens,analysis=NULL
                 WHERE events.status IN ('待复核','等待退出')""",
                 (id, now, event["status"], encode(event), keywords(event)),
             )

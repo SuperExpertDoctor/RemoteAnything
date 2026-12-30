@@ -119,9 +119,10 @@ def storage_settings(dlg, box, spin):
         )
 
     button(row, tr("刷新"), scan, "link", "refresh")
+    titles = []
     for name, folder in folders:
         row = frame(box)
-        label(row, tr(name), 13, INK, 500, 1)
+        titles.append(label(row, tr(name), 13, INK, 500))
         bar = QProgressBar()
         bar.setTextVisible(False)
         bar.setRange(0, 1000)
@@ -134,6 +135,9 @@ def storage_settings(dlg, box, spin):
             row, "", lambda p=folder: open_folder(p), "icon", "folder", tr("打开目录")
         )
         sizes.append((amount, bar))
+    label_width = max(title.sizeHint().width() for title in titles)
+    for title in titles:
+        title.setFixedWidth(label_width)
     links = frame(box)
     button(links, tr("采样与存储"), lambda: dlg.jump("采样与存储"), "link", "controls")
     button(links, tr("日志管理"), lambda: dlg.jump("日志管理"), "link", "log")

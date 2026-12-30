@@ -160,7 +160,10 @@ class Ports(RequestPanel):
         )
         self.grid.setFixedHeight(115)
         self.grid.setSelectionMode(QAbstractItemView.NoSelection)
-        for i, size in enumerate((60, 92, 72, 174, 150, 105)):
+        place = max(
+            64, self.grid.header().fontMetrics().horizontalAdvance(tr("位置")) + 26
+        )
+        for i, size in enumerate((place, 92, 72, 164, 150, 114)):
             self.grid.setColumnWidth(i, size)
         self.rows = []
         self.info = {}

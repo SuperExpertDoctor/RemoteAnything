@@ -768,6 +768,10 @@ class Review(QFrame):
         ai = frame(b, "card", True, 16, 9)
         h = frame(ai)
         label(h, tr("AI 分析"), 15, VIOLET, 650, 1)
+        if self.engine.config["ai"]:
+            from .ai import MODES
+
+            label(h, tr(MODES[self.engine.config["review_mode"]]), 12, GRAY, 500)
 
         def run():
             if serial != self.detail_id:
@@ -784,7 +788,7 @@ class Review(QFrame):
 
             self.engine.analyse(self.n, item, done)
 
-        enabled = self.engine.config["ai"] and all(r.get("ai") for r in item["rules"])
+        enabled = self.engine.config["ai"] and self.engine.permits_analysis(item)
         if enabled:
             ask = button(
                 h,
@@ -806,19 +810,28 @@ class Review(QFrame):
         analysis = item.get("analysis")
         analysis_box = frame(ai, vertical=True, gap=7)
         if analysis:
-            for entry in analysis.splitlines()[:4]:
+            for entry in analysis.splitlines()[:7]:
                 title, _, body = entry.partition("  ")
                 r = frame(analysis_box)
                 key = label(r, tr(title) if body else "AI", 12, VIOLET, 600)
                 key.setMinimumWidth(60)
-                v = label(r, body or entry, 13, INK, 500, 1, True)
+                v = label(
+                    r,
+                    " · ".join(tr(x) for x in (body or entry).split(" · ")),
+                    13,
+                    INK,
+                    500,
+                    1,
+                    True,
+                )
+                v.setTextFormat(Qt.PlainText)
                 v.setTextInteractionFlags(Qt.TextSelectableByMouse)
         analysis_box.parentWidget().setVisible(bool(analysis))
         description = label(
             ai,
             analysis
             or tr(
-                "仅发送数值和脱敏后的条件。建议需要人工复核。"
+                "手动分析仅提供建议。自动审核结果及后续动作会写入处置进度。"
                 if enabled
                 else "保留规则证据。AI 分析尚未开启或规则未授权。"
             ),
@@ -826,6 +839,7 @@ class Review(QFrame):
             INK if analysis else GRAY,
             wrap=True,
         )
+        description.setTextFormat(Qt.PlainText)
         description.setTextInteractionFlags(Qt.TextSelectableByMouse)
         description.setVisible(not analysis)
         history = frame(b, "card", True, 16, 8, 1)
@@ -1001,6 +1015,7 @@ class Review(QFrame):
 
             def cancel(delay=0):
                 current = self.engine.state(self.n)
+                self.engine.triage.revoke(rid)
                 current.policy.cancelled.add(rid)
                 current.pending.pop(rid, None)
                 if delay:
@@ -1040,6 +1055,7 @@ class Review(QFrame):
                         self.outcome.setText(tr("目标已变化，已取消"))
                         return
                     state.policy.cancelled.add(rid)
+                    self.engine.triage.revoke(rid)
                     state.pending.pop(rid, None)
                     self.engine.finish(self.n, rid, row)
 

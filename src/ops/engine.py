@@ -14,11 +14,12 @@ from pathlib import Path
 from PySide6.QtCore import QTimer
 from shiboken6 import isValid
 
-from i18n import tr
+from i18n import language, tr
 from notifications import Event, notify, operation_failed
 from tasks.operations import remote
 
 from . import ai, store
+from .triage import ReviewQueue
 from . import domain as d
 
 
@@ -114,6 +115,12 @@ class Engine:
         self.base = Path(base)
         saved = self.load("config", {})
         self.config = {k: saved.get(k, v) for k, v in d.DEFAULTS.items()}
+        if self.config["review_mode"] not in tuple(ai.MODES):
+            self.config["review_mode"] = "manual"
+        try:
+            self.config["hint"] = ai.text_input(self.config["hint"], 360)
+        except ValueError:
+            self.config["hint"] = ""
         # Older installations used one switch for both display channels.
         if "system_popup" not in saved:
             self.config["system_popup"] = self.config["popup"]
@@ -147,6 +154,7 @@ class Engine:
         self.buffered = deque(maxlen=512)
         self.messages = deque(maxlen=1024)
         self.view = None
+        self.triage = ReviewQueue(self)
 
     def load(self, key, otherwise):
         try:
@@ -165,6 +173,7 @@ class Engine:
         st = self.states.get(n)
         if not st or st.key != key or st.generation != n.generation:
             if st:
+                self.triage.revoke_state(st)
                 st.forget()
             st = self.states[n] = State(key, generation=n.generation)
             path = self.db(n)
@@ -229,6 +238,17 @@ class Engine:
             s.forget()
 
     def configure(self, **changes):
+        if "review_mode" in changes and changes["review_mode"] not in tuple(ai.MODES):
+            raise ValueError("请检查审核模式")
+        if "hint" in changes:
+            changes["hint"] = ai.text_input(changes["hint"], 360)
+        if changes.get("ai") and not self.verified:
+            raise ValueError("请先测试 API 连接")
+        if "api_key" in changes:
+            raise ValueError("密钥只能保存在系统凭据库")
+        changes = {k: v for k, v in changes.items() if self.config.get(k) != v}
+        if not changes:
+            return
         for n in list(self.states):
             if set(changes) & {"enabled", "scope", "interval", "folder"}:
                 self.reset(n, "采样设置已变更")
@@ -239,8 +259,10 @@ class Engine:
             "api_slot",
             "timeout",
             "hint",
-            "auto",
+            "review_mode",
+            "budget",
         }:
+            self.triage.cancel("审核配置已变化")
             self.model_cancel.set()
             self.model_cancel = threading.Event()
             if (
@@ -249,10 +271,6 @@ class Engine:
             ):
                 self.expires = 0
             self.ai_state = self.ai_result = ""
-        if changes.get("ai") and not self.verified:
-            raise ValueError("请先测试 API 连接")
-        if "api_key" in changes:
-            raise ValueError("密钥只能保存在系统凭据库")
         self.config.update(changes)
         self.save("config", self.config)
 
@@ -290,6 +308,7 @@ class Engine:
                     self.w.log("管理", str(exc)[:240])
             else:
                 cb(result)
+        self.triage.pump()
         if not self.busy:
             self.timer.stop()
 
@@ -444,17 +463,7 @@ class Engine:
             if not frame["complete"] or not frame["boot"]:
                 self.invalidate(n, s, "采样不完整")
             else:
-                self.apply_rules(
-                    n,
-                    s,
-                    s.policy.evaluate(
-                        groups,
-                        self.rules_for(n),
-                        n.launches,
-                        time.time(),
-                        opts["interval"],
-                    ),
-                )
+                self.evaluate(n, s, groups, time.time(), opts["interval"])
             self.refresh(n, sample=True)
 
         if self.submit(
@@ -530,18 +539,33 @@ class Engine:
             failed("处置记录繁忙，已取消本轮自动退出")
 
     def invalidate(self, n, state, reason):
+        self.triage.revoke_state(state)
         events = state.policy.reset()
         state.pending = {}
         state.deferred.clear()
         if events:
             self.persist(n, [(rid, reason, "", {"status": "待核实"}) for rid in events])
 
+    def evaluate(self, n, s, groups, now, period):
+        s.groups = groups
+        self.apply_rules(
+            n,
+            s,
+            s.policy.evaluate(
+                groups, self.rules_for(n), n.launches, now, period, s.pending
+            ),
+        )
+
     def apply_rules(self, n, s, events):
-        opened, changes, actions = [], [], []
+        opened, changes, actions, changed = [], [], [], []
+        previous = s.pending
+        token = self.model_cancel
         stamp = time.time()
         for kind, payload in events:
             if kind in ("open", "update"):
                 e = payload
+                self.triage.revoke(e["id"])
+                changed.append(e)
                 if kind == "open":
                     opened.append(e)
                 changes.append(
@@ -556,6 +580,7 @@ class Engine:
                     s.latest[rule["id"]] = stamp
             elif kind == "close":
                 rid, why = payload
+                self.triage.revoke(rid)
                 s.deferred.pop(rid, None)
                 changes.append(
                     (
@@ -577,18 +602,30 @@ class Engine:
                             notify(self.w, n, Event.POLICY, "资源规范", title, rid)
             elif kind == "request":
                 actions.append(payload)
+        for rid in (
+            previous.keys()
+            - s.pending.keys()
+            - {r for r, _ in actions}
+            - {change[0] for change in changes}
+        ):
+            self.triage.withdraw(n, self.db(n), rid, "目标不可验证")
         revision = s.revision
 
         def published():
             if (
-                not opened
-                or n not in self.w.nodes
+                n not in self.w.nodes
                 or s.revision != revision
                 or s is not self.states.get(n)
             ):
                 return
+            active = {v.get("event") for v in s.policy.state.values()}
+            if not token.is_set():
+                self.triage.add(n, s, [x for x in changed if x["id"] in active])
+            recent = [x for x in opened if x["id"] in active]
+            if not recent:
+                return
             # Open only an event that can already be located in the journal.
-            e = next((x for x in opened if x["status"] == "等待退出"), opened[0])
+            e = next((x for x in recent if x.get("can_exit")), recent[0])
             rule = e["rules"][0]
             proof = e.get("proof", {}).get(rule["id"], e)
             metric = proof.get("metric", rule["conditions"][0][0])
@@ -601,24 +638,40 @@ class Engine:
                 seconds = max(0, int(proof["stamp"] - proof["since"]))
                 fields.append(tr("已持续") + f" {seconds} s")
             msg = "  ·  ".join(fields)
-            if len(opened) > 1:
-                msg += tr("  ·  本轮共 {0} 条异常").format(len(opened))
+            if len(recent) > 1:
+                msg += tr("  ·  本轮共 {0} 条异常").format(len(recent))
             notify(self.w, n, Event.POLICY, tr(e["title"]), msg, e["id"])
-            if self.config["ai"] and self.config["auto"]:
-                authorised = next(
-                    (x for x in opened if all(r["ai"] for r in x["rules"])), None
-                )
-                if authorised:
-                    self.analyse(n, authorised)
 
         self.persist(n, changes, published)
         for rid, target in actions:
-            self.finish(n, rid, target, True)
+            if (
+                rid in previous
+                and d.same_launch(previous[rid][1], target)
+                and self.config["review_mode"] == "autonomous"
+                and self.config["ai"]
+                and self.verified
+            ):
+                self.finish(n, rid, target.copy(), True)
+            else:
+                self.triage.withdraw(n, self.db(n), rid, "目标不可验证")
 
     def finish(self, n, rid, row, automated=False):
-        s = self.state(n)
+        s = self.states.get(n) or self.state(n)
+        gate = self.model_cancel if automated else None
+
+        def authorized():
+            return not automated or (
+                not gate.is_set()
+                and self.config["review_mode"] == "autonomous"
+                and self.config["ai"]
+                and self.verified
+                and rid not in s.policy.cancelled
+                and any(d.same_launch(row, launch) for launch in n.launches)
+            )
+
         if (
-            not n.active
+            not authorized()
+            or not n.active
             or not s.frame.get("complete")
             or s.frame.get("boot") != row.get("boot")
             or time.time() - s.touched > max(self.config["interval"] * 2, 10)
@@ -640,7 +693,11 @@ class Engine:
         submitted = time.monotonic()
 
         def ask():
-            if stop.is_set() or time.monotonic() - submitted > 3:
+            if (
+                stop.is_set()
+                or (gate and gate.is_set())
+                or time.monotonic() - submitted > 3
+            ):
                 raise ValueError("连接已变化")
             return remote(trp, "end", items=[row], boot=boot)
 
@@ -673,6 +730,7 @@ class Engine:
                 return
             if (
                 stop.is_set()
+                or not authorized()
                 or not n.active
                 or n not in self.w.nodes
                 or getattr(n.conn, "transport", None) is not trp
@@ -708,6 +766,7 @@ class Engine:
             unavailable("处置记录繁忙，已取消本轮自动退出")
 
     def cancel_ai(self):
+        self.triage.cancel("审核配置已变化")
         self.model_cancel.set()
         self.model_cancel = threading.Event()
         self.ai_result = self.ai_state = ""
@@ -806,26 +865,32 @@ class Engine:
         if not self.submit("analysis", perform, finish, failed, pool=self.models):
             on_fail("分析队列繁忙")
 
-    def run_ai(self, prompt, on_ok, on_fail, owner=None):
+    def available_calls(self):
+        now = time.monotonic()
+        while self.calls and now - self.calls[0] >= 3600:
+            self.calls.popleft()
+        return max(0, self.config["budget"] - len(self.calls))
+
+    def run_ai(self, prompt, on_ok, on_fail, owner=None, *, token=None):
         opt = self.config.copy()
         if not opt["ai"] or not self.verified:
             on_fail("请先在设置中开启 AI 管理")
             return
         now = time.monotonic()
-        while self.calls and now - self.calls[0] > 3600:
-            self.calls.popleft()
-        if len(self.calls) >= opt["budget"]:
+        if not self.available_calls():
             return on_fail("已达到每小时分析上限")
         if "analysis" in self.busy:
             return on_fail("AI 正在处理另一项请求，请稍后重试")
-        cancel = self.model_cancel
+        cancel = token if token is not None else self.model_cancel
 
         def progress(txt):
             if not cancel.is_set():
                 self.ai_state = txt
 
         def perform():
+            ai.guard(cancel)
             opt["api_key"] = self.key_for(opt)
+            ai.guard(cancel)
             if time.monotonic() > self.expires:
                 ai.preflight(opt, cancel, progress)
                 ai.guard(cancel)
@@ -853,12 +918,35 @@ class Engine:
         else:
             on_fail("分析队列繁忙")
 
+    def review_notice(self, n, rid, message, critical=False):
+        notify(
+            self.w,
+            n,
+            Event.POLICY if critical else Event.ANALYSIS,
+            "AI 分析",
+            message,
+            rid,
+        )
+
+    def review_failed(self, n, msg):
+        operation_failed(self.w, n, "AI 分析", msg)
+
+    def permits_analysis(self, event):
+        permissions = {
+            (r["id"], r["version"]) for r in self.rules if r.get("ai") is True
+        }
+        return bool(event.get("rules")) and all(
+            r.get("ai") is True and (r["id"], r["version"]) in permissions
+            for r in event["rules"]
+        )
+
     def analyse(self, n, event, callback=None):
         rid = event["id"]
 
         def finish(raw):
             try:
-                result = ai.parse(raw)
+                decision = ai.decision(raw)
+                result = decision.report("manual", "review")
             except (ValueError, TypeError) as exc:
                 return fail(str(exc))
             self.record(n, rid, "AI 分析完成", analysis=result)
@@ -872,7 +960,19 @@ class Engine:
             if callback:
                 callback(msg)
 
-        self.run_ai(ai.prompt(event, self.config["hint"]), finish, fail)
+        if not self.permits_analysis(event):
+            return fail("规则未授权")
+        if rid in self.triage.items or (
+            n in self.states and rid in self.states[n].pending
+        ):
+            if callback:
+                callback(tr("此事件正在审核或等待退出"))
+            return
+        try:
+            question = ai.prompt(event, self.config["hint"], language=language())
+        except (ValueError, TypeError, KeyError, OverflowError):
+            return fail("规则证据不完整")
+        self.run_ai(question, finish, fail)
 
     def shutdown(self):
         for node, s in list(self.states.items()):

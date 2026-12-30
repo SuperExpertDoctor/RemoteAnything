@@ -1,5 +1,6 @@
 """Experiment evidence and acknowledgement are independent of host policy actions."""
 
+import posixpath
 import time
 
 from PySide6.QtCore import Qt
@@ -22,10 +23,10 @@ from visual import (
     tone,
 )
 
-from .analysis import pretty
+from .analysis import default_metric, pretty
 from .charts import Plot
 from .controls import choice, scroller
-from .monitor import RunPage, param_grid, trace
+from .monitor import RunPage, param_grid, raw_points, trace
 from .run_dialogs import heading, log_style, log_view, moment, parameters, present_text
 from .runstate import CATEGORIES, TITLES
 
@@ -80,6 +81,9 @@ class Incidents(RunPage):
             self.online,
             self.scope,
             self.state.batch,
+            tuple(self.tags) if not events else (),
+            self.readings if not events else (),
+            bool(self.state.log.lines) if not events else False,
         )
         updated = list((e["id"], e["reviewed"], e["recovered"]) for e in events)
         if stamp != self.stamp or force:
@@ -101,28 +105,111 @@ class Incidents(RunPage):
             self.update_chart()
 
     def empty(self):
-        box = frame(self.body, "card", True, (20, 16, 20, 16), 12, 1)
-        head = heading(box, "运行健康概览", "radar")
+        """Show what was actually observed, even before the first incident."""
+        self.preview = []
+        self.tip_log = None
+        self.preview_stamp = None
+        top = frame(self.body, "card", True, (16, 12, 16, 12), 5)
+        head = heading(top, "运行健康概览", "radar")
         head.addStretch()
         self.sample = label(head, "", 12, GRAY)
-        self.summary = label(box, "", 17, INK, 650, wrap=True)
-        self.explain = label(box, "", 13, GRAY, wrap=True)
-        line(box)
+        self.summary = label(top, "", 17, INK, 650, wrap=True)
+        self.explain = label(top, "", 13, GRAY, wrap=True)
+        row = frame(self.body, vertical=self.narrow)
+        info = frame(row, "card", True, 14, 6, 1)
+        title_bar = heading(info, "监控数据", "layers")
+        title_bar.addStretch()
+        if self.live:
+            button(
+                title_bar, tr("监控配置"), self.configure, "link", "controls"
+            ).setEnabled(self.online)
+        line(info)
         self.coverage = []
-        for title, glyph in [
+        for name, glyph in [
             ("进程存活", "tasks"),
             ("训练指标", "chart"),
             ("进程资源", "gpu"),
             ("超参数", "controls"),
             ("训练日志", "log"),
         ]:
-            row = frame(box, "", False, (6, 4, 6, 4), 10, 1)
-            heading(row, title, glyph)
-            value = label(row, "", 13, INK, 500, 1, wrap=True)
+            lane = frame(info, pad=(2, 3, 2, 3))
+            heading(lane, name, glyph)
+            value = label(lane, "", 13, INK, 500, 1, wrap=True)
             value.setAlignment(Qt.AlignVCenter | Qt.AlignRight)
             self.coverage.append(value)
-        line(box)
-        foot = frame(box)
+        info.addStretch()
+        meta = frame(row, "card", True, 14, 6, 1)
+        self.recorded_rules = self.live or self.run in self.group.metadata.get(
+            "observations", {}
+        )
+        bar = heading(
+            meta, "健康规则" if self.recorded_rules else "归档内容", "controls"
+        )
+        bar.addStretch()
+        self.rule_status = label(bar, "", 12, GRAY)
+        line(meta)
+        self.rule_rows = []
+        names = (
+            (
+                "单张 GPU 显存占比",
+                "进程内存合计",
+                "进程 CPU 合计",
+                "连续超限时间",
+                "训练步数或指标停滞",
+            )
+            if self.recorded_rules
+            else ("实验名称", "服务器", "运行", "事件文件", "归档时间")
+        )
+        for name in names:
+            lane = frame(meta, pad=(2, 3, 2, 3))
+            label(lane, tr(name), 13, GRAY)
+            value = label(lane, "", 13, INK, 550, 1, wrap=True)
+            value.setAlignment(Qt.AlignVCenter | Qt.AlignRight)
+            self.rule_rows.append(value)
+        meta.addStretch()
+
+        # Preview real data only. No invented thresholds for older archives.
+        if self.tags or self.readings:
+            plots = frame(self.body, gap=9, stretch=1)
+            if self.tags:
+                first = default_metric(self.tags)
+                other = [tag for tag in self.tags if tag != first]
+                keys = [first]
+                if other:
+                    keys.append(
+                        next((t for t in other if "loss" in t.lower()), other[0])
+                    )
+            else:
+                keys = self.readings[:2]
+            for k, color in zip(keys, (BLUE, TEAL)):
+                column = frame(plots, "card", True, (14, 10, 14, 10), 6, 1)
+                column.parentWidget().setSizePolicy(
+                    QSizePolicy.Ignored, QSizePolicy.Preferred
+                )
+                name = (
+                    k
+                    if self.tags
+                    else tr(
+                        {"vram": "GPU 显存", "rss": "内存 RSS", "cpu": "CPU 占用"}[k]
+                    )
+                )
+                head = frame(column)
+                label(head, name, 13, INK, 600, 1)
+                amount = label(head, "", 14, color, 650)
+                plot = Plot(axis="time")
+                plot.setAccessibleName(name)
+                plot.picked.connect(self.open_time)
+                column.addWidget(plot, 1)
+                self.preview.append((k, plot, amount, color))
+        elif self.state.log.lines:
+            logs = frame(self.body, "card", True, 12, 7, 1)
+            heading(logs, "训练日志", "log").addStretch()
+            self.tip_log = QPlainTextEdit()
+            log_style(self.tip_log)
+            logs.addWidget(self.tip_log, 1)
+        else:
+            self.body.addStretch()
+        foot = frame(self.body, pad=(4, 2, 4, 2))
         label(
             foot,
             tr("事件只关联此运行，主机级规则可在服务器工作区查看。"),
@@ -131,21 +218,45 @@ class Incidents(RunPage):
             stretch=1,
             wrap=True,
         )
-        button(
-            foot, tr("训练监控"), lambda: self.navigate("monitor"), "primary", "chart"
-        )
+        if not self.live:
+            button(
+                foot,
+                tr("数据分析"),
+                lambda: self.lab.create_view([self.key]),
+                "link",
+                "layers",
+            )
+
+    def open_time(self, when):
+        self.navigate("monitor")
+        target = self.lab.page
+        if (
+            getattr(target, "run", None) == self.run
+            and getattr(target, "key", None) == self.key
+        ):
+            target.move_wall(when)
 
     def health(self):
         s = self.state
         rows = s.current.get("rows", [])
-        self.sample.setText(tr("最近采样") + "  " + moment(s.last, True))
-        self.summary.setText(
-            tr(
-                "暂无异常事件"
-                if s.history or self.tags or not self.live
-                else "等待监控数据"
-            )
+        latest = max(
+            (self.group.points[self.run, tag][-1][1] for tag in self.tags), default=0
         )
+        stamp = max(s.last, latest, s.log.lines[-1][1] if s.log.lines else 0)
+        self.sample.setText(
+            tr("最近记录") + "  " + moment(stamp, True) if stamp else ""
+        )
+        trouble = self.live and (
+            not self.online or s.errors or getattr(self.source, "failure", "")
+        )
+        summary = (
+            "采样不完整"
+            if trouble
+            else "暂无异常事件"
+            if stamp or not self.live
+            else "等待监控数据"
+        )
+        self.summary.setText(tr(summary))
         self.explain.setText(
             tr(
                 "仅显示归档时保存的证据。"
@@ -160,27 +271,79 @@ class Incidents(RunPage):
         vals = [
             f"{sum(x['state'] == 'alive' for x in rows)} / {len(rows)}"
             if rows
-            else tr("等待采样" if s.cfg["items"] else "未关联"),
+            else tr("等待采样" if s.cfg["items"] and self.live else "未关联"),
             f"{len(self.tags)}  " + tr("指标")
             if self.tags
             else tr("等待首次指标写入")
             if self.live
             else "—",
-            f"{len(s.history)} " + tr("个采样点") if s.history else tr("暂无进程采样"),
+            f"{len(s.history)} " + tr("个采样点")
+            if self.readings
+            else tr("没有有效的进程资源读数" if s.history else "暂无进程采样"),
             "v"
             + str(s.versions[-1]["version"])
             + "  ·  "
             + moment(s.versions[-1]["stamp"])
             if s.versions
             else tr("暂无超参数记录"),
-            s.cfg["log"]
+            posixpath.basename(s.cfg["log"]) or tr("已读取")
             if s.log.lines
+            else tr("等待文件追加内容")
+            if self.live and s.cfg["log"]
             else tr("未选择")
             if self.live
             else tr("未归档"),
         ]
         for target, val in zip(self.coverage, vals):
             target.setText(val)
+        if self.recorded_rules:
+            self.rule_status.setText(
+                tr("离线回放") if not self.live else self.info.text()
+            )
+            cfg = s.cfg
+            readings = [
+                f"> {cfg[key]} {unit}" if cfg[key] else tr("未启用")
+                for key, unit in (("vram", "%"), ("rss", "GiB"), ("cpu", "%"))
+            ]
+            readings.extend(
+                (
+                    f"{cfg['duration']} s",
+                    f"{cfg['stall']} s" if cfg["stall"] else tr("未启用"),
+                )
+            )
+        else:
+            readings = [
+                self.group.name,
+                self.group.origin or tr("本地导入"),
+                self.run if self.run != "." else tr("根目录"),
+                str(self.group.metadata.get("event_count", "—")),
+                moment(self.group.metadata.get("created", 0), True),
+            ]
+        for field, text in zip(self.rule_rows, readings):
+            field.setText(text)
+        signature = (
+            s.revision,
+            id(self.group.points) if self.tags else None,
+            s.log.serial,
+            getattr(self.source, "timestamp", 0),
+        )
+        if self.preview_stamp != signature:
+            self.preview_stamp = signature
+            for k, plot, amount, color in self.preview:
+                if self.tags:
+                    seq = raw_points(self.group.points[self.run, k], 0, False)
+                    suffix = ""
+                else:
+                    seq = trace(s.history, k, s.cfg["interval"])
+                    suffix = " %" if k == "cpu" else " GiB"
+                amount.setText(
+                    pretty(seq[-1][1]) + suffix
+                    if seq and seq[-1][1] is not None
+                    else "—"
+                )
+                plot.data([(k, color, seq)])
+            if self.tip_log:
+                self.tip_log.setPlainText(present_text(list(s.log.lines)[-60:]))
 
     def make_list(self):
         self.split = QSplitter(Qt.Horizontal)

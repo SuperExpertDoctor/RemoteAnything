@@ -367,7 +367,7 @@ class Transfer(QFrame):
         split.setChildrenCollapsible(False)
         split.setHandleWidth(8)
         mid = QWidget()
-        mid.setFixedWidth(66)
+        self.arrow_box = mid
         col = layout(mid, True, gap=14)
         col.addStretch()
         self.send = button(
@@ -376,17 +376,17 @@ class Transfer(QFrame):
         self.receive = button(
             col, "", lambda: self.choose(False), "icon", "left", tr("下载到本地"), BLUE
         )
-        for arrow, text in ((self.send, tr("上传")), (self.receive, tr("下载"))):
-            arrow.setText(text)
+        for arrow in (self.send, self.receive):
             arrow.setCheckable(True)
-            arrow.setFixedSize(66, 52)
+            arrow.setFixedHeight(42)
             arrow.setStyleSheet(
                 "QPushButton{padding:2px;border:1px solid #BCCBE6;border-radius:10px;font-weight:600;} QPushButton:checked {background:#3759DB;color:white;border-color:#3759DB;}"
             )
         col.addStretch()
         for pane in (self.local, mid, self.remote):
             split.addWidget(pane)
-        split.setSizes([500, 66, 500])
+        self.retranslate()
+        split.setSizes([500, mid.width(), 500])
         box.addWidget(split, 1)
         bottom = frame(box, "card", True, 14, 8)
         row = frame(bottom)
@@ -409,6 +409,19 @@ class Transfer(QFrame):
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.poll)
         self.timer.start(120)
+
+    def retranslate(self):
+        for b, text, hint in (
+            (self.send, "上传", "上传至远端"),
+            (self.receive, "下载", "下载到本地"),
+        ):
+            b.setText(tr(text))
+            b.setAccessibleName(tr(hint))
+        width = max(
+            b.fontMetrics().horizontalAdvance(b.text()) + b.iconSize().width() + 18
+            for b in (self.send, self.receive)
+        )
+        self.arrow_box.setFixedWidth(max(70, width))
 
     def choose(self, upload):
         if self.busy:

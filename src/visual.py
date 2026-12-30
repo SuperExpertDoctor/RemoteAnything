@@ -5,8 +5,9 @@ from i18n import tr
 import time
 from bisect import bisect_left
 from functools import lru_cache
+from pathlib import Path
 
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt
+from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import (
     QColor,
     QFont,
@@ -24,6 +25,8 @@ from PySide6.QtWidgets import (
     QLabel,
     QPushButton,
     QSizePolicy,
+    QStyle,
+    QStyleOptionButton,
     QVBoxLayout,
     QWidget,
 )
@@ -74,7 +77,9 @@ QPushButton#selected {background:#E9EFFF;color:#304EC4;font-weight:700;}
 QPushButton#server,QPushButton#picked {min-height:36px;font-size:13px;}
 QPushButton#picked {background:#EDF2FB;font-weight:600;}
 QPushButton#stop {color:#AE3540;}
-QPushButton:disabled, QPushButton#primary:disabled {background:#F0F3F8;color:#8B9BB2;border:1px solid #E1E6EF;}
+QPushButton:disabled, QPushButton#primary:disabled, QPushButton#stop:disabled {background:#F0F3F8;color:#8B9BB2;border:1px solid #E1E6EF;}
+QPushButton#link:disabled,QPushButton#icon:disabled {color:#8B9BB2;background:transparent;border-color:transparent;}
+QPushButton#link:focus,QPushButton#icon:focus {border-color:#7894F0;}
 QLineEdit,QSpinBox,QDoubleSpinBox,QComboBox {background:white;border:1px solid #CCD6E4;min-height:32px;padding:0 8px;border-radius:7px;selection-background-color:#3759DB;}
 QLineEdit:focus,QSpinBox:focus,QDoubleSpinBox:focus,QComboBox:focus {border:1px solid #5474E9;}
 QLineEdit:disabled {background:#F1F4F9;color:#8998B2;}
@@ -201,6 +206,46 @@ def label(box, text, size=13, color=INK, weight=400, stretch=0, wrap=False):
     return w
 
 
+class FittedName(QObject):
+    """Elide display text only, keeping the original name for accessibility."""
+
+    def __init__(self, target, name=""):
+        super().__init__(target)
+        target.setProperty("verbatim", True)
+        target.installEventFilter(self)
+        self.set_name(name)
+
+    def set_name(self, name):
+        target = self.parent()
+        target.setAccessibleName(name)
+        self.fit(target)
+
+    @staticmethod
+    def fit(target):
+        button = isinstance(target, QPushButton)
+        space = target.contentsRect().width() - 2
+        if button:
+            option = QStyleOptionButton()
+            target.initStyleOption(option)
+            content = target.style().subElementRect(
+                QStyle.SE_PushButtonContents, option, target
+            )
+            space = content.width() - 2
+            if not target.icon().isNull():
+                space -= target.iconSize().width() + 6
+        elif target.indent() > 0:
+            space -= target.indent()
+        title = target.fontMetrics().elidedText(
+            target.accessibleName(), Qt.ElideMiddle, max(0, space)
+        )
+        target.setText(title.replace("&", "&&") if button else title)
+
+    def eventFilter(self, target, event):
+        if event.type() in (QEvent.Resize, QEvent.Show, QEvent.FontChange, QEvent.StyleChange):
+            self.fit(target)
+        return False
+
+
 def button(box, text, callback, kind="", glyph=None, tip="", color=None):
     b = QPushButton(text)
     b.setObjectName(kind)
@@ -228,18 +273,43 @@ def line(box):
     box.addWidget(f)
 
 
-def badge(box, text, code=0):
-    color, bg = [
-        (GRAY, "#EEF2F7"),
-        (TEAL, "#DEF6EF"),
-        (BLUE, "#EAF0FF"),
-        (RED, "#FDEBED"),
-    ][code]
-    w = label(box, tr(text))
-    w.setStyleSheet(
-        f"color:{color};font-size:12px;font-weight:600;background:{bg};border-radius:6px;padding:4px 9px"
+def check_style(kind):
+    assets = Path(__file__).resolve().with_name("assets").as_posix()
+    disabled = "#40516D" if DARK else "#CCD6E4"
+    return f"""
+        {kind}::indicator {{ width: 14px; height: 14px; border: 1px solid #93A4C0; border-radius: 4px; }}
+        {kind}::indicator:hover, {kind}::indicator:focus {{ border-color: {tone(BLUE)}; }}
+        {kind}::indicator:checked {{ background: {BLUE}; border-color: {BLUE}; image: url("{assets}/check.svg"); }}
+        {kind}::indicator:indeterminate {{ background: {BLUE}; border-color: {BLUE}; image: url("{assets}/partial.svg"); }}
+        {kind}::indicator:disabled {{ border-color:{disabled}; }}
+        {kind}::indicator:checked:disabled, {kind}::indicator:indeterminate:disabled {{ background: {disabled}; }}
+    """
+
+
+def badge_style():
+    pairs = (
+        ("#53647C", "#EEF2F7", "#C4D1E4", "#2A3850"),
+        ("#006D60", "#DEF6EF", "#5DE1C8", "#163E40"),
+        ("#304EC4", "#EAF0FF", "#ABC5FF", "#263F68"),
+        ("#A33142", "#FDEBED", "#FFADB6", "#4A2939"),
     )
+    css = ""
+    for code, pair in enumerate(pairs):
+        fg, bg = pair[2:] if DARK else pair[:2]
+        css += (
+            f'QLabel[statusCode="{code}"] {{ color:{fg}; background:{bg};'
+            'font-size:12px; font-weight:600; border-radius:6px; padding:4px 9px; }'
+        )
+    return css
+
+
+def badge(box, text, code=0):
+    w = QLabel()
+    w.setTextFormat(Qt.PlainText)
+    w.setText(tr(text))
+    w.setProperty("statusCode", str(code))
     w.setFixedHeight(25)
+    box.addWidget(w)
     return w
 
 

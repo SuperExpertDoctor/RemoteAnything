@@ -19,6 +19,7 @@ from visual import (
     INK,
     RED,
     TEAL,
+    FittedName,
     button,
     frame,
     icon,
@@ -267,7 +268,7 @@ def show_detail(manager, n, j):
     mode = runtime_for(j)
     header = frame(box, gap=8)
     label(header, "").setPixmap(icon("folder", BLUE).pixmap(19, 19))
-    label(header, b.name, 16, INK, 650, 1)
+    FittedName(label(header, b.name, 16, INK, 650, 1), b.name)
     if editable:
         button(header, tr("编辑任务"), lambda: w.edit_task(n, j), "link", "edit")
     elif j.recovery:

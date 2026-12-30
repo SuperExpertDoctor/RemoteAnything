@@ -26,6 +26,21 @@ def tick(x):
     return f"{x:.4g}"
 
 
+def clock_tick(value, left, right):
+    """Show dates at midnight and seconds when adjacent ticks can share a minute."""
+    try:
+        span = right - left
+        current = time.localtime(value)
+        if span >= 30 * 86400:
+            return time.strftime("%Y-%m-%d", current)
+        clock = "%H:%M:%S" if span < 300 else "%H:%M"
+        if span >= 86400 or time.localtime(left)[:3] != time.localtime(right)[:3]:
+            clock = "%m-%d " + clock
+        return time.strftime(clock, current)
+    except (ValueError, OverflowError, OSError):
+        return tick(value)
+
+
 def fmt(p, size=11, weight=400):
     f = p.font()
     f.setPixelSize(size)
@@ -186,20 +201,24 @@ class Plot(QWidget):
                     tick(top - i * (top - bottom) / steps),
                     alignment=Qt.AlignRight,
                 )
-            count = min(5, max(2, int(rect.width() / 93)))
+            label_width = 70
+            if self.axis == "time":
+                label_width = max(
+                    label_width,
+                    p.fontMetrics().horizontalAdvance(clock_tick(left, left, right))
+                    + 8,
+                )
+            count = min(5, max(1, int(rect.width() / (label_width + 23))))
             for i in range(count + 1):
                 x = rect.left() + i * rect.width() / count
                 value = left + i * (right - left) / count
                 caption = tick(10**value if log else value)
-                if self.axis == "time" and 0 <= value < 32503680000:
-                    caption = time.strftime(
-                        "%H:%M:%S" if right - left < 120 else "%H:%M",
-                        time.localtime(value),
-                    )
-                offset = min(max(0, x - 35), w - 70)
+                if self.axis == "time":
+                    caption = clock_tick(value, left, right)
+                offset = min(max(0, x - label_width / 2), w - label_width)
                 text(
                     p,
-                    QRectF(offset, rect.bottom() + 4, 70, 21),
+                    QRectF(offset, rect.bottom() + 4, label_width, 21),
                     caption,
                     alignment=Qt.AlignCenter if i < count else Qt.AlignRight,
                 )

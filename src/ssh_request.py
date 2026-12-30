@@ -6,6 +6,8 @@ import shlex
 import time
 import threading
 
+from session import close_ssh
+
 
 class RemoteError(RuntimeError):
     pass
@@ -73,7 +75,7 @@ print({end.decode()!r}+json.dumps(reply, ensure_ascii=True, allow_nan=False), fl
         remaining = until - time.monotonic()
         if remaining <= 0:
             raise RemoteError("远端操作超时，请刷新确认结果")
-        watchdog = threading.Timer(remaining, channel.close)
+        watchdog = threading.Timer(remaining, close_ssh, args=(channel,))
         watchdog.daemon = True
         watchdog.start()
         channel.exec_command(command)
@@ -124,4 +126,4 @@ print({end.decode()!r}+json.dumps(reply, ensure_ascii=True, allow_nan=False), fl
         if isinstance(password, bytearray):
             password[:] = b"\0" * len(password)
         if channel is not None:
-            channel.close()
+            close_ssh(channel)

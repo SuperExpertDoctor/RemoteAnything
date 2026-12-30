@@ -70,6 +70,14 @@ class Elevated(unittest.TestCase):
             self.assertEqual(json.loads(transport.sent[-1])["port"], 3000)
             self.assertEqual(answer, "test")
 
+    def test_transport_lost_during_close_does_not_hide_completed_reply(self):
+        class Disconnected(Wire):
+            def close(self):
+                raise EOFError()
+
+        answer = run_request(Disconnected(False), "", dict(action="inspect", port=3000))
+        self.assertEqual(answer, "test")
+
     def test_no_challenge_no_secret(self):
         t = Wire()
         with self.assertRaises(RemoteError):

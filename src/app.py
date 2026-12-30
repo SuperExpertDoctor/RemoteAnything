@@ -41,7 +41,7 @@ from dashboard import (
 from desktop import Tray, connection_icon, data_root
 from dialogs import BoardEditor, PasteKeyDialog, ServerEditor
 from fleet import Connection, load_profiles, save_profiles
-from i18n import init_fonts, select_language, tr
+from i18n import init_fonts, language, select_language, tr
 from inspector import refresh_host, refresh_watch, show_radar
 from instance import Instance
 from log_dialog import LogDialog
@@ -183,7 +183,12 @@ class Window(QMainWindow):
         from preview import Previews
 
         self.watches = Watches(self)
-        self.previews = Previews(self, self.data_home / "cache" / "preview-v1" if data == DATA else data / "preview")
+        self.previews = Previews(
+            self,
+            self.data_home / "cache" / "preview-v1"
+            if data == DATA
+            else data / "preview",
+        )
         self.setWindowIcon(self.normal_icon)
         screen = QApplication.primaryScreen().availableGeometry()
         self.resize(min(1260, screen.width() - 30), min(845, screen.height() - 58))
@@ -278,7 +283,9 @@ class Window(QMainWindow):
         root = QWidget()
         self.root = root
         self.screens = QStackedWidget()
-        central = QWidget()
+        from appearance import Wallpaper
+
+        central = self.paper = Wallpaper(self)
         self.setCentralWidget(central)
         outer = layout(central, True, gap=0)
         self.tabs = SessionTabs(self, outer)
@@ -385,7 +392,8 @@ class Window(QMainWindow):
             heading.setVisible(not compact)
         for i, btn in getattr(self, "navigation", {}).items():
             title = tr(PAGES[i][0])
-            btn.setText("" if compact else "   " + title)
+            caption = tr("进程") if i == 2 and language() == "en" else title
+            btn.setText("" if compact else "   " + caption)
             btn.setAccessibleName(title)
             btn.setStyleSheet("text-align:center;padding:0;" if compact else "")
 
@@ -407,6 +415,7 @@ class Window(QMainWindow):
     def experiments(self, section=None, keys=None):
         if self.lab is None:
             from lab.workspace import Workspace
+
             self.lab = Workspace(self)
             self.screens.addWidget(self.lab)
         self.form.clear_secrets()
@@ -415,6 +424,7 @@ class Window(QMainWindow):
 
     def archive_experiments(self, pairs):
         from lab.capture import archive_experiments
+
         archive_experiments(self, pairs)
 
     def show_landing(self, screen):
@@ -562,7 +572,7 @@ class Window(QMainWindow):
             self.scroll.hide()
             self.workspaces.show()
             if self.page == 10:
-                self.research_pane(n,"tools")
+                self.research_pane(n, "tools")
             if self.page not in n.tools:
                 if self.page == 3:
                     self.preferences.setValue("terminal/used", True)
@@ -659,7 +669,7 @@ class Window(QMainWindow):
 
     def log(self, name, text, node=None):
         if self.ops.migrating:
-            self.ops.messages.append((name,text,node))
+            self.ops.messages.append((name, text, node))
             return
         msg = f"{time.strftime('%Y-%m-%d %H:%M:%S')}   [{name}]  {text}"
         self.journals.append(self.log_key(node) if node else "session", msg)
@@ -855,8 +865,6 @@ class Window(QMainWindow):
         )
         for box in (self.top, self.overview, self.stack):
             clear(box)
-        from i18n import language
-
         nav_key = (language(), self.theme)
         if getattr(self, "nav_key", None) != nav_key:
             self.nav_key = nav_key
@@ -923,7 +931,8 @@ class Window(QMainWindow):
                 self.stack.setAlignment(Qt.AlignmentFlag(0))
                 if self.page == 13:
                     from ops.review import Review
-                    self.stack.addWidget(Review(self, self.filter),1)
+
+                    self.stack.addWidget(Review(self, self.filter), 1)
                 else:
                     self.stack.addWidget(View(self, self.filter, self.page), 1)
             else:
@@ -965,20 +974,18 @@ class Window(QMainWindow):
         if self.page == 5:
             record_list(self)
             return
-        if self.page == 8 or not nodes:
+        if not nodes:
             self.workspaces.hide()
             self.scroll.show()
-        if self.page == 8:
+            self.overview.parentWidget().hide()
+            self.footer.parentWidget().hide()
             self.empty()
             return
         if self.page == 6:
             show_radar(self)
             return
         if self.page in (3, 4, 9, 10):
-            if nodes:
-                self.show_tool(nodes)
-            else:
-                self.empty()
+            self.show_tool(nodes)
             return
         if self.page == 1:
             managing = self.training.prepare(nodes)
@@ -1081,8 +1088,6 @@ class Window(QMainWindow):
         else:
             count = sum(len(n.devices) for n in nodes if n.active and not n.issue)
             label(self.overview, tr("{0} 张 GPU").format(count), 13, GRAY)
-        if not nodes:
-            self.empty()
         if self.page != 1 or not self.training.show():
             for n in nodes:
                 self.group(n)
@@ -1106,8 +1111,9 @@ class Window(QMainWindow):
         QTimer.singleShot(0, restore)
 
     def empty(self):
-        card = frame(self.stack, "card", True, 42, 14)
-        card.addSpacing(45)
+        self.stack.setAlignment(Qt.AlignmentFlag(0))
+        card = frame(self.stack, "card", True, 24, 14, 1)
+        card.addStretch()
         glyph = label(card, "")
         glyph.setPixmap(icon("server", BLUE, 50).pixmap(50, 50))
         glyph.setAlignment(Qt.AlignCenter)
@@ -1125,7 +1131,7 @@ class Window(QMainWindow):
         row.addStretch()
         button(row, tr("添加服务器"), lambda: self.home(True), "primary", "add")
         row.addStretch()
-        card.addSpacing(45)
+        card.addStretch()
 
     def group(self, n):
         s = n.server
@@ -1398,7 +1404,9 @@ class Window(QMainWindow):
         inspect = menu.addAction(tr("端口检测"))
         related = menu.addAction(tr("关联进程管理"))
         related.setEnabled(
-            n.active and j.board.mode == "launch" and not j.changing
+            n.active
+            and j.board.mode == "launch"
+            and not j.changing
             and (j.state == "运行中" or not j.worker and j.state != "停止中")
         )
         copy = menu.addAction(tr("复制本地地址"))
@@ -1696,7 +1704,7 @@ class Window(QMainWindow):
 
     def forget_session(self, n):
         # Only final disconnects reach here. A retry keeps the same time series.
-        n.recent_ports=[]
+        n.recent_ports = []
         self.ops.reset(n, "SSH 已断开")
         n.history.clear()
         self.training.release(n)
@@ -1797,7 +1805,9 @@ class Window(QMainWindow):
                 n.server.config(j.board),
                 reserved_local=tuple(local),
                 reserved_remote=tuple(remote),
-                related_popup=self.preferences.value("train/relatedPopup", False, type=bool),
+                related_popup=self.preferences.value(
+                    "train/relatedPopup", False, type=bool
+                ),
             )
             j.worker = n.conn.start(cfg, emit, j.recovery, reuse)
             j.recovery = None
@@ -2180,7 +2190,11 @@ class Window(QMainWindow):
             j.changing = None
             if j.candidates and not j.error and n.active:
                 _, rows, partial = j.candidates
-                j.state = "待选择" if not partial and any(r.get("port") for r in rows) else "待核实"
+                j.state = (
+                    "待选择"
+                    if not partial and any(r.get("port") for r in rows)
+                    else "待核实"
+                )
                 self.log(name, tr(j.state), n)
             else:
                 j.candidates = None
@@ -2342,6 +2356,7 @@ class Window(QMainWindow):
             if not self.closing:
                 self.closing = True
             QApplication.instance().focusChanged.disconnect(self.edits.watch)
+            self.paper.dispose()
             self.ops.shutdown()
             if self.lab is not None:
                 self.lab.shutdown()
@@ -2367,25 +2382,26 @@ def _collect_gui_cycles(app):
     Reference counting and Qt's deleteLater continue to work immediately.
     """
     import gc
+
     if not gc.isenabled():
         return
-    threshold=max(700,gc.get_threshold()[0])
-    timer=QTimer(app)
+    threshold = max(700, gc.get_threshold()[0])
+    timer = QTimer(app)
     timer.setInterval(650)
-    cycles=0
-    last_full=last_young=time.monotonic()
+    cycles = 0
+    last_full = last_young = time.monotonic()
 
     def collect():
-        nonlocal cycles,last_full,last_young
-        now=time.monotonic()
-        if now-last_full>=60:
+        nonlocal cycles, last_full, last_young
+        now = time.monotonic()
+        if now - last_full >= 60:
             gc.collect(2)
-            last_full=last_young=now
-            cycles=0
-        elif gc.get_count()[0]>=threshold or now-last_young>=6:
-            cycles+=1
-            gc.collect(1 if cycles%8==0 else 0)
-            last_young=now
+            last_full = last_young = now
+            cycles = 0
+        elif gc.get_count()[0] >= threshold or now - last_young >= 6:
+            cycles += 1
+            gc.collect(1 if cycles % 8 == 0 else 0)
+            last_young = now
 
     def restore():
         timer.stop()
@@ -2397,10 +2413,27 @@ def _collect_gui_cycles(app):
     timer.start()
 
 
-def application():
+def gui_arguments(argv, system, engine_flags):
+    # On Windows Qt WebEngine can retain one 64 KiB section per destroyed
+    # renderer. Avoid GPU rasterization only, leaving compositing and WebGL
+    # available. Keep explicit engine choices and child environments intact.
+    if system == "win32" and "--webEngineArgs" not in argv and not engine_flags.strip():
+        return [*argv, "--webEngineArgs", "--disable-gpu-rasterization"]
+    return argv
+
+
+def application(home=None):
     identify_app()
+    from appearance import bootstrap
+
+    backend = bootstrap(home) if home is not None else ""
     QApplication.setAttribute(Qt.AA_ShareOpenGLContexts)
-    app = QApplication(sys.argv)
+    app = QApplication(
+        gui_arguments(
+            sys.argv, sys.platform, os.getenv("QTWEBENGINE_CHROMIUM_FLAGS", "")
+        )
+    )
+    app.graphics_backend = backend
     _collect_gui_cycles(app)
     init_fonts()
     app.setApplicationName("RemoteAnything")
@@ -2422,7 +2455,7 @@ def application():
 
 
 if __name__ == "__main__":
-    qapp = application()
+    qapp = application(DEFAULT_HOME)
     try:
         instance = Instance()
         if not instance.start():
@@ -2432,12 +2465,17 @@ if __name__ == "__main__":
         sys.exit(1)
     qapp.aboutToQuit.connect(instance.close)
     from lab.storage import startup
+
     try:
         HOME = startup(DEFAULT_HOME)
         DATA = HOME / "archive" / "profiles"
     except (ValueError, OSError) as exc:
         QMessageBox.warning(None, "RemoteAnything", str(exc))
         sys.exit(1)
+    from appearance import protect_startup, finish_startup
+
+    graphics_prefs = QSettings(str(DATA / "preferences.ini"), QSettings.IniFormat)
+    protect_startup(graphics_prefs, qapp.graphics_backend)
     window = Window(DATA)
     set_native_icon(window)
     if Tray.isSystemTrayAvailable():
@@ -2446,4 +2484,7 @@ if __name__ == "__main__":
     if not window.tray or "--tray" not in sys.argv:
         window.show()
     instance.ready(window.restore_window)
+    if qapp.graphics_backend:
+        QTimer.singleShot(650, lambda: finish_startup(graphics_prefs))
+        qapp.aboutToQuit.connect(lambda: finish_startup(graphics_prefs))
     sys.exit(qapp.exec())

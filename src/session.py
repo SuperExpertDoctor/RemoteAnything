@@ -157,6 +157,16 @@ def background(target, *args):
     return thread
 
 
+def close_ssh(endpoint):
+    """Teardown may race transport shutdown. Preserve the actual request result."""
+    from paramiko import SSHException
+
+    try:
+        endpoint.close()
+    except (EOFError, OSError, SSHException):
+        pass
+
+
 def relay(source, destination):
     import paramiko
 

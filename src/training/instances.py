@@ -32,6 +32,7 @@ from visual import (
     INK,
     RED,
     TEAL,
+    FittedName,
     badge,
     button,
     clear,
@@ -401,7 +402,13 @@ class Instances:
         )
         self.all = check(head, tr("全选"))
         self.all.clicked.connect(self.pick_visible)
-        self.actions = 182 if self.wide else 116
+        # Reserve three compact icon buttons and one full action. "Stop
+        # tunnel" is longer than "Stop" and must stay distinguishable.
+        action_width = max(
+            self.search.fontMetrics().horizontalAdvance(tr(name))
+            for name in ("停止转发", "恢复连接", "重新检测", "启动", "取消")
+        )
+        self.actions = max(200, 152 + action_width) if self.wide else 128
         self.ports = 158 if self.wide else 115
         self.states = 110 if self.wide else 82
         self.modes = 145 if self.wide else 0
@@ -695,6 +702,7 @@ class Instances:
             "QPushButton#link:hover{color:" + tone(BLUE) + ";}"
         )
         title.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        FittedName(title, b.name)
         caption = []
         if not self.w.filter:
             caption.append(n.server.name)
@@ -704,6 +712,7 @@ class Instances:
             caption.append(mode)
         sub = label(main, "  ·  ".join(caption), 12, GRAY, stretch=1)
         sub.setIndent(3)
+        FittedName(sub, sub.text())
         if self.modes:
             self.runtime_picker(cell(row, self.modes), n, j)
         ports = cell(row, self.ports)

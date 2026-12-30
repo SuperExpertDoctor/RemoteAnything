@@ -2,9 +2,10 @@
 
 import sys
 
-from PySide6.QtCore import Qt, QUrl
+from PySide6.QtCore import QEvent, Qt, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
+    QAbstractSpinBox,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -24,7 +25,7 @@ from PySide6.QtWidgets import (
 from desktop import autorun
 from i18n import change_language, language, tr
 from titlebar import TitleBar
-from visual import GRAY, INK, button, frame, icon, label, layout, line
+from visual import BLUE, GRAY, INK, button, frame, icon, label, layout, line, tone
 
 VERSION = "1.14.0"
 MODES = {
@@ -107,7 +108,7 @@ class Preferences(QDialog):
         row = frame(root, gap=14, stretch=1)
         navigation = frame(row, vertical=True, gap=8)
         navigation.parentWidget().setFixedWidth(201 if language() == "en" else 183)
-        search = QLineEdit()
+        self.search = search = QLineEdit()
         search.setAccessibleName(tr("查找设置"))
         search.setPlaceholderText(tr("查找设置"))
         search.setClearButtonEnabled(True)
@@ -211,6 +212,9 @@ class Preferences(QDialog):
 
         startup.clicked.connect(update_startup)
         box.addWidget(startup)
+        from appearance import appearance_panel
+
+        appearance_panel(self, box)
         if not w.tray:
             label(box, tr("系统托盘不可用，将最小化到任务栏。"), 12, GRAY)
         line(box)
@@ -305,7 +309,10 @@ class Preferences(QDialog):
             b.setFixedHeight(76)
             b.setMinimumWidth(80)
             b.setStyleSheet(
-                "QToolButton {border:1px solid #AABBD4;border-radius:10px;} QToolButton:hover{border-color:#7895FA;} QToolButton:checked{background:#EAF0FF;color:#284FC9;border:2px solid #365BD9;font-weight:bold;}"
+                "QToolButton {border:1px solid rgba(126,148,185,140);border-radius:10px;}"
+                "QToolButton:hover{border-color:#7895FA;}"
+                "QToolButton:checked{background:rgba(73,112,240,28);"
+                "color:" + tone(BLUE) + ";border:2px solid #5375EE;font-weight:600;}"
             )
             options.addWidget(b, 1)
             b.setChecked(w.corner == pos)
@@ -478,7 +485,13 @@ class Preferences(QDialog):
             lambda _: self.update_value("train/browser", browser.currentData())
         )
         checkbox(box, "train/relatedPopup", "启动时弹出关联进程窗口", False)
-        label(box, tr("关闭时自动复用唯一可核实的同目录服务，多个服务在实例详情中选择。"), 12, GRAY, wrap=True)
+        label(
+            box,
+            tr("关闭时自动复用唯一可核实的同目录服务，多个服务在实例详情中选择。"),
+            12,
+            GRAY,
+            wrap=True,
+        )
         checkbox(box, "train/disk", "在此设备缓存指标与读取位置", True)
         button(box, tr("清空指标缓存"), lambda: w.training.clear_cache(self), "stop")
         box.addStretch()
@@ -500,14 +513,23 @@ class Preferences(QDialog):
         box.addStretch()
         box = page("资源告警")
         from disk_settings import build as build_disk_settings
+
         build_disk_settings(self, box, setting)
         spin(box, "alerts/vram", "显存占用达到", 98, 100, "%")
-        spin(box, "alerts/vramSamples", "连续样本数", number(prefs, "alerts/samples", 3, 100), 100, "次")
+        spin(
+            box,
+            "alerts/vramSamples",
+            "连续样本数",
+            number(prefs, "alerts/samples", 3, 100),
+            100,
+            "次",
+        )
         box.addStretch()
         from ops.settings import build
 
         build(self, page)
         from lab.settings import storage_settings
+
         storage_settings(self, page("存储管理"), spin)
         box = page("关于 RemoteAnything")
         label(box, "RemoteAnything  " + VERSION, 18, INK, 650)
@@ -523,12 +545,28 @@ class Preferences(QDialog):
             "open",
         )
         box.addStretch()
+        # A wheel gesture intended to scroll the page must not silently
+        # change a preference (for example the window-close action).
+        for kind in (QComboBox, QAbstractSpinBox):
+            for editor in pages.findChildren(kind):
+                editor.setFocusPolicy(Qt.StrongFocus)
+                editor.installEventFilter(self)
         self.list.setCurrentRow(0)
         row = frame(root)
         row.addStretch()
         button(row, tr("完成"), self.accept, "primary")
 
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.Wheel and not obj.hasFocus():
+            event.ignore()
+            return True
+        return super().eventFilter(obj, event)
+
+    def wallpaper_changed(self):
+        self.refresh_wallpaper()
+
     def jump(self, name):
+        self.search.clear()
         for i in range(self.list.count()):
             if self.list.item(i).text() == tr(name):
                 self.list.setRowHidden(i, False)
@@ -582,6 +620,7 @@ class Preferences(QDialog):
             w.ops.configure(**DEFAULTS, folder=folder)
             w.ops.set_rules(examples())
             w.preferences.clear()
+            w.paper.reset()
             w.ops.save("config", w.ops.config)
             for k, v in preserved.items():
                 w.preferences.setValue(k, v)
@@ -613,7 +652,11 @@ class Preferences(QDialog):
 
             counters = self.w.training.resource
             for k in list(counters):
-                if k[1] == (Event.VRAM if key in ("alerts/vram", "alerts/vramSamples") else Event.DISK):
+                if k[1] == (
+                    Event.VRAM
+                    if key in ("alerts/vram", "alerts/vramSamples")
+                    else Event.DISK
+                ):
                     counters.pop(k, None)
         self.w.policy = RetryPolicy.load(self.w.preferences)
 
@@ -682,8 +725,8 @@ def manual(page=""):
 
 
 def context_manual(w):
-    if getattr(w,"lab",None) is not None and w.screens.currentWidget() is w.lab:
-        return manual("experiments#"+w.lab.section)
+    if getattr(w, "lab", None) is not None and w.screens.currentWidget() is w.lab:
+        return manual("experiments#" + w.lab.section)
     if w.screens.currentWidget() is not w.root:
         return manual("ssh")
     topic = MANUAL.get(w.page, "index")
@@ -744,7 +787,7 @@ def setup_menus(w):
     languages.addAction("简体中文", lambda: change_language(w, "zh"))
     languages.addAction("English", lambda: change_language(w, "en"))
     options.addAction(tr("日志管理"), lambda: w.show_logs())
-    options.addAction(tr("存储管理"), lambda: settings(w,"存储管理"))
+    options.addAction(tr("存储管理"), lambda: settings(w, "存储管理"))
     options.addAction(tr("存档管理"), lambda: w.view(5))
     options.addSeparator()
     options.addAction(tr("退出 RemoteAnything"), w.exit_app)

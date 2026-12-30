@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import copy
+import csv
+import io
+import statistics
 import threading
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QIODevice, QSaveFile, Qt, QTimer
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
@@ -47,6 +50,33 @@ from .fields import DropZone, Fields
 from .grid import Grid
 from .model import AXES, PRESETS, Metric, Plan, field_title, new_plan, presets
 from .sources import read_archives, read_csv
+
+
+# Keep the first-use preview and the downloadable UTF-8 template in sync.
+EXAMPLE = (("A", (0.60, 0.75, 0.90)), ("B", (0.75, 0.80, 0.85)))
+COLUMNS = ("run_id", "tag", "step", "value", "model")
+
+
+def example_rows():
+    for model, values in EXAMPLE:
+        for step, value in enumerate(values, 1):
+            yield (f"run_{model}", "eval/score", step * 100, f"{value:.2f}", model)
+
+
+def write_example(path):
+    buffer = io.StringIO(newline="")
+    writer = csv.writer(buffer)
+    writer.writerow((*COLUMNS, "benchmark", "env", "task", "lr", "seed"))
+    for row in example_rows():
+        writer.writerow((*row, "SMAC", "3m", "win", "0.001", "42"))
+    raw = buffer.getvalue().encode("utf-8-sig")
+    file = QSaveFile(str(path))
+    if (
+        not file.open(QIODevice.WriteOnly)
+        or file.write(raw) != len(raw)
+        or not file.commit()
+    ):
+        raise OSError(file.errorString())
 
 
 @dataclass
@@ -183,6 +213,7 @@ class Page(QWidget):
             (self.export_btn, "导出表格"),
         ]:
             b.setAccessibleName(tr(t))
+            b.setVisible(self.dataset is not None)
         self.fit()
 
     def fit(self):
@@ -248,7 +279,11 @@ class Page(QWidget):
             wrap=True,
         )
         row = frame(lead)
-        button(row, tr("选择实验"), self.sources, "primary", "layers")
+        entries = self.archives()
+        if entries:
+            button(row, tr("选择实验"), self.sources, "primary", "layers")
+        else:
+            button(row, tr("导入目录"), self.lab.import_local, "primary", "folder")
         button(row, tr("导入长表"), self.csv_file, "", "folder")
         button(row, tr("打开方案"), self.load_json, "", "open")
         row.addStretch()
@@ -257,9 +292,9 @@ class Page(QWidget):
         recent = frame(box, "card", True, 16, 8)
         header = frame(recent)
         label(header, tr("实验归档"), 15, INK, 650, 1)
-        button(header, tr("导入目录"), self.lab.import_local, "link", "folder")
-        entries = self.archives()
-        if not entries:
+        if entries:
+            button(header, tr("导入目录"), self.lab.import_local, "link", "folder")
+        else:
             label(
                 recent,
                 tr(
@@ -269,6 +304,7 @@ class Page(QWidget):
                 GRAY,
                 wrap=True,
             )
+            self.example(box)
         for k, r in list(entries.items())[:8]:
             line(recent)
             row = frame(recent)
@@ -287,6 +323,62 @@ class Page(QWidget):
                     "server",
                     "all",
                 )
+
+    def example(self, box):
+        card = frame(box, "card", True, 16, 8)
+        top = frame(card)
+        label(top, tr("CSV 格式示例"), 15, INK, 650, 1)
+        button(top, tr("保存示例 CSV"), self.save_example, "", "save")
+        label(
+            card,
+            tr("每行一个采样点。前四列为必填项，模型、任务和超参数可作为行列维度。"),
+            13,
+            GRAY,
+            wrap=True,
+        )
+        head = frame(card, "settingGroup", False, 8)
+        for key in COLUMNS:
+            label(head, key, 13, GRAY, 550, 3 if key == "tag" else 2)
+        for index, values in enumerate(example_rows()):
+            if index == 3:
+                line(card)
+            row = frame(card, pad=8)
+            color = BLUE if index < 3 else TEAL
+            for key, value in zip(COLUMNS, values):
+                emph = key in ("model", "value")
+                label(
+                    row,
+                    str(value),
+                    13,
+                    color if emph else INK,
+                    600 if emph else 400,
+                    3 if key == "tag" else 2,
+                )
+        line(card)
+        for (name, values), color in zip(EXAMPLE, (BLUE, TEAL)):
+            row = frame(card, pad=6)
+            label(row, tr("模型") + " " + name, 13, color, 650, 2)
+            label(
+                row, tr("均值") + f"   {statistics.mean(values):.2f}", 13, INK, 550, 3
+            )
+            label(
+                row,
+                tr("样本方差") + f"   {statistics.variance(values):.4f}",
+                13,
+                INK,
+                550,
+                4,
+            )
+
+    def save_example(self):
+        path = QFileDialog.getSaveFileName(
+            self, tr("保存示例 CSV"), "example.csv", "CSV (*.csv)"
+        )[0]
+        if path:
+            try:
+                write_example(path)
+            except OSError as e:
+                QMessageBox.warning(self, tr("保存失败"), tr(str(e)))
 
     def archives(self):
         return {
@@ -407,6 +499,8 @@ class Page(QWidget):
             return
         self.landing.hide()
         self.studio.show()
+        for b in (self.choose_btn, self.save_btn, self.export_btn):
+            b.show()
         p = self.plan
         self.title.setText(p.name)
         self.save_btn.setEnabled(True)

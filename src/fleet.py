@@ -16,6 +16,7 @@ from session import (
     LoginRejected,
     Tunnel,
     background,
+    close_ssh,
     connect,
     gpu_query,
     read_available,
@@ -283,16 +284,19 @@ class Connection:
             self.refresh.clear()
             try:
                 rows = gpu_query(self.transport)
-                self.emit("gpu", (time.time(), rows))
+                if not self.stop.is_set():
+                    self.emit("gpu", (time.time(), rows))
             except Exception as exc:
                 if not self.stop.is_set():
                     self.emit("gpu_error", str(exc) or "无法读取 nvidia-smi")
             if not self.stop.is_set():
                 try:
                     processes = sampler.read(self.rules)
-                    self.emit("processes", (time.time(), processes))
+                    if not self.stop.is_set():
+                        self.emit("processes", (time.time(), processes))
                 except Exception as exc:
-                    self.emit("proc_error", str(exc))
+                    if not self.stop.is_set():
+                        self.emit("proc_error", str(exc))
             self.refresh.wait(self.cfg.interval)
 
     def run(self, secret):
@@ -354,7 +358,7 @@ class Connection:
             until = time.monotonic() + 6.0
             for job in jobs:
                 job.done.wait(max(0, until - time.monotonic()))
-            client.close()
+            close_ssh(client)
             self.emit("offline", None)
 
 
@@ -442,12 +446,12 @@ class Task:
             channel.set_combine_stderr(True)
             channel.settimeout(5)
             if self.stop.is_set():
-                channel.close()
+                close_ssh(channel)
                 return None
             channel.exec_command(start_command(self.cfg, self.owner))
             return channel
         except Exception:
-            channel.close()
+            close_ssh(channel)
             raise
 
     def attach(self, info):

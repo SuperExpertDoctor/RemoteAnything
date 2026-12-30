@@ -72,7 +72,11 @@ def change_language(window, code):
     for menu in window.findChildren(QMenu):
         menu.setTitle(relabel(menu.title()))
     for widget in window.findChildren(QAbstractButton):
-        if widget.objectName() != "rename" and not hasattr(widget, "nodes"):
+        if (
+            not widget.property("verbatim")
+            and widget.objectName() != "rename"
+            and not hasattr(widget, "nodes")
+        ):
             widget.setText(relabel(widget.text()))
         widget.setAccessibleDescription(relabel(widget.accessibleDescription()))
     for root in (

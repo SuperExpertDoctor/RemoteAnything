@@ -52,6 +52,48 @@ class Monitoring(unittest.TestCase):
         sampler.close()
         second.close.assert_called_once()
 
+    def test_sampler_close_race_keeps_read_error_and_allows_retry(self):
+        from unittest.mock import Mock
+
+        from monitor import Sampler
+
+        transport = Mock()
+        first, second = Mock(), Mock()
+        transport.open_session.side_effect = [first, second]
+        first.recv.side_effect = TimeoutError("sample deadline")
+        first.close.side_effect = EOFError()
+        second.recv.return_value = b"RA_RESULT [42]\n"
+        second.close.side_effect = ConnectionResetError()
+        sampler = Sampler(transport, "")
+        with self.assertRaisesRegex(TimeoutError, "sample deadline"):
+            sampler.read([])
+        self.assertIsNone(sampler.channel)
+        self.assertEqual(sampler.read([]), [42])
+        sampler.close()
+        sampler.close()
+        first.close.assert_called_once()
+        second.close.assert_called_once()
+
+    def test_cancel_during_sample_never_publishes_late_readings(self):
+        from unittest.mock import Mock, patch
+
+        from fleet import Connection
+
+        for reason in (None, EOFError):
+            emit, sampler = Mock(), Mock()
+            conn = Connection(Server("test", "test.invalid", "qa"), None, emit, None)
+
+            def cancel(_):
+                conn.cancel()
+                if reason:
+                    raise reason()
+                return []
+
+            sampler.read.side_effect = cancel
+            with patch("fleet.gpu_query", return_value=[]):
+                conn.sample_loop(sampler)
+            self.assertEqual([c.args[0] for c in emit.call_args_list], ["gpu"])
+
     def test_network_history_cap_and_missing_data(self):
         h = Host()
         for t in range(5000):

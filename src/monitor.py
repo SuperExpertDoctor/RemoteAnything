@@ -6,7 +6,7 @@ import time
 from collections import deque
 from dataclasses import dataclass, field
 
-from session import read_available
+from session import close_ssh, read_available
 
 PROCESS_SCRIPT = r"""
 import subprocess,xml.etree.ElementTree as ET,os,json,re
@@ -81,7 +81,7 @@ class Sampler:
     def close(self):
         if self.channel is not None:
             ch, self.channel = self.channel, None
-            ch.close()
+            close_ssh(ch)
 
     def read(self, rules):
         try:

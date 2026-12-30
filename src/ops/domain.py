@@ -22,7 +22,12 @@ METRICS = {
 }
 OPS = {">": gt, ">=": ge, "<": lt, "<=": le, "=": eq}
 SCOPES = {"job": "训练任务", "pid": "单个进程", "member": "成员汇总"}
-ACTIONS = {"notify": "仅通知", "review": "人工复核", "stop": "请求正常退出"}
+ACTIONS = {
+    "notify": "仅通知",
+    "triage": "按审核模式处理",
+    "review": "人工复核",
+    "stop": "请求正常退出",
+}
 DEFAULTS = {
     "enabled": False,
     "interval": 5,
@@ -35,7 +40,7 @@ DEFAULTS = {
     "system_private": False,
     "ai_popup": False,
     "ai": False,
-    "auto": True,
+    "review_mode": "manual",
     "api_url": "",
     "api_slot": "",
     "model": "",
@@ -331,6 +336,23 @@ def describe(rule, translate=str):
     )
 
 
+def same_launch(left, right):
+    """Bind an automated request to a specific opt-in job, never just a numeric PID."""
+    return bool(
+        left
+        and right
+        and left.get("token")
+        and left.get("running")
+        and right.get("running")
+        and left.get("auto_allowed")
+        and right.get("auto_allowed")
+        and all(
+            left.get(k) == right.get(k)
+            for k in ("pid", "start", "uid", "boot", "token", "allowed_rules")
+        )
+    )
+
+
 class Evaluator:
     def __init__(self):
         self.state = {}
@@ -345,7 +367,7 @@ class Evaluator:
         self.cancelled.clear()
         return closed
 
-    def evaluate(self, groups, rules, managed, now, period):
+    def evaluate(self, groups, rules, managed, now, period, permits=None):
         """Only fresh, continuous and complete samples can advance a grace period."""
         seen, uncertain = set(), set()
         hits = defaultdict(list)
@@ -454,14 +476,27 @@ class Evaluator:
                 rid in self.cancelled or any(r.get("sent") for _, _, r, _ in hit)
             ):
                 target = None
+            candidate = bool(target)
             if target:
                 deadline = max(v[2]["due"] for v in hit)
+                # The live engine passes explicit, journaled permits. Simulation may
+                # still project what the rule alone would have requested.
+                if permits is not None:
+                    permit = permits.get(rid)
+                    if not permit or changed or not same_launch(target, permit[1]):
+                        target = None
+                    else:
+                        deadline = permit[0]
+            if target:
                 if now >= deadline:
                     actions.append((rid, target))
                     for _, _, st, _ in hit:
                         st["sent"] = True
                 else:
-                    pending[rid] = (deadline, target)
+                    pending[rid] = (
+                        deadline,
+                        permit[1] if permits is not None else target,
+                    )
             if changed:
                 facts = values(item)
                 for r, entry, state, _ in hit:
@@ -495,6 +530,7 @@ class Evaluator:
                         "name": item.get("name"),
                         "origin": item.get("origin"),
                         "status": "等待退出" if target else "待复核",
+                        "can_exit": candidate,
                     },
                 )
         active = {v["event"] for v in self.state.values() if v.get("event")}

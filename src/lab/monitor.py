@@ -56,9 +56,22 @@ def raw_points(seq, seconds, metric=True):
     if seconds:
         cutoff = seq[-1][1] - seconds
         seq = [p for p in seq if p[1] >= cutoff]
-    stride = max(1, (len(seq) + 649) // 650)
-    reduced = seq[::stride]
-    if reduced[-1] is not seq[-1]:
+    # Bound the paint cost without skipping short peaks, troughs or gaps.
+    # Reserve both endpoints and up to 3 observations for each interval.
+    reduced = seq
+    if len(seq) > 650:
+        reduced = [seq[0]]
+        stride = (len(seq) - 2 + 215) // 216
+        for start in range(1, len(seq) - 1, stride):
+            bucket = seq[start : min(start + stride, len(seq) - 1)]
+            valid = [i for i, p in enumerate(bucket) if finite(p[2])]
+            indices = set()
+            if valid:
+                indices.add(min(valid, key=lambda i: bucket[i][2]))
+                indices.add(max(valid, key=lambda i: bucket[i][2]))
+            if len(valid) < len(bucket):
+                indices.add(next(i for i, p in enumerate(bucket) if not finite(p[2])))
+            reduced.extend(bucket[i] for i in sorted(indices))
         reduced.append(seq[-1])
     return [(s if metric else t, v, None, 1) for s, t, v in reduced]
 
@@ -82,7 +95,7 @@ def trace(points, key, interval, idx=None):
     return result
 
 
-def param_grid(parent, values, limit=4):
+def param_grid(parent, values, limit=4, columns=2):
     grid = QGridLayout()
     grid.setContentsMargins(0, 0, 0, 0)
     grid.setHorizontalSpacing(20)
@@ -91,7 +104,7 @@ def param_grid(parent, values, limit=4):
     for i, (k, v) in enumerate(list(values.items())[:limit]):
         w = QWidget()
         w.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        grid.addWidget(w, i // 2, i % 2)
+        grid.addWidget(w, i // columns, i % columns)
         row = layout(w, False, gap=4)
         label(row, k, 12, GRAY, stretch=3)
         label(row, pretty(v), 12, INK, 600, 2).setAlignment(
@@ -261,6 +274,14 @@ class RunPage(QWidget):
         else:
             s = self.state
         self.run, self.group, self.state = run, g, s
+        history_stamp = (s.id, s.revision, len(s.history), s.batch)
+        if history_stamp != getattr(self, "_history_stamp", None):
+            self._history_stamp = history_stamp
+            self.readings = tuple(
+                k
+                for k in ("rss", "vram", "cpu")
+                if any(finite(point.get(k)) for point in reversed(s.history))
+            )
         self.past.setVisible(bool(s.prior))
         self.online = g.status == "live"
         self.source = src
@@ -355,9 +376,9 @@ class Monitor(RunPage):
             tuple(self.tags),
             bool(s.cfg["items"]),
             s.cfg["log"],
-            bool(s.history),
+            (bool(s.history), self.readings),
             bool(s.log.lines),
-            len(s.versions),
+            s.versions[-1]["version"] if s.versions else 0,
             self.online,
             s.cfg["enabled"],
             s.batch,
@@ -416,24 +437,40 @@ class Monitor(RunPage):
         grid.setSpacing(10)
         grid.setContentsMargins(0, 0, 0, 0)
         self.body.addLayout(grid, 1)
-        for i, setup in enumerate(
-            (self.metrics, self.resource, self.logs, self.health)
-        ):
+
+        def panel(setup, row, col=0, span=1):
             widget = QWidget()
             widget.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-            grid.addWidget(
-                widget, i if self.narrow else i // 2, 0 if self.narrow else i % 2
-            )
+            grid.addWidget(widget, row, col, span, 1)
             card = frame(layout(widget), "card", True, (14, 10, 14, 10), 7, 1)
             setup(card)
+
+        # Only plots and actual file contents should stretch. Short status
+        # messages stay compact and can become full panels on the next sample.
+        if self.narrow:
+            for i, setup in enumerate(
+                (self.metrics, self.resource, self.logs, self.health)
+            ):
+                panel(setup, i)
+            grid.setRowStretch(0, 1)
+            if s.log.lines:
+                grid.setRowStretch(2, 1)
+            return
         grid.setColumnStretch(0, 7)
-        if not self.narrow:
-            grid.setColumnStretch(1, 4)
-            grid.setRowStretch(0, 5 if self.tags else 3)
-            grid.setRowStretch(1, 4 if s.log.lines else 3)
+        grid.setColumnStretch(1, 4)
+        if not s.log.lines:
+            panel(self.metrics, 0, span=3)
+            panel(self.resource, 0, 1)
+            panel(self.health, 1, 1)
+            panel(self.logs, 2, 1)
+            grid.setRowStretch(0 if self.readings else 1, 1)
         else:
-            for i in range(4):
-                grid.setRowStretch(i, 1)
+            panel(self.metrics, 0)
+            panel(self.resource if self.readings else self.health, 0, 1)
+            panel(self.logs, 1)
+            panel(self.health if self.readings else self.resource, 1, 1)
+            grid.setRowStretch(0, 5 if self.tags else 3)
+            grid.setRowStretch(1, 4)
 
     def metrics(self, box):
         head = heading(box, "训练指标", "chart")
@@ -534,7 +571,7 @@ class Monitor(RunPage):
             button(
                 head, "", lambda: self.configure(1), "icon", "controls", tr("选择进程")
             ).setEnabled(self.online)
-        if not s.history:
+        if not self.readings:
             line(box)
             self.wait_resource = label(box, "", 14, INK, 600, wrap=True)
             self.reason = label(box, "", 12, GRAY, wrap=True)
@@ -549,6 +586,8 @@ class Monitor(RunPage):
             ("rss", "内存 RSS", TEAL),
             ("cpu", "CPU 占用", VIOLET),
         ):
+            if k not in self.readings:
+                continue
             row = frame(box, stretch=1)
             field = frame(row, vertical=True, gap=2)
             label(field, tr(title), 12, GRAY)
@@ -625,7 +664,10 @@ class Monitor(RunPage):
                 "link",
                 "clock",
             )
-            param_grid(box, s.params)
+            if not self.narrow and not s.log.lines and not self.readings:
+                param_grid(box, s.params, 7, columns=1)
+            else:
+                param_grid(box, s.params)
         else:
             if self.live:
                 button(
@@ -688,13 +730,13 @@ class Monitor(RunPage):
         for i, (_, plot, col) in enumerate(self.tiles):
             seq = seqs[i]
             plot.data([(self.selected[i], col, raw_points(seq, self.period, False))])
-        for k, (_, plot, col) in self.series.items():
-            values = list(s.history)
+        if self.series:
+            values = s.history
             if self.period:
-                values = [
-                    x for x in values if x["stamp"] >= values[-1]["stamp"] - self.period
-                ]
-            plot.data([(k, col, trace(values, k, s.cfg["interval"]))])
+                lower = values[-1]["stamp"] - self.period
+                values = [x for x in values if x["stamp"] >= lower]
+            for k, (_, plot, col) in self.series.items():
+                plot.data([(k, col, trace(values, k, s.cfg["interval"]))])
         self.position()
 
     def position(self):
@@ -740,7 +782,7 @@ class Monitor(RunPage):
                 10, s.cfg["interval"] * 2
             )
             for k, (v, plot, _) in self.series.items():
-                val = row[k] if valid else None
+                val = row.get(k) if valid else None
                 v.setText(
                     f"{val:.1f}" + (" %" if k == "cpu" else " GiB")
                     if finite(val)
@@ -841,7 +883,9 @@ class Monitor(RunPage):
         if not self.series:
             self.wait_resource.setText(
                 tr(
-                    "归档内没有关联进程采样"
+                    "没有有效的进程资源读数"
+                    if s.history
+                    else "归档内没有关联进程采样"
                     if offline
                     else "等待进程采样"
                     if bound
@@ -896,6 +940,10 @@ class Monitor(RunPage):
                 if unknown
                 else tr("未启用")
                 if not any(s.cfg[k] for k in ("vram", "rss", "cpu"))
+                else tr("未归档")
+                if offline and not running
+                else tr("未关联")
+                if not bound
                 else tr("等待采样")
                 if not running
                 else tr("持续检查")
@@ -928,9 +976,18 @@ class Monitor(RunPage):
             if s.cfg["archive_log"]
             else tr("仅查看，不保存正文")
         )
+        if self.live:
+            following = self.follow and self.wall is None
+            caption = tr("暂停跟随" if following else "继续跟随")
+            if self.pause_log.text() != caption:
+                self.pause_log.setText(caption)
+                self.pause_log.setAccessibleName(caption)
+                self.pause_log.setIcon(icon("pause" if following else "play", BLUE))
         if self.wall is not None:
             records = s.log.nearby(self.wall)
-            self.log_edit.setPlainText(present_text(records))
+            text = present_text(records)
+            if self.log_edit.toPlainText() != text:
+                self.log_edit.setPlainText(text)
             self.log_hint.setText(
                 tr("按接收时间定位") if records else tr("该时段没有已读日志")
             )
@@ -950,9 +1007,6 @@ class Monitor(RunPage):
                 + "  ·  "
                 + tr("{0} 行新增").format(max(0, s.log.serial - self.log_serial))
             )
-        if self.live:
-            self.pause_log.setText(tr("暂停跟随" if self.follow else "继续跟随"))
-            self.pause_log.setIcon(icon("pause" if self.follow else "play", BLUE))
 
     def pause(self):
         if self.live and self.follow and self.wall is None:
@@ -960,6 +1014,9 @@ class Monitor(RunPage):
             self.update_log()
 
     def toggle_follow(self):
+        if self.wall is not None:
+            self.latest()
+            return
         self.follow = not self.follow
         self.update_log()
 
@@ -1026,5 +1083,6 @@ class Monitor(RunPage):
             self.play.setText(tr("暂停"))
 
     def hideEvent(self, event):
-        self.timer.stop()
+        if self.timer.isActive():
+            self.toggle()
         super().hideEvent(event)

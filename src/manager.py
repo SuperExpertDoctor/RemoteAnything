@@ -327,6 +327,56 @@ class EndpointText(QPushButton):
         self.setText(fm.elidedText(s, Qt.ElideMiddle, size).replace("&", "&&"))
 
 
+class ConnectionGuide(QScrollArea):
+    """Keep the first connection actionable even without a saved endpoint."""
+
+    def __init__(self, w, *, manager=False):
+        super().__init__()
+        self.setWidgetResizable(True)
+        content = QWidget()
+        self.setWidget(content)
+        content.setAutoFillBackground(False)
+        outside = layout(content, pad=0)
+        outside.addStretch()
+        box = frame(outside, vertical=True, pad=(2, 10, 2, 10), gap=12, stretch=1)
+        box.parentWidget().setMaximumWidth(590)
+        outside.addStretch()
+        box.addStretch()
+        mark = label(box, "")
+        mark.setPixmap(icon("server", BLUE, 38).pixmap(38, 38))
+        mark.setAlignment(Qt.AlignCenter)
+        heading = label(box, tr("连接第一台服务器"), 18, INK, 650, wrap=True)
+        heading.setAlignment(Qt.AlignCenter)
+        desc = label(
+            box, tr("保存的连接会显示在这里，方便下次直接访问。"), 13, GRAY, wrap=True
+        )
+        desc.setAlignment(Qt.AlignCenter)
+        box.addSpacing(4)
+        for glyph, title, message in (
+            ("network", "SSH 连接", "填写主机地址、用户名和 SSH 端口。"),
+            ("key", "身份验证", "使用密码或私钥登录。可在密码库设置中管理凭据。"),
+            ("layers", "服务器工作区", "连接后可监控资源、打开终端和传输文件。"),
+        ):
+            row = frame(box, "settingGroup", pad=(12, 9, 12, 9), gap=12)
+            image = label(row, "")
+            image.setPixmap(icon(glyph, BLUE, 19).pixmap(19, 19))
+            info = frame(row, vertical=True, gap=3, stretch=1)
+            label(info, tr(title), 13, INK, 600, wrap=True)
+            label(info, tr(message), 12, GRAY, wrap=True)
+        links = frame(box, gap=6)
+        links.addStretch()
+        self.begin = button(
+            links,
+            tr("填写连接信息"),
+            lambda: w.home(True),
+            "primary" if manager else "link",
+            "right",
+        )
+        button(links, tr("密码库"), lambda: settings(w, "密码库"), "link", "key")
+        links.addStretch()
+        box.addStretch()
+
+
 class Login(QWidget):
     """One clickable row per endpoint. Grouping lives only in the manager."""
 
@@ -339,16 +389,15 @@ class Login(QWidget):
         row = frame(outer, gap=0, stretch=1)
         side = frame(row, "entry", True, 18, 12)
         label(side, tr("我的服务器"), 19, INK, 700)
-        label(
+        self.hint = label(
             side,
             tr("点击地址填入配置或进入工作区，在服务器管理中编辑连接。"),
             13,
             GRAY,
             wrap=True,
         )
-        self.empty = label(
-            side, tr("暂无连接记录。连接时可选择保存配置。"), 13, GRAY, wrap=True
-        )
+        self.empty = ConnectionGuide(w)
+        side.addWidget(self.empty, 1)
         self.listing = QTreeWidget()
         self.listing.setHeaderHidden(True)
         self.listing.setRootIsDecorated(False)
@@ -374,6 +423,7 @@ class Login(QWidget):
         scroll.setWidgetResizable(True)
         w.form = EntryForm(w)
         scroll.setWidget(w.form)
+        w.form.setAutoFillBackground(False)
         self.form_area = scroll
         panel.addWidget(scroll, 1)
         w.entry_split = split_layout(w, "login", row, [565, 635])
@@ -409,6 +459,8 @@ class Login(QWidget):
         w = self.w
         w.form.suggest()
         self.empty.setVisible(not w.nodes)
+        self.hint.setVisible(bool(w.nodes))
+        self.listing.setVisible(bool(w.nodes))
         sig = tuple((n, identity(n.server), n.server.name, n.archived) for n in w.nodes)
         if sig != self.signature:
             self.signature = sig
@@ -428,7 +480,7 @@ class Login(QWidget):
                 strip = layout(row, pad=(6, 4, 2, 5), gap=4)
                 box = frame(strip, vertical=True, gap=0, stretch=1)
                 key = label(box, s.name, 14, INK, 650, 1)
-                key.setProperty("verbatim", True)
+                visual.FittedName(key, s.name)
                 key.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
                 details = EndpointText(text, f"{s.user}@{s.host}:{s.ssh}")
                 details.clicked.connect(
@@ -517,7 +569,13 @@ class Manager(QWidget):
             top, tr("连接所选"), self.open_selected, "primary", "power"
         )
         body = frame(outer, gap=0, stretch=1)
+        placeholder = frame(body, "card", True, (18, 12, 18, 10), 6, 1)
+        self.empty = ConnectionGuide(w, manager=True)
+        self.begin = self.empty.begin
+        placeholder.addWidget(self.empty, 1)
         panes = frame(body, vertical=True, gap=0, stretch=1)
+        self.panes = panes.parentWidget()
+        self.placeholder = placeholder.parentWidget()
         tree = frame(panes, "card", True, (18, 12, 18, 10), 6)
         tree.parentWidget().setMinimumHeight(138)
         title = frame(tree, gap=12)
@@ -533,8 +591,6 @@ class Manager(QWidget):
         self.area.setWidget(self.map)
         self.map.setAutoFillBackground(False)
         tree.addWidget(self.area, 1)
-        self.empty = label(tree, tr("暂无服务器"), 16, GRAY, 600, 1, True)
-        self.empty.setAlignment(Qt.AlignCenter)
         bottom = frame(panes, "card", True, (18, 12, 18, 8), 7)
         bottom.parentWidget().setMinimumHeight(122)
         row = frame(bottom)
@@ -668,10 +724,10 @@ class Manager(QWidget):
             with QSignalBlocker(self.table):
                 self.build_table()
             self.choose([], False)
-            self.area.setVisible(bool(self.order))
-            self.empty.setVisible(not self.order)
-            self.hint.setVisible(bool(self.order))
-            self.empty.setText(tr("暂无服务器\n\n点击「新建连接」添加 SSH 服务器"))
+            self.panes.setVisible(bool(self.order))
+            self.placeholder.setVisible(not self.order)
+            self.connect.setVisible(bool(self.order))
+            self.add.setVisible(bool(self.order))
         status = (
             visual.DARK,
             tuple(
