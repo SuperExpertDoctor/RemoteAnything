@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from bisect import bisect_left
 from PySide6.QtCore import QAbstractTableModel, QRectF, Qt, QModelIndex, Signal
-from PySide6.QtGui import QPainter, QPen
+from PySide6.QtGui import QFont, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QHeaderView,
@@ -50,7 +50,7 @@ class Model(QAbstractTableModel):
         on = step == self.step
         if role in (Qt.DisplayRole, Qt.AccessibleTextRole):
             if j == 0:
-                return ("●  " if on else "") + self.view.data.checkpoint(step, ",")
+                return self.view.data.checkpoint(step, ",")
             return self.view.display(self.cols[j - 1], step)
         if role == Qt.TextAlignmentRole:
             return int(Qt.AlignVCenter | (Qt.AlignRight if j else Qt.AlignLeft))
@@ -96,6 +96,7 @@ class Cells(QStyledItemDelegate):
             TEAL if on else INK if index.column() else BLUE,
             on,
             Qt.AlignRight if index.column() else Qt.AlignLeft,
+            elide=Qt.ElideMiddle if index.column() else Qt.ElideRight,
         )
         painter.restore()
 
@@ -152,8 +153,13 @@ class StepTable(QTableView):
         self.setFixedHeight(self.height_hint)
         self.setMinimumWidth(24)
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
-        metrics = self.fontMetrics()
-        self.widths = [max(78, metrics.horizontalAdvance(f"{view.steps[-1]:,}") + 43)]
+        # Size for the selected row's actual paint font. The active stripe
+        # is drawn outside the text, so moving the cursor cannot hide a step.
+        cell_font = QFont(self.font())
+        cell_font.setPixelSize(12 if compact else 13)
+        cell_font.setWeight(QFont.DemiBold)
+        metrics = QFontMetrics(cell_font)
+        self.widths = [max(78, metrics.horizontalAdvance(f"{view.steps[-1]:,}") + 32)]
         if view.data.labels:
             from itertools import islice
 
@@ -161,7 +167,7 @@ class StepTable(QTableView):
                 self.widths[0],
                 min(
                     206,
-                    40
+                    32
                     + max(
                         metrics.horizontalAdvance(view.data.checkpoint(s, ","))
                         for s in islice(view.data.labels, 30)

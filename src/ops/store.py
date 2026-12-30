@@ -27,6 +27,7 @@ def clock(t):
 
 SCHEMA = """
 PRAGMA auto_vacuum=INCREMENTAL;
+BEGIN;
 CREATE TABLE IF NOT EXISTS proc(
   id INTEGER PRIMARY KEY, ident TEXT UNIQUE, job TEXT, uid INTEGER, pid INTEGER,
   name TEXT, owner TEXT, cwd TEXT, member TEXT, script TEXT, origin TEXT, evidence TEXT,
@@ -77,6 +78,8 @@ def database(path, readonly=False):
     db.create_function("card_count", 1, lambda x: len(json.loads(x)) if x else None)
     try:
         if not readonly:
+            # Start one transaction for the schema and migrations. Committing each
+            # DDL separately makes first use slow and can leave a partial store.
             db.executescript(SCHEMA)
             if "tokens" not in {
                 r["name"] for r in db.execute("PRAGMA table_info(events)")
@@ -111,12 +114,16 @@ def database(path, readonly=False):
                        cpu_span=CASE WHEN cpu IS NOT NULL THEN span ELSE 0 END,
                        rss_n=CASE WHEN rss IS NOT NULL THEN n ELSE 0 END,
                        vram_n=CASE WHEN vram IS NOT NULL THEN n ELSE 0 END,raw=(n=1)""")
-                db.executescript("""
-                    CREATE INDEX IF NOT EXISTS s_job ON sample(j,t) WHERE j IS NOT NULL;
-                    CREATE INDEX IF NOT EXISTS p_entity ON proc(entity,kind,last);
-                    CREATE INDEX IF NOT EXISTS p_role ON proc(kind,last,id);
-                    PRAGMA user_version=1;
-                """)
+                # A second executescript would commit the schema prematurely.
+                db.execute(
+                    "CREATE INDEX IF NOT EXISTS s_job ON sample(j,t) WHERE j IS NOT NULL"
+                )
+                db.execute(
+                    "CREATE INDEX IF NOT EXISTS p_entity ON proc(entity,kind,last)"
+                )
+                db.execute("CREATE INDEX IF NOT EXISTS p_role ON proc(kind,last,id)")
+                db.execute("PRAGMA user_version=1")
+            db.commit()
             if os.name != "nt":
                 os.chmod(path, 0o600)
         db.execute("PRAGMA cache_size=-2048")

@@ -144,6 +144,22 @@ class History(unittest.TestCase):
     def insert(self, t, rows, ok=True):
         store.ingest(self.p, rows, t, ok, d.DEFAULTS)
 
+    def test_interrupted_audit_schema_cannot_leave_partial_setup(self):
+        import sqlite3
+
+        with store.database(self.p.with_suffix(".ready")) as db:
+            self.assertFalse(db.in_transaction)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 1)
+        db = sqlite3.connect(self.p)
+        self.addCleanup(db.close)
+        db.execute("CREATE TABLE events(id TEXT)")
+        with self.assertRaises(sqlite3.OperationalError):
+            with store.database(self.p):
+                self.fail("The existing table is missing its status column")
+        tables = db.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        self.assertEqual([row[0] for row in tables], ["events"])
+        self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 0)
+
     def test_history_export(self):
         r = rows(100)
         self.insert(100, r)

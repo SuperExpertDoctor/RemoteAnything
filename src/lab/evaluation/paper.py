@@ -65,14 +65,14 @@ def paint(writer, p, view, step, path, cancel):
         put(
             20,
             15,
-            inner - 170,
+            inner - 330,
             32,
             data.name + "  /  " + tr("模型评估报告"),
             22,
             INK,
             True,
         )
-        put(inner - 147, 16, 168, 30, f"Step {step:,}", 16, TEAL, True, Qt.AlignRight)
+        put(inner - 307, 16, 328, 30, f"Step {step:,}", 16, TEAL, True, Qt.AlignRight)
         put(
             20,
             50,
@@ -169,7 +169,11 @@ def paint(writer, p, view, step, path, cancel):
             continue
         for offset in range(0, len(group.columns), 7):
             cols = group.columns[offset : offset + 7]
-            span = (inner - 118) / len(cols)
+            # Reserve the full numeric step even for a 64-bit checkpoint.
+            step_width = max(
+                155 if data.labels else 118, 10 * len(str(view.steps[-1])) + 28
+            )
+            span = (inner - step_width) / len(cols)
             pos = 0
             while pos < len(view.steps):
                 if y + 116 > bottom:
@@ -185,7 +189,7 @@ def paint(writer, p, view, step, path, cancel):
                 put(32, y, 106, 33, "Step", 12, GRAY, True)
                 for j, c in enumerate(cols):
                     put(
-                        131 + j * span,
+                        13 + step_width + j * span,
                         y,
                         span - 7,
                         33,
@@ -201,10 +205,19 @@ def paint(writer, p, view, step, path, cancel):
                     if s == step:
                         p.fillRect(QRectF(20, y, inner, 32), QColor("#E5F7F2"))
                     ink = TEAL if s == step else INK
-                    put(32, y, 102, 32, view.data.checkpoint(s), 13, ink, s == step)
+                    text(
+                        p,
+                        QRectF(32, y, step_width - 20, 32),
+                        data.checkpoint(s),
+                        13,
+                        ink,
+                        s == step,
+                        printing=True,
+                        elide=Qt.ElideRight,
+                    )
                     for j, c in enumerate(cols):
                         put(
-                            131 + j * span,
+                            13 + step_width + j * span,
                             y,
                             span - 7,
                             32,

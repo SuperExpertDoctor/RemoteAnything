@@ -3085,7 +3085,7 @@ MESSAGES.update({
     "最佳验证":"Best validation",
     "同一检查点的名称不一致":"Conflicting labels for the same checkpoint",
     "长表含未识别的字段，请确认 Tag 和数值列":"Unknown fields in the long table. Check tag and value columns.",
-    "达到未成功": "Reached, not solved",
+    "达到未成功": "Reached only",
     "未达到": "Unreached",
     "缺少同一步的计数或总量为零": "Missing counts at this step or total is zero",
     "暂无读数": "No observations",

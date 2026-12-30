@@ -32,7 +32,12 @@ class DataPresentationTests(unittest.TestCase):
         args = ["RemoteAnything", "--tray"]
         self.assertEqual(
             gui_arguments(args, "win32", ""),
-            ["RemoteAnything", "--tray", "--webEngineArgs", "--disable-gpu-rasterization"],
+            [
+                "RemoteAnything",
+                "--tray",
+                "--webEngineArgs",
+                "--disable-gpu-rasterization",
+            ],
         )
         self.assertEqual(args, ["RemoteAnything", "--tray"])
         for system in ("linux", "darwin"):
@@ -85,6 +90,42 @@ class LayoutTests(unittest.TestCase):
         self.w.resize(1250, 735)
         self.w.show()
         self.w.timer.stop()
+        self.app.processEvents()
+
+    def test_selected_checkpoint_keeps_its_step_and_validation_label(self):
+        from PySide6.QtGui import QFont, QFontMetrics
+        from lab.evaluation.model import View, default_report
+        from lab.evaluation.sources import parse_table
+        from lab.evaluation.widgets import StepTable
+
+        for compact in (False, True):
+            for step, label in (
+                (7, "最佳验证"),
+                (95000, "Best validation"),
+                (2**63 - 1, "长标签" * 20),
+            ):
+                data = parse_table(
+                    f"Step,step_label,reward\n0,Base,0\n{step},{label},1"
+                )[0]
+                view = View(data, default_report(data))
+                table = StepTable(view, view.visible_columns(0), 0, compact=compact)
+                table.setAttribute(Qt.WA_DontShowOnScreen)
+                table.resize(380, table.height())
+                table.show()
+                self.app.processEvents()
+                table.pick(step)
+                row = table.model().index(1, 0)
+                self.assertEqual(row.data(), f"{step:,} · {label}")
+                font = QFont(table.font())
+                font.setPixelSize(12 if compact else 13)
+                font.setWeight(QFont.DemiBold)
+                needed = f"{step:,}" if len(label) > 30 else row.data()
+                self.assertGreaterEqual(
+                    table.columnWidth(0) - 20,
+                    QFontMetrics(font).horizontalAdvance(needed),
+                )
+                table.close()
+                table.deleteLater()
         self.app.processEvents()
 
     def tearDown(self):
@@ -204,7 +245,8 @@ class LayoutTests(unittest.TestCase):
         self.assertGreater(scroll.verticalScrollBar().maximum(), 0)
         self.assertEqual(scroll.horizontalScrollBar().maximum(), 0)
         button = next(
-            b for b in scroll.findChildren(QAbstractButton)
+            b
+            for b in scroll.findChildren(QAbstractButton)
             if b.accessibleName() == name + "0"
         )
         self.assertIn("…", button.text())

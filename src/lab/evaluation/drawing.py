@@ -19,7 +19,16 @@ def ramp(color, alpha=255, printable=False):
 
 
 def text(
-    p, r, caption, px=13, color=INK, bold=False, align=Qt.AlignLeft, printing=False
+    p,
+    r,
+    caption,
+    px=13,
+    color=INK,
+    bold=False,
+    align=Qt.AlignLeft,
+    printing=False,
+    *,
+    elide=Qt.ElideMiddle,
 ):
     p.save()
     font = QFont(p.font())
@@ -30,9 +39,7 @@ def text(
     p.drawText(
         r,
         align | Qt.AlignVCenter,
-        p.fontMetrics().elidedText(
-            str(caption), Qt.ElideMiddle, max(0, round(r.width()))
-        ),
+        p.fontMetrics().elidedText(str(caption), elide, max(0, round(r.width()))),
     )
     p.restore()
 
