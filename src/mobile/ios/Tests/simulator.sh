@@ -37,6 +37,20 @@ capture() {
   local pid
   pid=$(xcrun simctl launch --terminate-running-process "$target" "$bundle" -demo -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN "$@" | awk '{print $NF}')
   local shot="$out/$device/$name.png" retry=0
+  if [[ "$name" == evaluation ]]; then
+    local data
+    data=$(xcrun simctl get_app_container "$target" "$bundle" data)
+    for _ in {1..60}; do
+      if [[ -f "$data/tmp/checked-evaluation-$pid" ]]; then break; fi
+      kill -0 "$pid" || break
+      sleep 1
+    done
+    if [[ ! -f "$data/tmp/checked-evaluation-$pid" ]]; then
+      xcrun simctl io "$target" screenshot "$shot"
+      echo "::error::Could not verify both model evaluation checkpoints in WebKit."
+      exit 1
+    fi
+  fi
   if [[ "$name" == tablet ]]; then sleep 24; else sleep 11; fi
   while true; do
     xcrun simctl io "$target" screenshot "$shot"
@@ -60,9 +74,11 @@ for device in "${devices[@]}"; do
   xcrun simctl list devices available
   xcrun simctl bootstatus "$target" -b
   xcrun simctl install "$target" "$app"
+  xcrun simctl ui "$target" appearance light
   xcrun simctl status_bar "$target" override --time 09:41 --batteryState charged --batteryLevel 100
   if [[ "$device" == iPhone ]]; then
     capture resources -pane 0 -check-session-lifetimes
+    capture evaluation -check-evaluation
     capture training -pane 1
     capture terminal -pane 2
     capture files -pane 3
@@ -72,6 +88,7 @@ for device in "${devices[@]}"; do
     capture dark -pane 1
   else
     capture tablet -pane 1
+    capture evaluation -check-evaluation
   fi
   xcrun simctl shutdown "$target"
 done

@@ -162,6 +162,9 @@ final class Workspace: ObservableObject {
         if let i = flags.firstIndex(of: "-pane"), flags.count > i + 1, let p = Int(flags[i+1]) {
             s.pane = Pane(rawValue: p) ?? .resources
         }
+        #if DEBUG && targetEnvironment(simulator)
+        if flags.contains("-check-evaluation") { s.lab = .archive }
+        #endif
         append(s)
         notify("GPU 3 已空闲", host: host, simulated: true)
         if flags.contains("-notices") { showNotices = true }

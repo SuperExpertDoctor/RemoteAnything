@@ -8,6 +8,7 @@ import ImageIO
 let url = URL(fileURLWithPath: CommandLine.arguments[1])
 guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
       let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { exit(2) }
+let scene = CommandLine.arguments.last
 let w = 192, h = 360
 var pixels = [UInt8](repeating: 0, count: w * h)
 let populated = pixels.withUnsafeMutableBytes { memory -> Bool in
@@ -18,6 +19,11 @@ let populated = pixels.withUnsafeMutableBytes { memory -> Bool in
     ctx.draw(image, in: CGRect(x: 0, y: 0, width: CGFloat(w), height: CGFloat(h)))
     ctx.flush()
     let inner = memory.bindMemory(to: UInt8.self)[(w * 51)..<(w * (h - 51))]
+    // On the first cold launch SpringBoard can remain visible for several
+    // seconds. A dark wallpaper with bright icons passes a contrast check.
+    if scene == "resources" || scene == "evaluation" {
+        guard inner.lazy.filter({ $0 > 210 }).count > inner.count / 2 else { return false }
+    }
     return inner.lazy.filter { $0 < 170 }.prefix(100).count == 100 &&
         inner.lazy.filter { $0 > 100 }.prefix(100).count == 100
 }
@@ -26,8 +32,7 @@ guard populated else { exit(1) }
 // A training screen can contain its labels and cards while the chart tasks
 // are still preparing the downsampled lines. Look for the two run colors in
 // the plot area, away from the segmented control, server switcher and tabs.
-let scene = CommandLine.arguments.last
-if scene == "tablet" || scene == "training" || scene == "dark" {
+if scene == "tablet" || scene == "training" || scene == "dark" || scene == "resources" || scene == "evaluation" {
     let width = 512, height = 760
     var rgba = [UInt8](repeating: 0, count: width * height * 4)
     let ready = rgba.withUnsafeMutableBytes { buffer -> Bool in
@@ -48,6 +53,10 @@ if scene == "tablet" || scene == "training" || scene == "dark" {
                 }
             }
             return false
+        }
+        if scene == "resources" || scene == "evaluation" {
+            // Look below the toolbar for rendered series or usage bars.
+            return plotted(12..<500, 170..<658)
         }
         if scene == "tablet" {
             return plotted(12..<250, 240..<480) && plotted(262..<500, 240..<480)

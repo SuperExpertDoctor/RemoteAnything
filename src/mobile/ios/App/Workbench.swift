@@ -185,6 +185,11 @@ private struct LocalPanel: UIViewRepresentable {
                         "user":owner.page == .training ? s.host.user : "", "address":owner.page == .training ? s.host.host : "",
                         "port":owner.page == .training ? String(s.host.port) : ""]
             webView.callAsyncJavaScript("RA.start(type,host,path,jobs,control,source,inside,user,address,port)", arguments:args, in:nil, in:.page, completionHandler:nil)
+            #if DEBUG && targetEnvironment(simulator)
+            if s.remote.demo, owner.page == .archive, ProcessInfo.processInfo.arguments.contains("-check-evaluation") {
+                verifyEvaluationDemo(in: webView)
+            }
+            #endif
         }
         private func reply(_ id: Int, _ value: String = "null", _ error: String = "") {
             guard valid, id == pending else { return }
