@@ -121,6 +121,8 @@ def combo(box, items, current=None, callback=None, *, name="", width=None, stret
     c.setMinimumWidth(58)
     c.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
     if width:
+        # An Ignored policy reserves zero layout space for a fixed combo.
+        c.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Preferred)
         c.setFixedWidth(width)
     if name:
         c.setAccessibleName(tr(name))

@@ -18,7 +18,19 @@ from PySide6.QtWidgets import (
     QProgressBar,
 )
 from i18n import tr, language
-from visual import BLUE, GRAY, INK, RED, FittedName, button, frame, label, layout, line, clear
+from visual import (
+    BLUE,
+    GRAY,
+    INK,
+    RED,
+    FittedName,
+    button,
+    frame,
+    label,
+    layout,
+    line,
+    clear,
+)
 from training import cache
 from . import archive, views, index
 from .analysis import Group
@@ -30,6 +42,7 @@ PAGES = {
     "library": ("实验库", "layers"),
     "monitor": ("训练监控", "network"),
     "incidents": ("异常事件", "bell"),
+    "evaluation": ("模型评估", "research"),
     "analysis": ("数据分析", "chart"),
     "statistics": ("指标统计", "all"),
     "archives": ("实验归档", "archive"),
@@ -53,6 +66,7 @@ class Workspace(QWidget):
         self.section = "library"
         self.project = ""
         self.pivot_state = None
+        self.evaluation_state = None
         self.view = copy.deepcopy(self.book["draft"])
         self.selected = list(self.view.get("sources", []))
         self.focus = self.selected[0] if self.selected else None
@@ -226,6 +240,9 @@ class Workspace(QWidget):
         return group
 
     def want(self):
+        if self.section == "evaluation":
+            state = self.evaluation_state
+            return [state.key] if state and state.key in self.live else []
         if self.section == "analysis":
             return list(self.view.get("sources", self.selected))
         if self.section in ("monitor", "incidents"):
@@ -356,6 +373,8 @@ class Workspace(QWidget):
                 self.page.retire()
             if self.pivot_state:
                 self.pivot_state.evict()
+            if self.evaluation_state:
+                self.evaluation_state.evict()
             clear(self.main)
             self.page = None
             self.layout_key = None
@@ -365,6 +384,7 @@ class Workspace(QWidget):
         if hasattr(self.page, "retire"):
             self.page.retire()
         self.pivot_state = None
+        self.evaluation_state = None
         self.sampling.close()
         self.cancel.set()
         self.timer.stop()
@@ -425,6 +445,11 @@ class Workspace(QWidget):
             self.width() < 1100,
             self.width() < 950,
             self.height() < 680,
+            self.section == "evaluation"
+            and (
+                self.width() < (1030 if language() == "en" else 875),
+                self.width() >= (1270 if language() == "en" else 1110),
+            ),
             language(),
             self.w.theme,
             self.revision,
@@ -477,9 +502,14 @@ class Workspace(QWidget):
                 stretch=0,
             )
         for page, (title, glyph) in PAGES.items():
+            caption = (
+                "Evaluation"
+                if page == "evaluation" and language() == "en"
+                else tr(title)
+            )
             b = button(
                 box,
-                "" if compact else "  " + tr(title),
+                "" if compact else "  " + caption,
                 lambda p=page: self.navigate(p),
                 "selected" if self.section == page else "nav",
                 glyph,
@@ -572,6 +602,7 @@ class Workspace(QWidget):
     def set_project(self, value):
         self.project = value
         self.pivot_state = None
+        self.evaluation_state = None
         self.selected = []
         self.navigate("library")
 
@@ -580,6 +611,8 @@ class Workspace(QWidget):
 
         if hasattr(self.page, "retire"):
             self.page.retire()
+        if self.evaluation_state and self.section != "evaluation":
+            self.evaluation_state.evict()
         clear(self.main)
         self.main.setContentsMargins(
             *(
@@ -600,7 +633,11 @@ class Workspace(QWidget):
         )
         if self.error:
             label(self.main, self.error, 12, RED, wrap=True)
-        if self.section == "statistics":
+        if self.section == "evaluation":
+            from .evaluation.page import Page
+
+            page = Page(self)
+        elif self.section == "statistics":
             from .pivot.page import Page
 
             page = Page(self)
@@ -624,6 +661,14 @@ class Workspace(QWidget):
         self.main.addWidget(page, 1)
         page.buttons(header)
         page.refresh()
+
+    def start_evaluation(self, key):
+        from .evaluation.page import State
+
+        if not self.evaluation_state:
+            self.evaluation_state = State()
+        self.evaluation_state.select(key, self.run_choices.get(key, ""))
+        self.navigate("evaluation", [key])
 
     def start_statistics(self, keys=None):
         from .pivot.page import State

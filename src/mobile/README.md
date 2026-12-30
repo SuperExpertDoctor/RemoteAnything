@@ -7,6 +7,7 @@ Android 使用 Kotlin 和原生 View。HarmonyOS 使用 ArkTS、ArkUI 和 N-API�
 | 想做的事 | 操作 |
 |---|---|
 | 看一眼训练趋势 | 打开原生训练页。小窗或锁屏读数优先使用这条路径。 |
+| 查看单个模型的多个指标 | **实验库 → 模型评估**，选择运行，按检查点联动表格和趋势。 |
 | 对照多种指标 | 打开 **训练 → 综合看板**，选择实验、Tag 和 Step。支持标量、直方图与分布、图片、GIF 回放、文本、WAV 和超参数。[示例日志生成器](../examples/training_log.py) |
 | 复查归档或对比实验 | 连接后打开 **综合看板 → 实验库**。未连接时从服务器页打开 **本机实验库 · 离线分析**。 |
 | 检查配置差异 | 在文本卡片选 **自动展示 / 表格 / 原文**。同一 Tag 的多组 JSON 配置按字段对齐，支持只看差异、展开字段和放大搜索。 |
@@ -28,6 +29,14 @@ Android 使用 Kotlin 和原生 View。HarmonyOS 使用 ArkTS、ArkUI 和 N-API�
 本机实验库保存在应用私有目录，最多 32 组实验、24 个视图。指标与配置每组最多 1 MiB，单个权重最多 512 MiB，合计最多 1 GiB 和 192 个数据文件。中断后可从 **实验库 → 存储** 清理未引用文件。卸载或清除应用数据前请先导出所需结果。
 
 应用在前台时使用应用内提醒。后台系统通知需手动开启并授权，默认隐藏消息详情。系统暂停采样或回收应用后无法持续发送新提醒。
+
+### 模型评估
+
+从实验行点 **评估**，也可以在离线实验库直接点 **模型评估**。每次选择一个实验和一次运行。用 **示例数据 · 购物任务** 体验联动，或用 **粘贴** 导入 Excel 表格、CSV、TSV、JSON 记录或 JSONL。`eval_set` 区分评估集，`step_label` 保留检查点名称。粘贴的数据在离开此页时清除。
+
+- 手机默认按 **本步** 纵向列出读数，平板默认显示 **表格**。每组可以切换 **本步 / 表格 / 趋势**。轻点读数或列名追溯来源，缺失读数和零分母显示为 `—`。
+- 在 **组装指标** 中添加组、选择 Tag、修改列名与顺序，或设置分子分母。**顶部摘要** 最多固定三项读数，支持同一批任务内的成功率拆解。
+- 通过 **模板** 复用布局。数据来自看板快照、已归档的点或本次粘贴，抽样归档会明确标出。**导出** 提供含原始计数的 CSV 和横向 PDF，单次交换上限为 1 MiB。[示例与字段说明](https://superexpertdoctor.github.io/RemoteAnything.github.io/experiments.html#evaluation)
 
 ### 指标统计
 
@@ -97,9 +106,9 @@ gradle -p src/mobile/android :app:assembleDebug
 
 ## 构建 HarmonyOS
 
-**手机和平板**　RemoteAnything 1.14.0 的鸿蒙包名为 `io.github.superexpertdoctor.remoteanything`。下载[独立工程](https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.14.0/RemoteAnything-HarmonyOS-DevEco26-project.zip)并对照[鸿蒙校验清单](https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.14.0/SHA256SUMS-HarmonyOS-DevEco26.txt)。公开下载的 APP 和 HAP 均未签名。
+**手机和平板**　RemoteAnything 1.15.0 的鸿蒙包名为 `io.github.superexpertdoctor.remoteanything`。下载[独立工程](https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.15.0/RemoteAnything-HarmonyOS-DevEco26-project.zip)并对照[鸿蒙校验清单](https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.15.0/SHA256SUMS-HarmonyOS-DevEco26.txt)。公开下载的 APP 和 HAP 均未签名。
 
-1. 解压到短英文路径，用 DevEco Studio 打开 `Harmony-RemoteAything/DevEcoProject`。独立工程已用 DevEco Studio 26.0.1 验证，该工程使用 SDK 26.0.0，最低兼容 HarmonyOS 6.1.0（API 23），目标架构为 ARM64。另提供 [API 18 版工程与未签名包](https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.14.0/Harmony-RemoteAything.zip)。
+1. 解压到短英文路径，用 DevEco Studio 打开 `Harmony-RemoteAything/DevEcoProject`。独立工程已用 DevEco Studio 26.0.1 验证，该工程使用 SDK 26.0.0，最低兼容 HarmonyOS 6.1.0（API 23），目标架构为 ARM64。另提供 [API 18 版工程与未签名包](https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.15.0/Harmony-RemoteAything.zip)。
 2. 用 Previewer 打开 `entry/src/main/ets/pages/Index.ets`，可查看密码、密钥文件和粘贴密钥三种 SSH 登录方式。预览器使用模拟存储和原生接口，不连接服务器。调试包和发行包均使用真实接口。
 3. 真机调试时，在 **File → Project Structure → Project → Signing Configs** 配置[调试签名](https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/ide-signing-auto/)，选择匹配的设备并运行 `entry`。自行分发时，先将 `AppScope/app.json5` 改为自己注册的包名并重新构建。
 4. 发布时，DevEco Studio 26.0.0 及以上正式版可通过 **Build → Upload Product** 选择 Release APP 和云管理签名。该操作会上传软件包，提交审核需另行操作。详见[华为发布应用指南](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-Guides/ide-publish-app/)。

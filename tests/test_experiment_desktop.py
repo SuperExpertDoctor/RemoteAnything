@@ -87,6 +87,134 @@ class DesktopExperimentTests(unittest.TestCase):
         self.app.processEvents()
         self.tmp.cleanup()
 
+    def test_evaluation_real_log_linked_selection_edit_template_and_export(self):
+        from PySide6.QtWidgets import QAbstractButton
+        from lab.evaluation.editor import Editor
+        from lab.evaluation.model import load_templates
+        from lab.evaluation.page import Detail, DEMO
+        from lab.evaluation.exports import save
+        from lab.evaluation.widgets import StepTable
+
+        lab = self.lab
+        lab.start_evaluation(self.keys[0])
+        page = lab.page
+        state = page.state
+        self.wait(lambda: state.view and not page.busy)
+        self.assertEqual(state.view.steps, tuple(range(25)))
+        self.assertEqual(state.view.data.name, "Alpha")
+        self.assertEqual(state.step, 24)
+        self.assertEqual(self.w.training.lab_keys, set())
+        tables = [w for w in page.watchers if isinstance(w, StepTable)]
+        self.assertEqual(len(tables), 2)
+        table = tables[0]
+        cell = table.model().index(21, 0)
+        table.scrollTo(cell)
+        self.app.processEvents()
+        QTest.mouseClick(
+            table.viewport(),
+            Qt.LeftButton,
+            Qt.NoModifier,
+            table.visualRect(cell).center(),
+        )
+        self.assertEqual([t.data_model.step for t in tables], [21, 21])
+        QTest.keyClick(table, Qt.Key_Up)
+        self.assertEqual(state.step, 20)
+        page.position.setText("9999")
+        page.jump()
+        self.assertEqual(state.step, 20)
+        table.activate_index(table.model().index(17, 1))
+        self.wait(lambda: page.findChild(Detail))
+        self.assertTrue(page.in_dialog)
+        page.findChild(Detail).close()
+        self.assertFalse(page.in_dialog)
+        page.editor.click()
+        self.wait(lambda: page.findChild(Editor))
+        dlg = page.findChild(Editor)
+        dlg.resize(920, 690)
+        self.app.processEvents()
+        siblings = dlg.type.parentWidget().findChildren(QAbstractButton)
+        self.assertTrue(siblings)
+        for btn in siblings:
+            self.assertFalse(btn.geometry().intersects(dlg.type.geometry()))
+        dlg.name.setText("Quality")
+        dlg.create()
+        dlg.name.setText("Two metrics")
+        for i in range(dlg.available.count()):
+            dlg.available.item(i).setCheckState(Qt.Checked)
+        self.assertEqual(len(dlg.group.columns), 2)
+        dlg.order.setCurrentItem(dlg.order.topLevelItem(0))
+        first = dlg.group.columns[0].tag
+        dlg.move(1)
+        self.assertEqual(dlg.group.columns[1].tag, first)
+        dlg.change_view(True)
+        dlg.submit()
+        self.wait(lambda: not page.busy and len(state.draft.groups) == 3)
+        self.assertEqual(state.draft.groups[0].title, "Quality")
+        self.assertEqual(state.step, 17)
+        self.assertTrue(state.draft.groups[-1].trend)
+        with patch.object(QInputDialog, "getText", return_value=("paper", True)):
+            page.save_as()
+        self.assertIn("paper", load_templates(lab.root))
+        target = Path(self.tmp.name) / "results.pdf"
+        save(target, state.view, state.step)
+        self.assertTrue(target.read_bytes().startswith(b"%PDF"))
+        page.choose(DEMO)
+        page.pick(3)
+        self.assertEqual(state.view.outcomes(3), (18, 7, 75))
+        page.switch_path(1)
+        self.assertEqual(state.view.outcomes(3, 1), (18, 22, 60))
+        from lab.evaluation.sources import parse_table
+
+        page.imported(parse_table("Step,x\n3,1\n6,5\n7,8"))
+        self.wait(lambda: state.view and not page.busy)
+        page.set_range(5, 6)
+        self.wait(lambda: state.view and not page.busy)
+        self.assertEqual(state.view.steps, (6,))
+        self.assertEqual(len(state.external[0].lines["x"]), 3)
+        page.clear_import()
+        self.assertFalse(state.external)
+        lab.navigate("library")
+        self.assertIsNone(state.view)
+        self.assertTrue(page.dead)
+
+    def test_evaluation_live_run_isolation_and_pinned_step(self):
+        from types import SimpleNamespace
+
+        w, lab = self.w, self.lab
+        w.timer.stop()
+        key, (node, job) = next(iter(lab.live.items()))
+        node.state, node.conn = "在线", SimpleNamespace(transport=None)
+        try:
+            src = w.training.get(node, job)
+            src.loaded = True
+            src.next = time.monotonic() + 10000
+            src.points = {
+                ("A", "loss"): [(1, 100, 3), (2, 200, 2)],
+                ("B", "loss"): [(1, 100, 9)],
+            }
+            src.timestamp = 200
+            lab.start_evaluation(key)
+            page = lab.page
+            s = page.state
+            self.wait(lambda: s.view and not page.busy)
+            self.assertEqual(s.view.data.lines["loss"], {1: 3, 2: 2})
+            page.pick(1)
+            src.points["A", "loss"].append((3, 300, 1))
+            src.timestamp = 300
+            page.refresh()
+            self.wait(lambda: not page.busy and 3 in s.view.steps)
+            self.assertEqual(s.step, 1)
+            page.choose_run("B")
+            self.wait(lambda: not page.busy and s.view)
+            self.assertEqual(s.view.data.lines["loss"], {1: 9})
+            page.choose(self.keys[1])
+            page.choose(self.keys[2])
+            self.wait(lambda: not page.busy and s.view)
+            self.assertEqual(s.view.data.name, "Gamma")
+            self.assertEqual(s.view.data.lines["eval/score"][0], -2)
+        finally:
+            node.conn = None
+
     def test_live_without_scalars_then_late_log_and_separate_run(self):
         from types import SimpleNamespace
         from lab.run_dialogs import Config

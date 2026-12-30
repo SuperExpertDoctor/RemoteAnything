@@ -27,7 +27,7 @@ from i18n import change_language, language, tr
 from titlebar import TitleBar
 from visual import BLUE, GRAY, INK, button, frame, icon, label, layout, line, tone
 
-VERSION = "1.14.0"
+VERSION = "1.15.0"
 MODES = {
     "ask": "每次询问",
     "tray": "最小化到系统托盘",

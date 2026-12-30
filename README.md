@@ -25,7 +25,7 @@
 
 ## 下载与安装
 
-**v1.14.0**　[指标统计](#自定义多维统计表) · [全局实验库](#全局实验中心) · [多组指标对比](#一组指标一个视图) · [文本表格](#文本指标与配置对比) · [异常复核与成员管理](#共享服务器与异常复核) · [内置综合看板](#训练看板与实验对比) · [进程管理](#进程管理) · [Git 工作区](#git-graph) · [生成示例日志](src/examples/training_log.py)
+**v1.15.0**　[模型评估](#模型评估) · [指标统计](#自定义多维统计表) · [全局实验库](#全局实验中心) · [多组指标对比](#一组指标一个视图) · [文本表格](#文本指标与配置对比) · [异常复核与成员管理](#共享服务器与异常复核) · [内置综合看板](#训练看板与实验对比) · [进程管理](#进程管理) · [Git 工作区](#git-graph) · [生成示例日志](src/examples/training_log.py)
 
 | 平台 | 下载与使用 |
 | --- | --- |
@@ -107,6 +107,19 @@ Windows 安装包检测当前用户的正式安装记录。旧版本可更新，
 ![一次运行的 GPU 4 显存事件、当时的参数版本和日志片段，图中为演示数据](src/screenshots/run-incidents.png)
 
 [训练监控与数据来源](https://superexpertdoctor.github.io/RemoteAnything.github.io/experiments.html#monitor) · [复核一次异常](https://superexpertdoctor.github.io/RemoteAnything.github.io/experiments.html#incidents)
+
+### 模型评估
+
+想知道同一模型为什么更常到达正确位置，最终得分却没有提高，可以打开 **实验中心 → 模型评估**。先选一个实验和一次运行，再按检查点把任务结果、决策和效率放在同一页。点击实验库行末的 **… → 模型评估** 也能进入。
+
+![模型评估示例。Step 7 处有 46 个任务到达指定位置，其中 21 个成功。下方两组表格联动选中第 7 步，最佳验证标记仍在第 5 步。](src/screenshots/model-evaluation.png)
+
+1. 在来源中选 **示例数据 · 购物任务**，或从归档、当前 TensorBoard 标量和本地表格开始。可以直接[下载示例 CSV](src/examples/model-evaluation.csv)，也可以从 Excel 复制包含表头的数据后选择 **导入 → 粘贴表格**。
+2. 点 **组装指标**，选择多个 Tag，自定义分组、列名、顺序。选择 **新建比率** 设置分子、分母，并确认使用同一批任务。**顶部摘要** 可固定三项读数或添加多条成功率拆解路径。
+3. 选择 Step 后，摘要、各组表格和趋势图同步定位。点击列名或读数，可核对原始计数与来源。示例中 Step 7 的成功率为 `21 / 100 = 21%`，到达后的成功率为 `21 / 46 ≈ 45.65%`。切换成按下单拆解，分母变成 35，结果为 60%。
+4. **报告模板** 只保存字段、公式和布局。导出 CSV、Excel（含数据口径工作表）或 PDF 时使用当前运行的数据。归档从原始索引读取，在线来源只包含看板保留的点。缺失读数及零分母显示为 `—`，不会用上一步代填。
+
+需要多模型对比时使用 **数据分析**。需要按任务、模型或超参数计算均值、方差时使用 **指标统计**。[查看字段格式、示例和移动端说明](https://superexpertdoctor.github.io/RemoteAnything.github.io/experiments.html#evaluation)。
 
 ### 一组指标一个视图
 
@@ -410,14 +423,22 @@ python src/examples/training_log.py ./demo/tf-logs
 4. 在 **管理规则** 选择任务、进程或成员，添加条件，设置持续时间和冷却时间。可先试算，再启用。触发后打开 **异常事件**，核对实测值、阈值和规则版本。窗口打开时可点应用内提醒，最小化至任务栏或系统托盘后接收系统通知。打开通知只更新已读状态，事件可另行记录复核意见并处置。
 5. 在 **处置记录** 追溯处理结果。只有本客户端启动并明确授权的任务，才允许已授权规则在宽限期后请求正常退出。可在倒计时结束前取消。采样中断或目标身份变化会阻止自动处置。
 
-### 可选 AI 分析
+### 可选 AI 审核
 
-**默认关闭。** 人工复核、采样、规则和通知可独立使用。分析结果只供参考，模型没有执行命令或结束进程的权限。
+**默认关闭。** 人工复核、采样、规则和通知可独立使用。客户端校验模型返回的结构化结果，拒绝把模型输出作为命令执行。
 
 1. 桌面打开 [设置 → AI 管理](https://superexpertdoctor.github.io/RemoteAnything.github.io/settings.html#ai)，手机打开 [进程管理 → 齿轮 → AI 管理](https://superexpertdoctor.github.io/RemoteAnything.github.io/mobile.html#review)。各平台统一使用兼容 Chat Completions 的 HTTPS URL 和 API Key，旧版桌面 CLI 配置需要重新设置。
 2. 填写服务根地址（如 `https://api.example.com/v1`）或完整的 `/chat/completions` 地址。模型留空时会尝试从 `/models` 获取，服务不支持时手动填写。点击 **测试连接** 核对网络、凭据与实际模型响应。测试与正式请求都可能产生费用。
 3. 测试通过后主动打开 **启用 AI 管理**。桌面可选择系统凭据库或仅本次会话，移动端密钥仅在本次工作区使用。移动端还需点 **应用**。分析前会重新校验超过 5 分钟的连接测试结果。
-4. **持续异常时自动分析** 仅处理已授权的规则，关闭后可手动复核。**弹出 AI 分析结果** 默认关闭。分析发送数值证据、阈值与持续时间，桌面的分析偏好和规则草案描述也会发送给所选服务。请勿填写口令、私钥或个人信息。
+4. 在桌面选择审核模式，按规则授权。**弹出 AI 分析结果** 默认关闭。分析发送数值证据、阈值与持续时间，桌面的分析偏好和规则草案描述也会发送给所选服务。请勿填写口令、私钥或个人信息。
+
+| 桌面审核模式 | 事件如何处理 |
+| --- | --- |
+| 人工审核 | 每次由你决定，点击「分析事件」才请求模型。 |
+| AI 辅助审核 | 自动复核低风险事件，风险上升、证据不足、请求退出和需要人工确认的规则交给你处理。 |
+| 完全自主运行 | 自动复核低、中风险事件。持续高风险时，仅对启动时明确授权、匹配已授权规则的受管任务，在宽限期和身份复验通过后请求正常退出。 |
+
+切换模式会撤销待执行的自动处置。请先使用人工审核核实规则与数值，再按需授权。
 
 ## 远端文件与开发工具
 
@@ -568,6 +589,10 @@ python src/examples/training_log.py ./demo/tf-logs
 
 </details>
 
+### 桌面显示与动态壁纸
+
+在 **设置 → 常规设置** 打开 GPU 渲染，重启客户端后查看窗口合成状态。如果当前显卡或驱动不适合，可切回兼容模式。动态壁纸可使用本机 GIF、WebP 动画或静态 PNG、JPEG 等图片，支持调整强度与移除。
+
 ### 界面语言 · Language
 
 在 **设置 → 界面语言 / Language** 选择简体中文或 English。选择立即生效并会在下次启动时保留。也可在偏好设置里更改后点击「完成」。Linux 桌面如需显示中文，请安装支持中文的字体，例如 Noto Sans CJK SC。
@@ -643,10 +668,10 @@ python src/build.py --installers
 [linux-bin]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-linux-x86_64
 [ios-ipa]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-iOS-arm64-unsigned.ipa
 [ios-sim]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-iOS-Simulator-universal.zip
-[harmony-app]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.14.0/RemoteAnything-HarmonyOS-DevEco26-arm64-unsigned-APP.zip
-[harmony-project]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.14.0/RemoteAnything-HarmonyOS-DevEco26-project.zip
-[harmony-hap]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.14.0/RemoteAnything-HarmonyOS-DevEco26-arm64-unsigned.hap
-[harmony-check]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.14.0/SHA256SUMS-HarmonyOS-DevEco26.txt
+[harmony-app]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.15.0/RemoteAnything-HarmonyOS-DevEco26-arm64-unsigned-APP.zip
+[harmony-project]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.15.0/RemoteAnything-HarmonyOS-DevEco26-project.zip
+[harmony-hap]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.15.0/RemoteAnything-HarmonyOS-DevEco26-arm64-unsigned.hap
+[harmony-check]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/download/v1.15.0/SHA256SUMS-HarmonyOS-DevEco26.txt
 [mobile-check]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/SHA256SUMS-mobile.txt
 [android-apk]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-Android-debug.apk
 [android-sha]: https://github.com/SuperExpertDoctor/RemoteAnything/releases/latest/download/RemoteAnything-Android-debug.apk.sha256

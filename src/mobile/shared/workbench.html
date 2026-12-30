@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-Ag8Ysoe7BEXvpY7AVdfcZJhQeCP8IrQUTQp7a2ftTjo='; img-src blob: data:; media-src blob: data:; base-uri 'none'; form-action 'none'; frame-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-XTAwS1T9giiFDcqgfQTHZhHo78XvqMYbbZypwiwTM9k='; img-src blob: data:; media-src blob: data:; base-uri 'none'; form-action 'none'; frame-src 'none'">
 <title>RemoteAnything</title>
 <style>
 :root{color-scheme:light dark;--bg:#f3f6fc;--paper:#fff;--ink:#162949;--muted:#566987;--rule:#dce4f2;--brand:#3058e3;--tint:#ebf0ff;--ok:#037768;--bad:#ba2740;--soft:#e3f7f1;--danger:#ffedf1;--dark:#121e35;--f:15px}
@@ -446,6 +446,48 @@ button.opsIcon{padding:8px;min-width:43px}
 @media(max-width:360px){.pvLayout .caption{font-size:11px}.pvMain>.spread{flex-wrap:wrap}.pvLayout .rail button{font-size:12px}.pivotMatrix .pivotSide{min-width:85px}}
 @media(max-height:450px){.pvLayout{gap:3px}.pivotGrid{max-height:85vh}.pvStudio{gap:5px}}
 /* END TABLE STYLES */
+/* Linked checkpoint reports. Short and wide windows keep the same reading order. */
+.expTabs.evNav{display:grid;grid-template-columns:repeat(var(--ev-count),minmax(0,1fr))}
+.expTabs.evNav button{font-size:14px;padding:6px 3px;line-height:1.2}
+.evHead .flow{gap:4px}.evHead .flow button{font-size:14px;min-height:41px;padding:5px 8px}
+.evSources{display:grid;grid-template-columns:1.25fr 1fr;gap:8px}
+.evSources select,.evStep input{width:100%}
+.evStep{gap:4px}.evStep input{text-align:center}.evStep button{flex:none;padding:5px 10px;min-width:37px}
+.evSummary .spread>select{flex:0 1 auto;max-width:54%;min-width:112px}
+.evSummary .seg{overflow-x:auto}.evSummary .seg button{font-size:13px;padding:5px}
+.evTiles,.evPlots{display:grid;gap:7px;grid-template-columns:repeat(auto-fit,minmax(26%,1fr))}
+.evPlots{grid-template-columns:repeat(auto-fit,minmax(min(275px,100%),1fr))}
+button.evTile{padding:10px;text-align:left;background:var(--bg);border:1px solid transparent;line-height:1.4}
+button.evTile:active,.evRows button:active{border-color:var(--brand)}
+.evTileBody,.evAlias{display:flex;flex-direction:column;gap:4px}
+.evTileBody strong{color:var(--ok);font-size:19px;font-variant-numeric:tabular-nums}
+.evTile:nth-child(3n+2) strong{color:var(--brand)}.evTile:nth-child(3n+3) strong{color:#9059d5}
+.evPlot{display:block;width:100%;height:106px}.evTiles .evPlot{height:35px}
+.evShare{display:flex;height:9px;gap:0;overflow:hidden;border-radius:5px;background:var(--rule)}
+.evShare>div:nth-child(1){background:var(--ok)}.evShare>div:nth-child(2){background:#7d96f6}.evShare>div:nth-child(3){background:#adb9cd}
+.evRows,.evSelected{display:grid;gap:2px}
+.evSelected .row{gap:4px}.evSelected button:not(.grow){min-width:38px;padding:4px}
+.evSelected .grow{text-align:left}.evSelected>.row,.evRows>button{border-bottom:1px solid var(--rule);border-radius:0}
+.evValue{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(35px,.8fr) minmax(0,1.25fr);align-items:center;gap:6px}
+.evValue .evPlot{height:30px}.evValue>.clip{text-align:left;color:var(--ink)}
+.evValue>.digit{text-align:right;font-weight:650;font-size:14px}
+.evScroll{overflow:auto;border-radius:10px;overscroll-behavior-x:contain}
+.evTable{border-spacing:0;border-collapse:separate;width:100%;font-size:14px;text-align:right;font-variant-numeric:tabular-nums}
+.evTable :is(th,td){white-space:nowrap;background:var(--paper);border-bottom:1px solid var(--rule);padding:1px 5px;color:var(--ink)}
+.evTable th{background:var(--bg);color:var(--muted);font-weight:500}
+.evTable :is(th,td):first-child{position:sticky;left:0;text-align:left;border-right:1px solid var(--rule)}
+.evTable button.flat{font-size:inherit;padding:2px 4px;text-align:inherit;color:inherit;min-height:42px;max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.evTable td:first-child button.flat{color:var(--brand)}
+.evTable .evMark td{background:var(--soft);color:var(--ok);font-weight:650}
+.evError{font-size:13px;color:var(--bad)}.evError:empty{display:none}
+.evSelectList{max-height:52vh;overflow:auto}.evSelectList label{min-height:40px}
+@media(min-width:800px){.evHead{display:grid;grid-template-columns:1fr 1.12fr;align-items:center}.evHead>.note{grid-column:1/-1}.evTiles .evPlot{height:45px}}
+@media(max-width:640px){.expTabs.evNav:has(button:nth-child(6)){grid-template-columns:repeat(3,minmax(0,1fr))}.expTabs.evNav button{font-size:13px}.evSummary .spread{gap:5px}.evSummary .row{gap:5px}.evSummary .note{font-size:12px}.evTiles{gap:5px}.evTileBody strong{font-size:clamp(15px,4.5vw,20px)}button.evTile{padding:8px 6px}}
+@media(max-width:411px){.evHead>.spread{gap:4px}.evHead .flow{flex:1;justify-content:space-between;gap:0}.evHead .flow button{font-size:13px;padding:5px}.evSources{gap:5px}.evSources select{font-size:13px;padding:6px 3px}.evSummary .seg button{font-size:12px;padding:4px 1px}.evTable button.flat{padding:3px}.evValue{font-size:14px}}
+@media(max-width:339px){.expTabs.evNav{grid-template-columns:repeat(2,minmax(0,1fr))}.evHead .flow{flex-basis:100%}.evSources{grid-template-columns:1fr}.evSummary .evTiles{grid-template-columns:1fr}.evSummary .evTileBody{display:grid;grid-template-columns:1fr 1fr 1fr;align-items:center}.evSummary .evTileBody small{display:none}}
+@media(max-height:430px){.expTabs.evNav button{min-height:32px}.evHead,.evSummary{gap:6px;padding:8px}.evSummary .evPlot{display:none}.evTiles .evTile{padding:4px 8px}.evSummary .evTileBody{gap:0}}
+@media(min-width:800px){.evSummary.card{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);align-items:center;gap:9px}.evSummary>.evTiles,.evSummary>.evShare,.evSummary>.spread:not(:first-child),.evSummary>.note{grid-column:1/-1}.evSummary .evTileBody{display:grid;grid-template-columns:1fr 46%;align-items:center;text-align:left}.evSummary .evPlot{grid-column:2;grid-row:1/4}.evSummary .evTileBody strong{font-size:21px}.evSummary>.spread:first-child>select{min-width:140px}.evSummary>.spread:not(:first-child){justify-content:start;gap:24px}}
+.evAlias{text-align:left}
 </style>
 </head>
 <body>
@@ -2025,13 +2067,14 @@ const experiments=(()=>{
   const onlineBoard=()=>showingBoard()&&!isLocal()&&!archived;
   const present=(...children)=>content(panel,nav(),...children);
   function nav(){
-    const options=[['library','实验库'],['analysis','数据分析'],['statistics','指标统计']];
+    const options=[['library','实验库'],['evaluation','模型评估'],['analysis','数据分析'],['statistics','指标统计']];
     if(!isLocal()||archived)options.unshift(['board',archived?'复查看板':'综合看板'],['monitor',archived?'运行回放':'训练监控']);
     const bar=segment(options,tab,go);
-    bar.classList.add('expTabs');
+    bar.classList.add('expTabs','evNav');bar.style.setProperty('--ev-count',String(options.length));
     const current=selectedRecord();
     return stack(bar,tab==='board'&&current?
       spread(note('当前已选 '+current.runs.length+' 次运行'),flow(
+        btn('评估',()=>evaluation.start('live'),'flat'),
         btn('分析',()=>startAnalysis(['live']),'flat'),
         btn('归档到本机',()=>archiveSheet(current),'on'))):null);
   }
@@ -2113,6 +2156,7 @@ const experiments=(()=>{
     clearTimeout(timer);
     if(tab==='board'&&page!=='board'){++readId;clearMedia()}
     if(tab==='statistics')statistics.releaseData();
+    if(tab==='evaluation')evaluation.leave(page!=='evaluation');
     if(tab==='analysis'&&page!=='analysis'){collected=[];groups=[]}
     tab=page;window.scrollTo(0,0);feedback('');
     if(page==='board'){openTraining();return}
@@ -2121,7 +2165,8 @@ const experiments=(()=>{
     try{
       await catalog();
       if(token!==dataToken)return;
-      if(page==='statistics')await statistics.enter(token);
+      if(page==='evaluation')await evaluation.enter(token);
+      else if(page==='statistics')await statistics.enter(token);
       else if(page==='analysis'){
         if(!selected.length&&rows().length)selected=[rows()[0].id];
         await compare(token)
@@ -2171,7 +2216,7 @@ const experiments=(()=>{
         box('expSize',txt(current?'待归档':sizeText(record.bytes),'ink'),current?null:note(when(record.saved/1000))),
         box('expDo',btn('查看详情',async()=>details(await read(record)),'flat'),
           current?btn('归档',()=>archiveSheet(record),'on'):btn('复查看板',async()=>rewind(await read(record)),'on'),
-          btn('分析',()=>startAnalysis([record.id]),'main')));
+          btn('评估',()=>evaluation.start(record.id),'on'),btn('分析',()=>startAnalysis([record.id]),'main')));
       item.classList.add('expItem');item.classList.toggle('chosen',checked);
       return item;
     }
@@ -2482,6 +2527,687 @@ const experiments=(()=>{
   /* BEGIN PIVOT */
   // Tables store only a recipe. Resolve each cell to exactly one run before
   // applying a Step range. Never pool samples from unrelated runs or seeds.
+  // A report uses one model, one run and exact checkpoints. Templates never contain observations.
+  const evaluation=(()=>{
+    const smallScreen=matchMedia('(max-width:540px)');
+    smallScreen.addEventListener('change',()=>{if(tab==='evaluation'&&report&&live)render()});
+    const demoId=':example', pasteId=':pasted', modes=[['current','本步'],['table','表格'],['trend','趋势']];
+    const formats=[['pair','计数 / 总数'],['percent','百分比'],['both','计数 + 百分比']];
+    const title=c=>c.title||c.tag, copy=x=>JSON.parse(JSON.stringify(x)), pair=(tag,title='',base='',format=base?'both':'value')=>({tag,title,base,format});
+    const keys=c=>[c.tag,c.base].filter(Boolean), colKey=c=>JSON.stringify(keys(c));
+    const rateCols=p=>[pair(p.success,'任务成功率',p.total,'percent'),pair(p.stage,p.name+'率',p.total,'percent'),pair(p.success,'条件成功率',p.stage,'percent')];
+    const allColumns=p=>[...p.summary.picks,...p.summary.paths.flatMap(rateCols),...p.groups.flatMap(g=>g.columns)];
+    const clean=(s,max=80)=>typeof s==='string'&&s.trim()&&s.length<=max&&!/[\x00-\x1f\x7f]/.test(s);
+    const raw=x=>Number.isFinite(x)?String(Number(x.toPrecision(7))):'—';
+    const invalid=s=>{throw Error(s)};
+    function automatic(tags){
+      const bucket=new Map(),groups=[];
+      for(const tag of tags){
+        const at=tag.indexOf('/'),key=at>0?tag.slice(0,at).trim().slice(0,55)||'模型表现':'模型表现';
+        if(!bucket.has(key))bucket.set(key,[]);
+        bucket.get(key).push(pair(tag,at>0?tag.slice(at+1):tag));
+      }
+      let index=0;
+      while(groups.length<16&&[...bucket.values()].some(g=>g.length>index)){
+        for(const [k,list] of bucket){
+          if(index>=list.length)continue;
+          let label=k,n=1;
+          while(groups.some(g=>g.title===label))label=k+' · '+(++n);
+          const columns=list.slice(index,index+7);
+          if(unique(columns.map(title)).length!==columns.length)columns.forEach(c=>c.title='');
+          groups.push({title:label,columns,trend:false});
+          if(groups.length===16)break;
+        }
+        index+=7;
+      }
+      const picks=copy(groups.flatMap(g=>g.columns).slice(0,3));
+      if(unique(picks.map(title)).length<picks.length)picks.forEach(c=>c.title='');
+      return {groups,summary:{picks,paths:[]}};
+    }
+    function validate(d,p){
+      const bounded=(a,n,min=0)=>Array.isArray(a)&&a.length>=min&&a.length<=n;
+      if(!bounded(p?.groups,16,1)||!bounded(p.summary?.picks,3)||!bounded(p.summary.paths,8))invalid('模型评估模板格式无效');
+      if(!p.summary.picks.length&&!p.summary.paths.length)invalid('请设置核心指标或成功率拆解');
+      const names=new Set();
+      for(const g of p.groups){
+        if(!clean(g.title)||names.has(g.title))invalid('请检查分组名称是否为空或重复');
+        names.add(g.title);
+        if(!bounded(g.columns,12,1))invalid('每组需要 1 至 12 项指标');
+        if(unique(g.columns.map(title)).length!==g.columns.length)invalid('组内列名重复，请修改列名');
+      }
+      if(unique(p.summary.picks.map(colKey)).length!==p.summary.picks.length)invalid('核心指标不能重复');
+      if(unique(p.summary.paths.map(x=>x.name)).length!==p.summary.paths.length)invalid('请为不同路径设置不同名称');
+      for(const x of p.summary.paths){
+        if(!clean(x.name,48)||new Set([x.total,x.stage,x.success]).size!==3||![x.total,x.stage,x.success].every(k=>clean(k,2048)))invalid('请填写条件名称并选择三个不同的计数指标');
+      }
+      const tags=new Set(),checked=new Set();
+      for(const c of allColumns(p)){
+        if(!clean(title(c),2048)||!clean(c.tag,2048)||c.tag===c.base||!(c.base?formats.some(([v])=>v===c.format):c.format==='value'))invalid('请检查列名和指标定义');
+        for(const k of keys(c)){
+          if(!d.lines.has(k))invalid('缺少指标 · '+k);
+          tags.add(k);
+        }
+        if(!c.base||checked.has(colKey(c)))continue;
+        checked.add(colKey(c));
+        if(keys(c).some(k=>d.units.has(k)))invalid('比率需要原始计数');
+        const a=d.lines.get(c.tag),b=d.lines.get(c.base);
+        for(const [s,x] of a)if(x<0||b.get(s)<x)invalid('Step '+s+' · 分子超出范围 · '+c.tag);
+        for(const value of b.values())if(value<0)invalid('分母不能为负数');
+      }
+      const steps=unique([...tags].flatMap(k=>[...d.lines.get(k).keys()])).sort((a,b)=>a-b);
+      if(!steps.length)invalid('当前运行没有可用检查点');
+      return steps;
+    }
+    function example(){
+      const points=[[0,4,10,22,.12,7.2,68,3,1,42,30],[3,18,25,40,.37,5.5,39,14,4,63,22],
+        [5,24,38,44,.51,4.8,32,15,9,71,16],[7,21,46,35,.44,5.6,40,13,8,58,10]];
+      const tags=['task/success','task/reach','task/order','task/reward','task/steps','task/repeat','buy/now','buy/later','buy/ready','buy/early'];
+      const [ok,reach,order,reward,length,loop,now,later,ready,early]=tags,total='task/total';
+      const lines=new Map(tags.map((k,i)=>[k,points.map(a=>[a[0],a[i+1]])]));
+      lines.set(total,points.map(a=>[a[0],100]));
+      const groups=[
+        {title:'任务表现',trend:false,columns:[pair(ok,'成功任务',total,'pair'),pair(reach,'优质到达',total,'pair'),pair(order,'实际下单',total,'pair'),pair(reward,'平均回报'),pair(length,'平均步数'),pair(loop,'重复或循环')]},
+        {title:'购买决策',trend:false,columns:[pair(now,'立即买对'),pair(later,'稍后买对'),pair(ok,'到达后买对',reach),pair(ok,'购买后满分',order),pair(ready,'可满分时下单概率'),pair(early,'未满足时下单概率')]}
+      ];
+      return {id:demoId,name:'购物任务',host:'示例数据',runs:[{name:'固定验证集',lines,labels:new Map([[0,'基线'],[5,'最佳验证']]),units:new Set([loop,ready,early])}],
+        plan:{groups,summary:{picks:[pair(ok,'任务成功率',total,'percent'),pair(reward,'平均回报'),pair(length,'平均步数')],
+          paths:[{total,stage:reach,success:ok,name:'优质到达'},{total,stage:order,success:ok,name:'实际下单'}]}}};
+    }
+    function parseTextRows(text){
+      const s=text.trim().replace(/^\uFEFF/,''),out=[];
+      if(!s||s.length>block||sizeOf(s)>block)invalid('请粘贴 1 MiB 内的非空表格');
+      if(s[0]==='['||s[0]==='{'){
+        let value;
+        try{const all=JSON.parse(s);value=Array.isArray(all)?all:[all]}
+        catch(_){value=s.split(/\r?\n/).filter(s=>s.trim()).map(line=>JSON.parse(line))}
+        if(!Array.isArray(value))invalid('请使用 JSON 行或记录数组');
+        return value.map(obj=>{
+          if(!obj||Array.isArray(obj)||typeof obj!=='object')invalid('请使用带 Step 的 JSON 记录');
+          const r=new Map();
+          function append(x,prefix,depth){
+            if(depth>12)invalid('JSON 嵌套过深');
+            for(const [k,v] of Object.entries(x)){
+              const tag=prefix+k;
+              if(Array.isArray(v)||r.has(tag))invalid('请使用无重复名称的标量字段');
+              if(v&&typeof v==='object')append(v,depth===0&&k==='metrics'?'':tag+'/',depth+1);
+              else r.set(tag,v);
+            }
+          }
+          append(obj,'',0);return r;
+        });
+      }
+      const sep=s.split('\n',1)[0].includes('\t')?'\t':',';
+      let headers=[],line=[],quoted=false,field='';
+      for(let i=0;i<=s.length;i++){
+        const c=s[i]??'\n';
+        if(c==='"'){
+          if(quoted&&s[i+1]==='"'){field+='"';i++}else quoted=!quoted;
+        }else if(!quoted&&(c===sep||c==='\n')){
+          line.push(field.trim());field='';
+          if(c==='\n'){
+            if(!headers.length){
+              headers=line;
+              if(headers.length>4098||headers.some(h=>!h)||unique(headers).length!==headers.length)invalid('请检查表头');
+            }else if(line.some(Boolean)){
+              if(line.length!==headers.length)invalid('表格列数不一致');
+              out.push(new Map(headers.map((k,i)=>[k,line[i]])));
+            }
+            line=[];
+          }
+        }else field+=c;
+      }
+      if(quoted)invalid('引号没有配对');
+      return out;
+    }
+    function pasted(text,name,scope){
+      const runs=new Map();
+      let n=0;
+      for(const r of parseTextRows(text)){
+        const take=(keys,def='')=>{
+          const matches=[...r.keys()].filter(v=>keys.includes(v.toLowerCase()));
+          if(matches.length>1)invalid('重复的标识字段');
+          if(!matches.length)return def;
+          const v=r.get(matches[0]);r.delete(matches[0]);return String(v??'').trim()||def;
+        };
+        const ss=take(['step','检查点','步数']),step=Number(ss);
+        if(!/^\d+$/.test(ss)||!Number.isSafeInteger(step))invalid('Step 必须为非负整数');
+        const model=take(['model','模型'],name),run=take(['run_id','run','运行'],'.'),set=take(['eval_set','dataset','scope','评估集'],scope);
+        const k=JSON.stringify([model,run,set]);
+        if(!runs.has(k)){
+          if(runs.size>=32)invalid('最多导入 32 组运行');
+          runs.set(k,{name:[model,runName(run),set].filter(Boolean).join(' / '),model,run,scope:set,lines:new Map(),labels:new Map(),wide:new Set(),units:new Set()});
+        }
+        const d=runs.get(k);
+        const label=take(['step_label','checkpoint_label','检查点名称']);
+        if(label){
+          if(!clean(label)||d.labels.has(step)&&d.labels.get(step)!==label)invalid('请检查同一个 Step 的检查点名称');
+          d.labels.set(step,label);
+        }
+        if(r.has('tag')&&r.has('value')){
+          if([...r.keys()].some(k=>!['tag','value','wall_time','wall','wall_time_s','timestamp'].includes(k)))invalid('长表含未识别的字段');
+        }else{
+          if(d.wide.has(step))invalid('重复记录 · 请拆分不同运行或评估集');
+          d.wide.add(step);
+        }
+        const pairs=r.has('tag')&&r.has('value')?[[r.get('tag'),r.get('value')]]:r;
+        for(const [tag,v] of pairs){
+          const raw=String(v??'').trim();
+          if(!raw||/^(?:null|none|na|n\/a|nan|-|—)$/i.test(raw))continue;
+          if(!clean(tag,2048)||!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?%?$/i.test(raw)||!Number.isFinite(Number(raw.replace(/%$/,''))))invalid('无效标量 · '+tag);
+          const percent=raw.endsWith('%');
+          if(d.lines.has(tag)&&d.units.has(tag)!==percent)invalid('列中混用了百分比与普通数值 · '+tag);
+          if(++n>40000||(!d.lines.has(tag)&&d.lines.size>=4096))invalid('数据过多，请按运行或 Step 分批导入');
+          if(!d.lines.has(tag))d.lines.set(tag,[]);
+          if(percent)d.units.add(tag);
+          d.lines.get(tag).push([step,Number(raw.replace(/%$/,''))]);
+        }
+      }
+      for(const d of runs.values()){normalize(d,true);delete d.wide}
+      if(!n)invalid('没有可用的指标读数');
+      return {id:pasteId,name:name||'本地表格',host:'粘贴表格',runs:[...runs.values()]};
+    }
+    function normalize(run,strict=false){
+      const lines=new Map();
+      let total=0;
+      for(const [tag,list] of run.lines){
+        if(!clean(tag,2048)||!Array.isArray(list))invalid('无效的标量字段');
+        const map=new Map();
+        for(const [s,v] of list){
+          if(!Number.isSafeInteger(s)||s<0||!Number.isFinite(v))continue;
+          if(strict&&map.has(s))invalid('重复记录 · '+tag+' · Step '+s+'。请拆分运行或评估集。');
+          if(++total>80000||lines.size>=4096)invalid('标量过多，请缩小范围');
+          map.set(s,v);
+        }
+        if(map.size)lines.set(tag,map);
+      }
+      if(!lines.size)invalid('本次运行暂无标量，请选择其他运行或粘贴表格');
+      return {lines,units:run.units||new Set(),labels:run.labels||new Map()};
+    }
+    let sourceId='',runIndex=0,sourceData=null,imported=null,data=null,report=null,steps=[],step=0,path=0,windowMode=new Map(),pageOffsets=new Map();
+    const sourcesList=()=>[...rows().map(r=>[r.id,r.name+' · '+(r.id==='live'?'看板快照':r.host||'本机归档')]),...(imported?[[pasteId,imported.name+' · 粘贴']]:[]),[demoId,'示例数据 · 购物任务']];
+    const current=()=>sourceData.runs[runIndex], tags=()=>[...data.lines.keys()];
+    const picks=()=>report.summary.paths[path]?rateCols(report.summary.paths[path]):report.summary.picks;
+    const ratio=c=>c.base||data.units.has(c.tag);
+    function reading(c,s){
+      const a=data.lines.get(c.tag).get(s);
+      if(!c.base)return a;
+      const b=data.lines.get(c.base).get(s);
+      return b>0&&a!=null?a/b*100:undefined;
+    }
+    function display(c,s,full=false){
+      const v=reading(c,s);
+      if(!Number.isFinite(v))return '—';
+      if(!c.base)return raw(v)+(data.units.has(c.tag)?'%':'');
+      const counts=keys(c).map(k=>raw(data.lines.get(k).get(s))).join(' / ');
+      return full||c.format==='both'?counts+' · '+v.toFixed(1)+'%':c.format==='pair'?counts:v.toFixed(2)+'%';
+    }
+    function setLayout(plan,reset=true){
+      const sequence=validate(data,plan);
+      report=plan;steps=sequence;
+      stepIndex=new Map(sequence.map((s,i)=>[s,i]));chartCache.clear();
+      if(!sequence.includes(step))step=sequence.at(-1);
+      if(reset){path=report.summary.paths.length?0:-1;windowMode.clear()}
+      pageOffsets.clear();
+    }
+    function choose(index,keep=false){
+      runIndex=index;
+      data=report=null;
+      try{
+        data=normalize(current());
+        if(!keep)step=Infinity;
+        setLayout(copy(sourceData.plan||automatic(tags())));
+      }catch(e){render(e.message);return}
+      render();
+    }
+    async function enter(token){
+      if(!lookup(rows(),sourceId)&&!imported&&sourceId!==demoId)sourceId=archived?.id||selected[0]||'';
+      if(!sourcesList().some(([k])=>k===sourceId))sourceId=sourcesList()[0][0];
+      const record=lookup(rows(),sourceId);
+      const incoming=sourceId===demoId?example():sourceId===pasteId?imported:await read(record);
+      if(token!==dataToken)return;
+      sourceData=incoming;
+      if(!incoming.runs.length){render('请先在综合看板勾选一次运行');return}
+      choose(Math.min(runIndex,incoming.runs.length-1));
+    }
+    function leave(clearImport=true){
+      data=report=sourceData=null;
+      stepIndex.clear();chartCache.clear();
+      if(clearImport)imported=null;
+      steps=[];windowMode.clear();pageOffsets.clear();
+      if(clearImport&&sourceId===pasteId)sourceId='';
+    }
+    function selectSource(key){
+      sourceId=key;runIndex=0;
+      if(key===pasteId||key===demoId){sourceData=key===demoId?example():imported;choose(0)}
+      else go('evaluation');
+    }
+    function start(key){sourceId=key;runIndex=0;return go('evaluation')}
+    function importDialog(){
+      const name=input('模型名称','本地模型'),scope=input('评估集'),text=input('粘贴 Excel 表格、CSV、TSV、JSON 或 JSONL','',true);
+      name.maxLength=scope.maxLength=80;text.rows=6;
+      const tip=note('宽表用 Step 开头。长表使用 run_id、tag、step、value。可加 eval_set 和 step_label。离开评估后清除粘贴的数据。');
+      const error=txt('','evError');
+      const pop=modal('粘贴评估表格',[row(name,scope),text,tip,error,btn('生成报告',()=>{
+        try{imported=pasted(text.value,name.value.trim(),scope.value.trim());pop.close();selectSource(pasteId)}
+        catch(e){error.textContent=e.message}
+      },'main')]);
+    }
+    const chartCache=new Map();
+    function spark(c,large=false,i=0){
+      const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg'),w=300,height=large?112:54;
+      svg.setAttribute('viewBox','0 0 '+w+' '+height);svg.setAttribute('preserveAspectRatio','none');svg.classList.add('evPlot');
+      const draw=(type,props)=>{
+        const e=document.createElementNS(ns,type);
+        for(const [k,v] of Object.entries(props))e.setAttribute(k,v);
+        svg.append(e);
+      };
+      const k=colKey(c);
+      if(!chartCache.has(k)){
+        let lo=Infinity,hi=-Infinity;
+        const points=[],line=data.lines.get(c.tag);
+        for(const s of line.keys()){
+          const n=reading(c,s);
+          if(!Number.isFinite(n))continue;
+          points.push([s,n]);lo=Math.min(lo,n);hi=Math.max(hi,n);
+        }
+        points.sort((a,b)=>a[0]-b[0]);
+        const path=[],only=[],chunk=Math.max(1,Math.ceil(points.length/240));
+        let prev=-2;
+        for(let j=0;j<points.length;j++){
+          const q=points[j],index=stepIndex.get(q[0]),joined=index===prev+1;
+          if(!joined||j%chunk===0||j===points.length-1||stepIndex.get(points[j+1]?.[0])!==index+1)path.push([joined,...q]);
+          if(!joined&&stepIndex.get(points[j+1]?.[0])!==index+1&&only.length<200)only.push(q);
+          prev=index;
+        }
+        chartCache.set(k,{lo,hi,path,only});
+      }
+      const {lo,hi,path,only}=chartCache.get(k);
+      if(!path.length)return note('暂无同一步读数');
+      const X=s=>steps.length===1?150:7+(s-steps[0])/(steps.at(-1)-steps[0])*286;
+      const Y=v=>hi===lo?height/2:height-7-(v-lo)/(hi-lo)*(height-14);
+      const stroke=colors[[1,0,2,3,4,5][i%6]];
+      if(large)for(const y of [7,height/2,height-7])draw('path',{d:'M5 '+y+'H295',stroke:'var(--rule)','stroke-dasharray':'4 3',fill:'none'});
+      draw('path',{d:path.map(([join,s,v])=>(join?'L':'M')+X(s).toFixed(2)+' '+Y(v).toFixed(2)).join(' '),
+        stroke,fill:'none','stroke-width':large?2.3:2,'stroke-linejoin':'round','stroke-linecap':'round','vector-effect':'non-scaling-stroke'});
+      for(const [s,v] of only)draw('circle',{cx:X(s),cy:Y(v),r:3,fill:stroke});
+      const value=reading(c,step);
+      if(large)draw('path',{d:'M'+X(step)+' 0v'+height,stroke:'var(--muted)','stroke-dasharray':'3 3'});
+      if(value!=null)draw('circle',{cx:X(step),cy:Y(value),r:large?4.6:6,fill:stroke});
+      svg.setAttribute('aria-label',title(c)+' · '+display(c,step));svg.setAttribute('role','img');
+      return large?stack(svg,spread(note('Step '+steps[0]),note('范围 '+raw(lo)+' – '+raw(hi)),note(steps.at(-1)))):svg;
+    }
+    let stepIndex=new Map();
+    function selectStep(s){
+      if(!stepIndex.has(s))return;
+      step=s;pageOffsets.clear();render();
+    }
+    function stepSelector(){
+      const n=stepIndex.get(step);
+      if(steps.length<=4&&steps.every(s=>s<100000))
+        return segment(steps.map(s=>[s,'Step '+s]),step,selectStep);
+      const prompt=input('跳转至 Step',String(step));prompt.inputMode='numeric';
+      const jump=()=>{
+        const s=Number(prompt.value);
+        if(!/^\d+$/.test(prompt.value)||!stepIndex.has(s)){prompt.value=step;feedback('请选择已有检查点');return}
+        selectStep(s);
+      };
+      prompt.onkeydown=e=>{if(e.key==='Enter')jump()};
+      const prev=btn('‹',()=>selectStep(steps[n-1]),'on',!n),next=btn('›',()=>selectStep(steps[n+1]),'on',n===steps.length-1);
+      prev.setAttribute('aria-label','上一个检查点');next.setAttribute('aria-label','下一个检查点');
+      return box('row evStep',prev,prompt,btn('跳转',jump,'flat'),next,btn('最新',()=>selectStep(steps.at(-1)),n===steps.length-1?'main':'on'));
+    }
+    function tile(c,i,large=false){
+      const v=reading(c,step);
+      const body=box('evTileBody',txt(title(c),'clip note'),node('strong','digit',!large&&c.base&&v!=null?v.toFixed(2)+'%':display(c,step)),
+        spark(c,large,i),!large&&c.base?note(keys(c).map(k=>raw(data.lines.get(k).get(step))).join(' / ')):null);
+      return btn(body,()=>inspect(c),'evTile');
+    }
+    function summary(){
+      const paths=report.summary.paths,active=paths[path],items=paths.map((p,i)=>[i,p.name]);
+      if(report.summary.picks.length)items.push([-1,'核心指标']);
+      const area=card(spread(h(active?'成功率拆解':'核心指标'),items.length>1?select(items,path,n=>{path=Number(n);render()},'拆解方式'):null),
+        stepSelector(),box('evTiles',picks().map((c,i)=>tile(c,i))));
+      area.classList.add('evSummary');
+      if(data.labels.get(step))area.append(note('Step '+checkpoint(step)));
+      if(active){
+        const [total,stage,success]=[active.total,active.stage,active.success].map(k=>data.lines.get(k).get(step));
+        if(Number.isFinite(total)&&Number.isFinite(stage)&&Number.isFinite(success)&&total>0){
+          const vals=[success,stage-success,total-stage],bar=box('evShare');
+          vals.forEach((n,i)=>{const block=box('');block.style.width=(n/total*100)+'%';bar.append(block)});
+          area.append(bar,spread(['成功','达标未成功','未达标'].map((t,i)=>row(dot(['var(--ok)','#7d96f6','#adb9cd'][i]),note(t+' '+raw(vals[i]))))));
+        }else area.append(note('缺少同一步的计数或总量为零'));
+        area.append(note('任务成功率 = '+active.name+'率 × 条件成功率'));
+      }
+      return area;
+    }
+    function pager(slot,draw){
+      const unit=12,count=Math.ceil(steps.length/unit),n=pageOffsets.get(slot)??Math.floor(stepIndex.get(step)/unit);
+      const pageBy=dir=>{pageOffsets.set(slot,n+dir);draw()};
+      const footer=count>1?spread(btn('上一页',()=>pageBy(-1),'flat',n===0),note((n+1)+' / '+count),btn('下一页',()=>pageBy(1),'flat',n+1===count)):null;
+      return {footer,rows:steps.slice(n*unit,(n+1)*unit)};
+    }
+    const checkpoint=s=>String(s)+(data.labels.get(s)?' · '+data.labels.get(s):'');
+    function table(cols,slot,details=false){
+      const wrap=stack();
+      function show(){
+        const {rows,footer}=pager(slot,show);
+        const head=node('tr','',node('th','','Step'),...cols.map(c=>node('th','',details?title(c):btn(title(c),()=>inspect(c),'flat'))));
+        const body=rows.map(s=>node('tr',s===step?'evMark':'',
+          node('td','',btn(checkpoint(s),()=>{if(details)modals.at(-1)();selectStep(s)},'flat')),
+          ...cols.map(c=>node('td','',details?display(c,s):btn(display(c,s),()=>{selectStep(s);inspect(c)},'flat')))));
+        const t=node('table','evTable',node('thead','',head),node('tbody','',body));
+        content(wrap,box('evScroll',t),footer);
+      }
+      show();return wrap;
+    }
+    function inspect(c){
+      const cols=c.base?[pair(c.tag,'分子'),pair(c.base,'分母'),{...c,title:'比例',format:'percent'}]:[c];
+      pageOffsets.delete(-1);
+      modal('指标详情',[h(title(c)),spread(badge('Step '+step),txt(display(c,step,true),'ink digit')),note(sourceData.name+' · '+runName(current().name)),
+        code(keys(c).join('  /  ')),spark(c,true),table(cols,-1,true),note('按 Step 精确对齐。缺失值和零分母显示为 —。点击 Step 返回该检查点。')]);
+    }
+    function section(group,i){
+      const mode=windowMode.get(i)||(group.trend?'trend':smallScreen.matches?'current':'table');
+      const head=spread(h(group.title),flow(note(group.columns.length+' 项指标'),ib('gear','编辑分组 '+group.title,()=>edit(i))));
+      const picker=segment(modes,mode,m=>{windowMode.set(i,m);group.trend=m==='trend';render()});
+      const body=mode==='table'?table(group.columns,i):mode==='trend'?box('evPlots',group.columns.map((c,i)=>tile(c,i,true))):
+        box('evRows',group.columns.map((c,i)=>btn(box('evValue',txt(title(c),'clip'),spark(c,false,i),txt(display(c,step),'digit')),()=>inspect(c),'flat')));
+      return card(head,picker,body);
+    }
+    function edit(index=0){
+      const draft=copy(report),groups=draft.groups;
+      const wrap=stack(),error=txt('','evError');
+      const saveButton=btn('应用到报告',()=>{
+        try{
+          const prev=path;
+          setLayout(draft);if(draft.summary.paths[prev]||(prev===-1&&draft.summary.picks.length))path=prev;
+          pop.close();render();
+        }catch(e){error.textContent=e.message}
+      },'main stretch');
+      const pop=modal('组装指标',[wrap,error,row(btn('取消',()=>pop.close(),'stretch'),saveButton)]);
+      const group=()=>groups[index],fieldChoices=()=>tags().map(t=>[t,t]);
+      function move(list,from,to){
+        if(to<0||to>=list.length)return;
+        list.splice(to,0,...list.splice(from,1));
+        if(list===groups)index=to;
+        form();
+      }
+      function nameGroup(){
+        const name=input('分组名称',group().title);name.maxLength=80;
+        name.oninput=()=>{group().title=name.value.trim()};
+        return field('分组名称',name);
+      }
+      function column(initial=null,n=-1,ratio=false){
+        const c=initial||pair(tags()[0],ratio?'':tags()[0]);
+        const name=input('列名',initial?title(c):''),k=select(fieldChoices(),c.tag,preview,ratio?'分子':'原始指标');
+        name.maxLength=90;
+        const base=ratio?select(fieldChoices(),c.base||tags()[1],preview,'分母'):null;
+        const fmt=ratio?select(formats,c.base?c.format:'both',preview,'显示格式'):null;
+        const output=txt('','digit'),err=txt('','evError');
+        let sure=false;
+        const confirm=check('确认计数来自同一批任务，分子是分母的子集',false,v=>sure=v);
+        const make=()=>pair(k.value,name.value.trim()||(!ratio?k.value:''),base?.value||'',fmt?.value||'value');
+        function preview(){
+          sure=false;confirm.firstChild.checked=false;
+          output.textContent='Step '+step+'   '+display(make(),step);
+        }
+        const dlg=modal(ratio?'设置比率':'编辑列',[field('列名',name),field(ratio?'分子':'原始指标',k),
+          ...(ratio?[field('分母',base),field('显示格式',fmt),confirm]:[]),output,err,btn('确定',()=>{
+            try{
+              const value=make();
+              if(ratio&&(!sure||!value.title))invalid('请填写列名并确认计数范围');
+              const cols=group().columns.slice();
+              if(n<0)cols.push(value);else cols[n]=value;
+              validate(data,{groups:[{title:'检查',columns:cols}],summary:{picks:[value],paths:[]}});
+              group().columns=cols;dlg.close();form();
+            }catch(e){err.textContent=e.message}
+          },'main')]);
+        preview();
+      }
+      function addMetrics(){
+        const cols=group().columns,selected=new Set(cols.filter(c=>!c.base).map(c=>c.tag));
+        const fixed=cols.length-selected.size;
+        const list=box('stack evSelectList'),query=input('搜索名称或 Tag'),counter=note('');
+        const count=()=>counter.textContent='已选 '+(selected.size+fixed)+' / 12';
+        function refresh(){
+          const term=query.value.trim().toLowerCase();
+          const matches=tags().filter(t=>t.toLowerCase().includes(term));
+          content(list);
+          paging(list,matches,t=>{
+            const line=check(t,selected.has(t),on=>{
+              if(on&&selected.size+fixed>=12){line.firstChild.checked=false;counter.textContent='每组最多 12 列';return}
+              if(on)selected.add(t);else selected.delete(t);
+              count();
+            });
+            line.classList.add('wrap');return line;
+          },40);
+          if(!matches.length)list.append(note('没有匹配的指标'));
+        }
+        const dlg=modal('选择指标',[query,counter,list,btn('确认选择',()=>{
+          const next=cols.filter(c=>c.base||selected.has(c.tag));
+          for(const tag of selected)if(!cols.some(c=>!c.base&&c.tag===tag))next.push(pair(tag));
+          group().columns=next;dlg.close();form();
+        },'main')]);
+        query.oninput=refresh;count();refresh();
+      }
+      function summaryEditor(){
+        const next=copy(draft.summary),area=stack(),tip=txt('','evError');
+        const choices=new Map([...next.picks,...groups.flatMap(g=>g.columns),...tags().map(k=>pair(k))].map(c=>[colKey(c),c]));
+        for(const c of [...groups.flatMap(g=>g.columns),...next.picks])choices.set(colKey(c),c);
+        const list=[...choices.values()];
+        const opts=[['','不显示'],...list.map((c,k)=>[String(k),title(c)+(title(c)!==c.tag?' · '+keys(c).join(' / '):'')])];
+        const fields=[0,1,2].map(i=>select(opts,next.picks[i]?String(list.findIndex(c=>colKey(c)===colKey(next.picks[i]))):'',()=>{},'核心指标 '+(i+1)));
+        function pathEditor(j=-1){
+          const old=next.paths[j];
+          const name=input('条件名称',old?.name||'');name.maxLength=48;
+          const verify=txt('','evError');
+          let ok=false;
+          const yes=check('确认成功任务包含在达标任务中，且来自同一批任务',false,v=>ok=v);
+          const change=()=>{ok=false;yes.firstChild.checked=false};
+          const inputs=['total','stage','success'].map((k,i)=>select(fieldChoices(),old?.[k]||tags()[i],change,['总任务数','达到条件','最终成功'][i]));
+          const win=modal('成功率拆解',[note('成功率 = 达到条件的比例 × 达到条件后的成功率'),field('条件名称',name),
+            ...inputs.map((v,i)=>field(['总任务数','达到条件','最终成功'][i],v)),yes,verify,btn('确定',()=>{
+              try{
+                if(!ok)invalid('请确认统计范围');
+                const [total,stage,success]=inputs.map(v=>v.value),rule={name:name.value.trim(),total,stage,success};
+                const paths=next.paths.slice();if(j<0)paths.push(rule);else paths[j]=rule;
+                validate(data,{groups:[{title:'检查',columns:[pair(total)]}],summary:{picks:[],paths}});
+                next.paths=paths;win.close();pathsList();
+              }catch(e){verify.textContent=e.message}
+            },'main')]);
+        }
+        function pathsList(){
+          content(area,spread(h('成功率拆解'),btn('新增路径',()=>pathEditor(),'on',next.paths.length>=8||tags().length<3)),
+            ...next.paths.map((p,i)=>row(btn(p.name+' · '+p.total+' → '+p.stage+' → '+p.success,()=>pathEditor(i),'flat stretch wrap'),
+              btn('移除',()=>{next.paths.splice(i,1);pathsList()},'weak'))));
+        }
+        const dlg=modal('顶部摘要',[h('核心指标'),note('最多固定三项原始指标或已组装的比率。'),...fields,area,tip,btn('确定',()=>{
+          try{
+            next.picks=fields.filter(f=>f.value!=='').map(f=>copy(list[+f.value]));
+            validate(data,{groups:[{title:'检查',columns:[pair(tags()[0])]}],summary:next});
+            draft.summary=next;dlg.close();
+          }catch(e){tip.textContent=e.message}
+        },'main')]);
+        pathsList();
+      }
+      function form(){
+        const g=group(),cols=g.columns;
+        const gs=select(groups.map((g,i)=>[i,g.title||'未命名']),index,v=>{index=Number(v);form()},'指标组');
+        const addGroup=()=>{
+          let name='新指标组',i=1;
+          while(groups.some(g=>g.title===name))name='新指标组 '+(++i);
+          groups.push({title:name,columns:[],trend:false});index=groups.length-1;form();
+        };
+        const reorder=flow(btn('前移',()=>move(groups,index,index-1),'flat',!index),btn('后移',()=>move(groups,index,index+1),'flat',index===groups.length-1),
+          btn('移除分组',async()=>{if(await ask('移除分组','仅移除当前草稿中的分组，保留实验数据。','移除',true)){
+            groups.splice(index,1);index=Math.max(0,index-1);form();
+          }},'flat',groups.length<2));
+        const hint=note('点列名可修改名称或格式。数字来自 Step '+step+'。');
+        const list=box('evSelected',cols.map((c,i)=>{
+          const edit=btn(box('evAlias',txt((i+1)+'. '+title(c),'clip'),note(display(c,step)) ),()=>column(c,i,!!c.base),'flat grow');
+          const up=btn('↑',()=>move(cols,i,i-1),'on',i===0),down=btn('↓',()=>move(cols,i,i+1),'on',i===cols.length-1);
+          up.setAttribute('aria-label','上移 '+title(c));down.setAttribute('aria-label','下移 '+title(c));
+          return row(edit,up,down,ib('close','移除 '+title(c),()=>{cols.splice(i,1);form()}));
+        }));
+        content(wrap,row(gs,btn('添加组',addGroup,'on',groups.length>=16),btn('顶部摘要',summaryEditor,'flat')),nameGroup(),spread(reorder,badge(cols.length+' / 12')),
+          row(btn('选择指标',addMetrics,'on stretch'),btn('新建比率',()=>column(null,-1,true),'on stretch',cols.length>=12||tags().length<2)),hint,list);
+      }
+      form();
+    }
+    function templates(){
+      const list=stack(),err=txt('','evError');
+      const all=()=>Array.isArray(library.evaluations)?library.evaluations:[];
+      const name=input('模板名称',sourceData.name);name.maxLength=80;
+      const pop=modal('报告模板',[note('仅保存字段、公式和布局。应用模板时检查当前运行是否包含相关指标。'),
+        row(name,btn('保存',async()=>{
+          const title=name.value.trim();
+          if(!clean(title)){err.textContent='请输入模板名称';return}
+          const other=all().filter(p=>p.title!==title);
+          if(other.length<all().length&&!await ask('覆盖模板',title,'覆盖'))return;
+          if(other.length>=16){err.textContent='模板已满，请移除旧模板';return}
+          try{await save({evaluations:[{title,plan:copy(report)},...other]});refresh();err.textContent='模板已保存'}catch(e){err.textContent=e.message}
+        },'main')),err,list,btn('按 Tag 重新分组',()=>{setLayout(automatic(tags()));pop.close();render()},'flat')]);
+      function refresh(){
+        content(list,...all().map(p=>row(btn(p.title,()=>{
+          try{setLayout(copy(p.plan));pop.close();render()}catch(e){err.textContent=e.message}
+        },'on grow wrap'),btn('移除',async()=>{
+          if(await ask('移除模板','仅删除布局，保留实验数据。','移除',true)){
+            try{await save({evaluations:all().filter(x=>x!==p)});refresh();err.textContent='已移除模板'}catch(e){err.textContent=e.message}
+          }
+        },'weak'))));
+      }
+      refresh();
+    }
+    // The native library exchanges UTF-8 text. ASCIIHex keeps PDF byte offsets exact on all three clients.
+    function pdf(){
+      const canvas=document.createElement('canvas');
+      canvas.width=1220;canvas.height=866;
+      const ctx=canvas.getContext('2d'),objects=['','<< /Type /Catalog /Pages 2 0 R >>',''],pages=[];
+      let used=0;
+      if(steps.length>160)invalid('请缩小检查点范围或选择 CSV');
+      const rgb=['#152a4b','#506587','#2751db','#007566'];
+      function paint(x,y,width,str,size=16,tone=0,bold=false,right=false){
+        ctx.font=(bold?'600 ':'400 ')+size+'px system-ui, sans-serif';
+        ctx.textAlign=right?'right':'left';ctx.fillStyle=rgb[tone];
+        let t=String(str);
+        if(ctx.measureText(t).width>width){
+          let lo=0,hi=t.length;
+          while(lo<hi){const mid=Math.ceil((lo+hi)/2);if(ctx.measureText(t.slice(0,mid)+'…').width<=width)lo=mid;else hi=mid-1}
+          t=t.slice(0,lo)+'…';
+        }
+        ctx.fillText(t,x,y);
+      }
+      const stripe=(y,h,c)=>{ctx.fillStyle=c;ctx.fillRect(40,y,1140,h)};
+      try{
+        const layouts=report.groups.flatMap(g=>[g.columns.slice(0,6),g.columns.slice(6)].filter(c=>c.length).map(columns=>({g,columns})));
+        const batch=steps.length<=5?2:1;
+        for(let idx=0;idx<layouts.length;idx+=batch)for(let row=0;row<steps.length;row+=13){
+          ctx.fillStyle='white';ctx.fillRect(0,0,1220,866);
+          paint(42,57,940,'模型评估    /    '+sourceData.name,29,0,true);
+          paint(1178,55,225,'RemoteAnything',21,2,true,true);
+          paint(42,92,1100,[sourceData.host,runName(current().name),'Step '+step].filter(Boolean).join('    ·    '),17,1);
+          stripe(114,92,'#f0f5ff');
+          picks().forEach((c,i)=>{
+            paint(58+i*378,145,345,title(c),17,1);
+            paint(58+i*378,183,345,display(c,step,true),23,2,true);
+          });
+          for(let j=0;j<batch&&idx+j<layouts.length;j++){
+          const {g,columns}=layouts[idx+j],w=1020/columns.length;
+          ctx.save();
+          ctx.translate(0,j*288);
+          paint(42,250,1100,g.title,24,0,true);
+          stripe(269,40,'#edf2fa');
+          paint(52,296,90,'Step',16,1,true);
+          columns.forEach((c,i)=>paint(1165-(columns.length-1-i)*w,296,w-12,title(c),16,1,true,true));
+          steps.slice(row,row+13).forEach((s,i)=>{
+            const y=309+i*36,on=s===step;
+            stripe(y,36,on?'#dff5ef':i%2?'#f6f8fc':'#ffffff');
+            paint(52,y+24,110,checkpoint(s),16,on?3:2,true);
+            columns.forEach((c,j)=>paint(1165-(columns.length-1-j)*w,y+24,w-12,display(c,s),16,on?3:0,on,true));
+          });
+          ctx.restore();
+          }
+          paint(42,823,1040,'按 Step 精确对齐。缺失读数和零分母显示为 —。完整字段及计算依据见 CSV。',16,1);
+          paint(1178,823,80,pages.length+1,16,2,true,true);
+          const jpg=atob(canvas.toDataURL('image/jpeg',.88).split(',')[1]);
+          used+=2*jpg.length+1200;
+          if(used>block-1024)invalid('PDF 超过 1 MiB，请减少分组或导出 CSV');
+          const hex=Array.from(jpg,c=>c.charCodeAt(0).toString(16).padStart(2,'0')).join('')+'>',pic=objects.length;
+          objects.push('<< /Type /XObject /Subtype /Image /ColorSpace /DeviceRGB /Width 1220 /Height 866 /BitsPerComponent 8 /Filter [/ASCIIHexDecode /DCTDecode] /Length '+hex.length+' >>\nstream\n'+hex+'\nendstream');
+          const command='q 842 0 0 595 0 0 cm /Im Do Q';
+          objects.push('<< /Length '+command.length+' >>\nstream\n'+command+'\nendstream');
+          pages.push(objects.length+' 0 R');
+          objects.push('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 842 595] /Resources << /XObject << /Im '+pic+' 0 R >> >> /Contents '+(pic+1)+' 0 R >>');
+        }
+      }finally{canvas.width=canvas.height=1}
+      objects[2]='<< /Type /Pages /Kids ['+pages.join(' ')+'] /Count '+pages.length+' >>';
+      let text='%PDF-1.4\n',xref='xref\n0 '+objects.length+'\n0000000000 65535 f \n';
+      for(let i=1;i<objects.length;i++){
+        xref+=String(text.length).padStart(10,'0')+' 00000 n \n';
+        text+=i+' 0 obj\n'+objects[i]+'\nendobj\n';
+      }
+      return text+xref+'trailer\n<< /Root 1 0 R /Size '+objects.length+' >>\nstartxref\n'+text.length+'\n%%EOF\n';
+    }
+    function exportReport(){
+      const out=stack(),pop=modal('导出模型评估',[out]);
+      function show(kind){
+        const switcher=segment([['csv','CSV'],['pdf','PDF']],kind,show);
+        try{
+          let value='';
+          if(kind==='pdf')value=pdf();
+          else{
+            const fields=[['核心指标',report.summary.picks],...report.summary.paths.map(p=>[p.name,rateCols(p)]),...report.groups.map(g=>[g.title,g.columns])];
+            const header=['模型','运行','评估集','来源','Step','选中','检查点名称'];
+            for(const [group,cols] of fields)for(const c of cols){
+              const name=group+' / '+title(c);
+              header.push(name+(ratio(c)?' (%)':'')+' ['+c.tag+']');
+              if(c.base)header.push(name+' · 分子 '+c.tag,name+' · 分母 '+c.base);
+            }
+            if(header.length*steps.length>145000||steps.length*sizeOf(current().name+sourceData.name)>block)invalid('表格太大，请减少列数或检查点');
+            const rows=[];
+            let budget=0;
+            for(const s of steps){
+              const r=[current().model||sourceData.name,current().run||current().name,current().scope||'',sourceData.host,s,s===step?'是':'',data.labels.get(s)||''];
+              for(const [,cols] of fields)for(const c of cols){
+                r.push(reading(c,s)??'');
+                if(c.base)r.push(...keys(c).map(k=>data.lines.get(k).get(s)??''));
+              }
+              budget+=r.join().length;
+              if(budget>block)invalid('表格超过 1 MiB，请减少列数或检查点');
+              rows.push(r);
+            }
+            value=exportTable(header,rows,'csv');
+          }
+          if(sizeOf(value)>block)invalid('超过 1 MiB，请减少列数或检查点');
+          const preview=input('评估表格预览',kind==='csv'?value:'',true);
+          preview.readOnly=true;preview.className='expOutput';preview.rows=6;
+          content(out,switcher,kind==='pdf'?note('生成横向表格报告，包含当前摘要和各组检查点。长列名将缩略。'):preview,
+            note(steps.length+' 个检查点 · '+sizeText(sizeOf(value))),btn('保存文件',async()=>{
+              await local('export',{name:'RemoteAnything-evaluation-'+Date.now()+'.'+kind,value});pop.close()
+            },'main'));
+        }catch(e){content(out,switcher,txt(e.message,'evError'))}
+      }
+      show('csv');
+    }
+    function render(error=''){
+      const pos=window.scrollY;
+      const head=card(spread(h('模型评估'),flow(btn('粘贴',importDialog,'flat'),btn('模板',templates,'flat',!!error),btn('导出',exportReport,'flat',!!error),btn('组装指标',()=>edit(),'main',!!error))),
+        box('evSources',select(sourcesList(),sourceId,selectSource,'评估来源'),select(sourceData.runs.map((r,i)=>[i,runName(r.name)]),runIndex,i=>choose(+i),'选择运行')));
+      head.classList.add('evHead');
+      if(error){present(head,card(h('检查数据来源'),note(error),btn('查看示例',()=>selectSource(demoId),'on')));return}
+      const hint=sourceId===demoId?'模拟数据':sourceId===pasteId?'本次粘贴':sourceId==='live'?'当前看板快照':sourceData.sampled?'归档采样点':'归档数据';
+      head.append(note([hint,steps.length+' 个检查点',tags().length+' 项指标',sourceData.partial?'归档不完整':''].filter(Boolean).join(' · ')));
+      present(head,summary(),...report.groups.map(section),note('点指标查看来源和计算口径。所有分组按同一个 Step 联动。'));
+      window.scrollTo(0,pos);
+    }
+    function resume(){
+      if(tab!=='evaluation')return;
+      if(!sourceData)go('evaluation');
+      else if(report)render();
+    }
+    return {enter,leave,start,resume};
+  })();
+
   const statistics=(()=>{
     const zones={rows:'行',cols:'列',layers:'分层',filters:'筛选'};
     const titles=new Map(Object.entries({benchmark:'Benchmark',env:'Env',task:'Task',experiment:'实验名称',source:'来源',
@@ -3526,8 +4252,8 @@ const experiments=(()=>{
     show('csv')
   }
   return {start,nav,refreshNav,showingBoard,onlineBoard,archivedIntro,
-    resume(){if(tab==='monitor')observer.resume();else if(showingBoard()){renderTraining();if(onlineBoard()&&logPath)schedule(()=>sync(),1000)}else if(!library)go(tab)},
-    back(){if(tab==='monitor'){go('board');return true}if(tab==='analysis'||tab==='statistics'){go('library');return true}if(archived&&tab==='board'){go('library');return true}return false}};
+    resume(){if(tab==='monitor')observer.resume();else if(tab==='evaluation')evaluation.resume();else if(showingBoard()){renderTraining();if(onlineBoard()&&logPath)schedule(()=>sync(),1000)}else if(!library)go(tab)},
+    back(){if(tab==='monitor'){go('board');return true}if(tab==='analysis'||tab==='statistics'||tab==='evaluation'){go('library');return true}if(archived&&tab==='board'){go('library');return true}return false}};
 })();
 
 // The local control panel stores bounded summaries and operator choices. The

@@ -805,6 +805,7 @@ class Library(QWidget):
                 lab.update_record(key, **{field: text.strip()[:128]})
 
         menu.addAction(tr("详情"), lambda: self.show_details(self.keys.index(key)))
+        menu.addAction(tr("模型评估"), lambda: lab.start_evaluation(key))
         menu.addAction(
             tr("取消收藏" if meta.get("star") else "收藏"),
             lambda: lab.update_record(key, star=not meta.get("star")),
