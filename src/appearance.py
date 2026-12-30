@@ -224,6 +224,10 @@ class Wallpaper(QWidget):
         self.image = QImage()
         self.stream = self.pool = self.future = None
         self.request = ""
+        self.retiring = None
+        self.release_timer = QTimer(self)
+        self.release_timer.setSingleShot(True)
+        self.release_timer.timeout.connect(self.stop_pool)
         self.delay = 0
         self.phase = None
         self.disposed = False
@@ -287,11 +291,21 @@ class Wallpaper(QWidget):
         self.tick.stop()
         self.poll.stop()
         if self.future is not None:
-            self.future.cancel()
+            # Cancellation cannot interrupt a file already being decoded. Keep
+            # the worker serial until it finishes, never publish its old frame.
+            if not self.future.cancel() and not self.future.done():
+                self.retiring = self.future
         self.request = ""
         self.future = None
 
     def stop_pool(self):
+        self.release_timer.stop()
+        if self.future is not None:
+            return
+        if not self.disposed and self.retiring is not None and not self.retiring.done():
+            self.release_timer.start(160)
+            return
+        self.retiring = None
         if self.pool:
             self.pool.shutdown(wait=False, cancel_futures=True)
             self.pool = None
@@ -356,6 +370,7 @@ class Wallpaper(QWidget):
         self.changed.emit()
 
     def decode(self, source):
+        self.release_timer.stop()
         if self.pool is None:
             self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ra-paper")
         self.future = self.pool.submit(read_frame, source)
@@ -365,6 +380,7 @@ class Wallpaper(QWidget):
         if self.future is None or not self.future.done():
             return
         self.poll.stop()
+        self.retiring = None  # The single worker has passed all superseded frames.
         requested, self.request = self.request, ""
         future, self.future = self.future, None
         try:

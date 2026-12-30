@@ -4,6 +4,8 @@ import base64
 import os
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -18,7 +20,7 @@ from PySide6.QtTest import QTest
 
 import app
 from preferences import Preferences
-from appearance import FrameStream, graphics_setup
+from appearance import FrameStream, graphics_setup, read_frame
 
 GIF = "R0lGODlhDAAIAIEAAABXqgAAAAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQADAAAACwAAAAADAAIAAAIEgABCBxIsKDBgwgTKlzIsGHBgAAh+QQBDAABACwAAAAADAAIAIHmeiMAAAAAAAAAAAAIEgABCBxIsKDBgwgTKlzIsGHBgAA7"
 WEBP = "UklGRsgAAABXRUJQVlA4WAoAAAACAAAACwAABwAAQU5JTQYAAAAAAAAAAABBTk1GSgAAAAAAAAAAAAsAAAcAAHgAAAJWUDggMgAAADABAJ0BKgwACAABQCYloAADcAD+9L7v//qDP/9Js//pNnz2///n5n/+GH//hh/RIAAAQU5NRkoAAAAAAAAAAAALAAAHAAB4AAAAVlA4IDIAAAA0AQCdASoMAAgAAAAmJaAAA3AA/uJGv//r0f/+ej//z0f5KP//1wH//OA//5wH8NQAAA=="
@@ -118,6 +120,44 @@ class DesktopAppearance(unittest.TestCase):
         self.app.processEvents()
         self.tmp.cleanup()
 
+    def wait_for(self, condition, message):
+        deadline = time.monotonic() + 4
+        while not condition() and time.monotonic() < deadline:
+            QTest.qWait(10)
+        self.assertTrue(condition(), message)
+
+    def test_late_decode_cannot_overlap_or_replace_a_newer_choice(self):
+        first, latest = (self.root / name for name in ("first.gif", "latest.gif"))
+        for file in (first, latest):
+            file.write_bytes(base64.b64decode(GIF))
+        started = threading.Event()
+        release = threading.Event()
+        paper = self.w.paper
+
+        def slow(source):
+            if source == str(first):
+                started.set()
+                if not release.wait(5):
+                    raise RuntimeError("Timed out waiting for test cancellation")
+            return read_frame(source)
+
+        with patch("appearance.read_frame", side_effect=slow):
+            try:
+                paper.load_file(str(first))
+                self.assertTrue(started.wait(3))
+                decoder = paper.pool
+                paper.choose("tide")
+                paper.load_file(str(latest))
+                self.assertIs(paper.pool, decoder)
+                self.assertFalse(self.w.preferences.contains("ui/paperFile"))
+            finally:
+                release.set()
+            self.wait_for(lambda: not paper.request, "Final choice was not applied")
+            self.assertEqual(self.w.preferences.value("ui/paperFile"), str(latest))
+            self.assertIsNotNone(paper.stream)
+            paper.remove()
+            self.wait_for(lambda: paper.pool is None, "Idle decoder was retained")
+
     def test_general_switch_changes_only_next_boot_and_updates_live_wallpaper(self):
         gpu = self.d.findChild(QCheckBox, "ui/gpu")
         current = os.environ.get("QT_WIDGETS_RHI")
@@ -148,11 +188,12 @@ class DesktopAppearance(unittest.TestCase):
             "appearance.QFileDialog.getOpenFileName", return_value=(str(p), "gif")
         ):
             picker.click()
-        QTest.qWait(250)
+        self.wait_for(lambda: not self.w.paper.request, "Initial image was not loaded")
         self.assertEqual(self.w.preferences.value("ui/paperFile"), str(p))
         self.assertEqual(self.w.paper.kind, "file")
         self.w.paper.load_file(str(self.root / "gone.gif"))
-        QTest.qWait(180)
+        self.wait_for(lambda: not self.w.paper.request, "Missing file was not handled")
+        self.assertTrue(self.w.paper.issue)
         self.assertEqual(self.w.preferences.value("ui/paperFile"), str(p))
         self.assertEqual(self.w.paper.kind, "file")
         self.d.findChild(QPushButton, "wallpaperRemove").click()
@@ -191,10 +232,13 @@ class DesktopAppearance(unittest.TestCase):
         self.assertEqual(paper.kind, "tide")
         self.assertFalse(self.w.preferences.contains("ui/paperFile"))
         paper.load_file(str(file))
-        QTest.qWait(250)
-        self.assertIsNotNone(paper.stream)
+        self.wait_for(lambda: not paper.request, "Animation did not start")
+        self.assertIsNotNone(paper.stream, paper.issue)
         self.w.showMinimized()
-        QTest.qWait(100)
+        self.wait_for(
+            lambda: not paper.poll.isActive() and not paper.tick.isActive(),
+            "Animation did not pause",
+        )
         self.assertFalse(paper.tick.isActive())
         self.assertFalse(paper.poll.isActive())
         self.w.showNormal()
